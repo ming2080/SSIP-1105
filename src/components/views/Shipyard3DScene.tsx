@@ -213,7 +213,7 @@ export function Shipyard3DScene({
   simulateTide = false,
   showLabels = true,
   showPersonnelLayer = true,
-  showDeviceLayer = false,
+  showDeviceLayer = true,
   showFenceLayer = true,
   showShipDistributionLayer = false,
   selectedDeviceCategory = 'all',

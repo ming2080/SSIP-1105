@@ -2496,9 +2496,9 @@ export function Dashboard({
   // 面板显隐控制状态 (默认展示，点击背景滑动隐藏)
   const [isPanelsVisible, setIsPanelsVisible] = useState(true);
 
-  // 图层显隐与细分控制状态 (人员分布默认开启，设备分布默认关闭，船只分布默认关闭)
+  // 图层显隐与细分控制状态 (人员分布默认开启，设备分布默认开启并显示全部设备，船只分布默认关闭)
   const [showPersonnelLayer, setShowPersonnelLayer] = useState<boolean>(true);
-  const [showDeviceLayer, setShowDeviceLayer] = useState<boolean>(false);
+  const [showDeviceLayer, setShowDeviceLayer] = useState<boolean>(true);
   const [showFenceLayer, setShowFenceLayer] = useState<boolean>(true);
   const [showShipDistributionLayer, setShowShipDistributionLayer] = useState<boolean>(false);
   const [selectedDeviceCategories, setSelectedDeviceCategories] = useState<Exclude<DeviceCategoryType, 'all'>[]>([
