@@ -2530,7 +2530,7 @@ export function Dashboard({
   const alertsScrollRef = useRef<HTMLDivElement>(null);
   const [isAlertsHovered, setIsAlertsHovered] = useState(false);
 
-  // 展厅展示模式：右上角登录者身份验证退出弹窗状态 & 右下角单独滑出式双屏切换状态
+  // 展厅展示模式：右上角点用户名直接弹出退出大屏登录者密码验证小窗状态 & 右下角单独滑出式双屏切换状态
   const [isExitAuthOpen, setIsExitAuthOpen] = useState(false);
   const [exitPassword, setExitPassword] = useState('');
   const [showExitPassword, setShowExitPassword] = useState(false);
@@ -2569,13 +2569,17 @@ export function Dashboard({
     return () => window.clearTimeout(timer);
   }, [exhibitionMode, isScreenSwitchOpen, screenSwitchLastInteractAt]);
 
-  // 点击外部或按 ESC 关闭身份验证框
+  // 点击外部或按 ESC 关闭右上角密码验证框
   useEffect(() => {
     if (!exhibitionMode || !isExitAuthOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
-      if (exhibitionUserMenuRef.current && !exhibitionUserMenuRef.current.contains(e.target as Node)) {
+      if (
+        exhibitionUserMenuRef.current &&
+        !exhibitionUserMenuRef.current.contains(e.target as Node)
+      ) {
         setIsExitAuthOpen(false);
         setExitPassword('');
+        setShowExitPassword(false);
         setExitAuthError(null);
       }
     };
@@ -2583,6 +2587,7 @@ export function Dashboard({
       if (e.key === 'Escape') {
         setIsExitAuthOpen(false);
         setExitPassword('');
+        setShowExitPassword(false);
         setExitAuthError(null);
       }
     };
@@ -2617,6 +2622,7 @@ export function Dashboard({
 
     setIsExitAuthOpen(false);
     setExitPassword('');
+    setShowExitPassword(false);
     setExitAuthError(null);
 
     try {
@@ -2672,6 +2678,7 @@ export function Dashboard({
     setIsAlarmListModalOpen(false);
     setIsExitAuthOpen(false);
     setExitPassword('');
+    setShowExitPassword(false);
     setExitAuthError(null);
     setIsScreenSwitchOpen(false);
   }, [exhibitionMode, resetHomeSignal]);
@@ -2726,6 +2733,7 @@ export function Dashboard({
       setIsAlarmListModalOpen(false);
       setIsExitAuthOpen(false);
       setExitPassword('');
+      setShowExitPassword(false);
       setExitAuthError(null);
       return;
     }
@@ -4667,14 +4675,12 @@ export function Dashboard({
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsProjectDropdownOpen(false);
+                  setIsFloorDropdownOpen(false);
                   setIsExitAuthOpen(prev => {
                     const next = !prev;
-                    if (!next) {
-                      setExitPassword('');
-                      setExitAuthError(null);
-                    } else {
-                      setExitAuthError(null);
-                    }
+                    setExitPassword('');
+                    setShowExitPassword(false);
+                    setExitAuthError(null);
                     return next;
                   });
                 }}
@@ -4682,7 +4688,7 @@ export function Dashboard({
                   ? 'border-[#00d2ff] bg-[#103a68] shadow-[0_0_14px_rgba(0,210,255,0.45)]'
                   : 'border-[#1f4a7c] bg-[#0b2447]/75 hover:border-[#00d2ff]/80 hover:bg-[#0f3466]/90'
                   }`}
-                title="点击验证当前登录者密码以退出系统"
+                title="点击输入登录者密码验证退出大屏"
               >
                 <div className="w-4 h-4 rounded-full bg-[#103a68] flex items-center justify-center border border-[#00d2ff] shrink-0">
                   <User className="w-2.5 h-2.5 text-[#00d2ff]" />
@@ -4696,23 +4702,25 @@ export function Dashboard({
                 />
               </button>
 
+              {/* 右上角紧凑「退出大屏安全验证」悬浮卡片（点用户名直接出现，无全屏遮罩） */}
               {isExitAuthOpen && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 top-full mt-2 w-72 z-50 bg-[#061833]/96 backdrop-blur-xl border border-[#00d2ff]/65 rounded-2xl shadow-[0_14px_36px_rgba(0,0,0,0.88),0_0_24px_rgba(0,210,255,0.28)] p-3.5 text-left animate-fadeIn"
+                  className="absolute right-0 top-full mt-2 w-72 z-50 bg-[#061833]/96 backdrop-blur-xl border border-[#00d2ff]/70 rounded-2xl shadow-[0_14px_36px_rgba(0,0,0,0.88),0_0_24px_rgba(0,210,255,0.28)] p-3.5 text-left animate-fadeIn"
                 >
-                  <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-[#1f4a7c]/60">
+                  <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-[#1f4a7c]/65">
                     <div className="flex items-center gap-1.5">
-                      <div className="w-6 h-6 rounded-lg bg-[#0d3b6f] border border-[#00d2ff]/50 flex items-center justify-center">
+                      <div className="w-6 h-6 rounded-lg bg-[#0d3b6f] border border-[#00d2ff]/55 flex items-center justify-center shrink-0">
                         <Lock className="w-3.5 h-3.5 text-[#00d2ff]" />
                       </div>
-                      <span className="text-xs font-bold text-white tracking-wide">登录者身份验证</span>
+                      <span className="text-xs font-bold text-white tracking-wide">退出大屏安全验证</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => {
                         setIsExitAuthOpen(false);
                         setExitPassword('');
+                        setShowExitPassword(false);
                         setExitAuthError(null);
                       }}
                       className="text-[#8ab4f8] hover:text-white p-0.5 rounded cursor-pointer"
@@ -4724,16 +4732,15 @@ export function Dashboard({
 
                   <div className="mb-2.5 px-2.5 py-1.5 rounded-lg bg-[#0b2447]/80 border border-[#1f4a7c]/70 flex items-center justify-between text-[11px]">
                     <span className="text-[#8ab4f8]">当前账号</span>
-                    <span className="font-mono font-bold text-[#00e5ff]">
-                      {currentUser?.username || 'admin'}
-                      {currentUser?.role ? ` · ${currentUser.role}` : ''}
+                    <span className="font-mono font-bold text-[#00e5ff] truncate max-w-[165px]">
+                      {currentUser?.name?.split(' ')[0] || currentUser?.username || 'admin'} ({currentUser?.username || 'admin'})
                     </span>
                   </div>
 
                   <form onSubmit={handleVerifyAndLogout} className="space-y-2.5">
                     <div>
                       <label className="block text-[11px] font-medium text-[#b6d4fb] mb-1">
-                        请输入登录密码以退出至登录页
+                        请输入登录者密码后退出至登录页面
                       </label>
                       <div className="relative flex items-center">
                         <input
@@ -4773,6 +4780,7 @@ export function Dashboard({
                         onClick={() => {
                           setIsExitAuthOpen(false);
                           setExitPassword('');
+                          setShowExitPassword(false);
                           setExitAuthError(null);
                         }}
                         className="px-3 py-1.5 text-[11px] font-medium text-[#8ab4f8] hover:text-white bg-[#0b2447] hover:bg-[#123564] border border-[#1f4a7c] rounded-lg transition-colors cursor-pointer"
@@ -4781,10 +4789,10 @@ export function Dashboard({
                       </button>
                       <button
                         type="submit"
-                        className="px-3.5 py-1.5 text-[11px] font-bold text-white bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 rounded-lg shadow-[0_0_12px_rgba(0,210,255,0.45)] flex items-center gap-1 transition-all cursor-pointer active:scale-95"
+                        className="px-3.5 py-1.5 text-[11px] font-bold text-white bg-gradient-to-r from-rose-600 to-red-500 hover:from-rose-500 hover:to-red-400 rounded-lg shadow-[0_0_12px_rgba(239,68,68,0.45)] flex items-center gap-1 transition-all cursor-pointer active:scale-95"
                       >
                         <LogOut className="w-3 h-3" />
-                        <span>验证并退出</span>
+                        <span>验证并退出大屏</span>
                       </button>
                     </div>
                   </form>
