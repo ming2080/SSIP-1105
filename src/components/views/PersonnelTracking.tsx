@@ -61,25 +61,38 @@ import {
 } from '@/src/data/mockPersonnel';
 import { TeamTreeSelect } from '@/src/components/common/TeamTreeSelect';
 import { DepartmentNode } from '@/src/data/departmentData';
-
-import lngShipImg from '@/src/assets/images/lng_ship_model_1787972569670.jpg';
-import containerShipImg from '@/src/assets/images/container_ship_model_1787972581740.jpg';
-import tankerShipImg from '@/src/assets/images/tanker_ship_model_1787972594875.jpg';
-import bulkShipImg from '@/src/assets/images/bulk_ship_model_1787972609425.jpg';
+import { PersonnelTracking3DScene, TrackingCameraPreset } from './PersonnelTracking3DScene';
+import { RouteMode } from './shipyard3d/shipyardPathfinding';
+import { getVesselFloorOptions, resolveShipKindFromProject } from './shipyard3d/shipyardVessels';
 
 interface PersonnelTrackingProps {
   initialPersonId?: string;
   initialAutoPlay?: boolean;
   initialMode?: 'position' | 'track';
+  focusOnlySelected?: boolean;
 }
 
 export function PersonnelTracking({ 
   initialPersonId, 
   initialAutoPlay = false,
-  initialMode = 'position'
+  initialMode = 'position',
+  focusOnlySelected: focusOnlySelectedProp = false
 }: PersonnelTrackingProps = {}) {
   // 选中的人员
   const [selectedPersonId, setSelectedPersonId] = useState<string>(initialPersonId || 'EMP-001');
+  // 从驾驶舱跳转时：仅显示点击人员自身，不显示其他人员轨迹与定位
+  const [focusOnlySelected, setFocusOnlySelected] = useState<boolean>(focusOnlySelectedProp);
+  // 厂区轨迹路径模式：'avoid' 避障沿可行进路线行走 | 'direct' 直接穿越障碍物校验
+  const [routeMode, setRouteMode] = useState<RouteMode>('avoid');
+  const [routeStats, setRouteStats] = useState<{ distanceM: number; crossings: string[] }>({
+    distanceM: 0,
+    crossings: [],
+  });
+  const [cameraPreset, setCameraPreset] = useState<TrackingCameraPreset>(
+    focusOnlySelectedProp ? 'follow' : 'overview'
+  );
+  const [presetVersion, setPresetVersion] = useState<number>(0);
+  const [selectedFloor, setSelectedFloor] = useState<number | 'all'>('all');
   // 项目关联人员筛选 ('all' 或具体 projectId)
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string>('all');
   // 人员工种下拉筛选
@@ -131,8 +144,16 @@ export function PersonnelTracking({
   // 轨迹回放控制
   const [isPlayingTrajectory, setIsPlayingTrajectory] = useState<boolean>(initialAutoPlay);
 
-  // 响应 initialMode 切换
+  // 响应 initialMode、initialPersonId 与驾驶舱单人聚焦开关
   useEffect(() => {
+    if (initialPersonId) {
+      setSelectedPersonId(initialPersonId);
+    }
+    setFocusOnlySelected(focusOnlySelectedProp);
+    if (focusOnlySelectedProp) {
+      setCameraPreset('follow');
+      setPresetVersion((v) => v + 1);
+    }
     if (initialMode === 'position') {
       setIsTimelinePanelOpen(false);
       setShowTrajectoryPath(false);
@@ -144,7 +165,7 @@ export function PersonnelTracking({
         setIsPlayingTrajectory(true);
       }
     }
-  }, [initialMode, initialAutoPlay]);
+  }, [initialMode, initialAutoPlay, initialPersonId, focusOnlySelectedProp]);
   const [currentStepIndex, setCurrentStepIndex] = useState<number>(0);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   
@@ -159,9 +180,6 @@ export function PersonnelTracking({
     stageLabel: string;
     timestamp: string;
   } | null>(null);
-
-  // 缩放级别 (1x, 1.25x, 1.5x)
-  const [zoomLevel, setZoomLevel] = useState<number>(1);
 
   // 选中的人员详细信息
   const currentPerson = useMemo(() => {

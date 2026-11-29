@@ -1,31 +1,33 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { 
-  AreaChart, 
-  Area, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip as RechartsTooltip, 
-  ResponsiveContainer, 
-  PieChart, 
-  Pie, 
-  Cell 
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip as RechartsTooltip,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell
 } from 'recharts';
-import { 
-  User, 
-  Users, 
-  AlertTriangle, 
-  Bell, 
-  Search, 
-  Maximize, 
-  MapPin, 
-  Cloud, 
-  Activity, 
-  Server, 
-  Radio, 
-  Crosshair, 
-  Layers, 
-  Cpu, 
+import {
+  User,
+  Users,
+  AlertTriangle,
+  Bell,
+  Search,
+  Maximize,
+  Maximize2,
+  Minimize2,
+  MapPin,
+  Cloud,
+  Activity,
+  Server,
+  Radio,
+  Crosshair,
+  Layers,
+  Cpu,
   Compass,
   LogOut,
   Eye,
@@ -55,10 +57,15 @@ import {
   X,
   Tv,
   LayoutDashboard,
-  Lock
+  Lock,
+  RotateCcw,
+  Compass as OrbitIcon,
+  Waves
 } from 'lucide-react';
 import { ViewType } from '@/src/types';
 import { getStoredSystemUsers } from '@/src/data/userManagementData';
+import { Shipyard3DScene, YardCameraPreset } from './Shipyard3DScene';
+import { getShipFloorsForProject } from './shipyard3d/shipyardVessels';
 
 // 设备细分类型定义 (对应设备管理列表4分类: 主基站、气体探测器、声光报警器、摄像头)
 export type DeviceCategoryType = 'all' | 'main_station' | 'gas_detector' | 'alarm' | 'camera';
@@ -134,6 +141,7 @@ export interface SpatialDevice {
   frequency: string;
   valueText?: string;
   power?: string;
+  worldPos3d?: [number, number, number];
 }
 
 // 空间定位人员实体接口 (包含人员基本定位信息与冒泡坐标)
@@ -199,16 +207,16 @@ import tankerModelBg from '@/src/assets/images/tanker_ship_model_1787972594875.j
 import bulkModelBg from '@/src/assets/images/bulk_ship_model_1787972609425.jpg';
 
 // 圆角科技风格面板容器组件
-const SciFiPanel: React.FC<{ 
-  title: string; 
-  icon?: React.ReactNode; 
+const SciFiPanel: React.FC<{
+  title: string;
+  icon?: React.ReactNode;
   extra?: React.ReactNode;
-  children: React.ReactNode; 
+  children: React.ReactNode;
   className?: string;
   bodyClassName?: string;
 }> = ({ title, icon, extra, children, className = '', bodyClassName = '' }) => (
-  <div 
-    onClick={(e) => e.stopPropagation()} 
+  <div
+    onClick={(e) => e.stopPropagation()}
     className={`relative bg-[#061833]/85 border border-[#1f4a7c]/80 flex flex-col backdrop-blur-md shadow-[0_4px_24px_rgba(0,0,0,0.5),inset_0_0_20px_rgba(31,74,124,0.35)] rounded-2xl overflow-hidden shrink-0 transition-all duration-300 ${className}`}
   >
     {/* 四个圆角发光弧线微光装饰 */}
@@ -218,23 +226,23 @@ const SciFiPanel: React.FC<{
     <div className="absolute bottom-1.5 right-1.5 w-3 h-3 border-b-2 border-r-2 border-[#00d2ff]/80 rounded-br-lg pointer-events-none z-20"></div>
 
     {/* 面板顶部标题栏 */}
-    <div className="flex items-center justify-between px-4 py-2 border-b border-[#1f4a7c]/60 bg-gradient-to-r from-[#0c315e]/80 via-[#0a264a]/50 to-transparent relative z-10 whitespace-nowrap">
-      <div className="flex items-center gap-2">
+    <div className="flex items-center justify-between px-[clamp(10px,0.9vw,16px)] py-[clamp(6px,0.65vh,10px)] border-b border-[#1f4a7c]/60 bg-gradient-to-r from-[#0c315e]/80 via-[#0a264a]/50 to-transparent relative z-10 whitespace-nowrap shrink-0">
+      <div className="flex items-center gap-2 min-w-0">
         <div className="text-[#00d2ff] flex items-center justify-center shrink-0">
           {icon || <div className="w-2 h-2 bg-[#00d2ff] rounded-full"></div>}
         </div>
-        <h3 className="text-[#e2f1ff] text-[13px] font-bold tracking-wider drop-shadow-[0_0_6px_rgba(0,210,255,0.4)] whitespace-nowrap">
+        <h3 className="text-[#e2f1ff] text-[clamp(12px,0.82vw,15px)] font-bold tracking-wider drop-shadow-[0_0_6px_rgba(0,210,255,0.4)] whitespace-nowrap truncate">
           {title}
         </h3>
       </div>
-      
+
       <div className="flex items-center gap-1.5 shrink-0">
         {extra || null}
       </div>
     </div>
 
     {/* 面板内容区域 */}
-    <div className={`flex-1 p-3 overflow-hidden flex flex-col relative z-10 ${bodyClassName}`}>
+    <div className={`flex-1 min-h-0 p-[clamp(8px,0.75vw,14px)] overflow-hidden flex flex-col relative z-10 ${bodyClassName}`}>
       {children}
     </div>
   </div>
@@ -1508,48 +1516,61 @@ export interface YardWorkerPoint {
   status: '在岗' | '告警' | '离线';
   avatarBg?: string;
   personId?: string; // 关联 mockPersonnel EMP-xxx
+  worldPos3d?: [number, number, number];
 }
 
 const YARD_SPATIAL_WORKERS: YardWorkerPoint[] = [
-  // 1. 龙门吊作业区人员点位
-  { id: 'W-01', name: '李强', role: '起重指挥', area: '龙门吊作业区', top: '19%', left: '12.5%', status: '在岗', avatarBg: 'bg-emerald-500', personId: 'EMP-003' },
-  { id: 'W-02', name: '王伟', role: '龙门吊司机', area: '龙门吊作业区', top: '16.5%', left: '23%', status: '在岗', avatarBg: 'bg-blue-600', personId: 'EMP-001' },
-  { id: 'W-03', name: '张三', role: '合拢焊工', area: '龙门吊作业区', top: '16.5%', left: '33%', status: '在岗', avatarBg: 'bg-cyan-600', personId: 'EMP-001' },
-  // 龙门吊同一位置重叠聚焦人员 (聚焦 3 人)
-  { id: 'W-04A', name: '赵六', role: '装配钳工', area: '龙门吊作业区', top: '38.5%', left: '31%', status: '在岗', avatarBg: 'bg-amber-500', personId: 'EMP-006' },
-  { id: 'W-04B', name: '刘洋', role: '电焊工', area: '龙门吊作业区', top: '38.5%', left: '31%', status: '在岗', avatarBg: 'bg-indigo-600', personId: 'EMP-001' },
-  { id: 'W-04C', name: '王鹏', role: '起重辅助工', area: '龙门吊作业区', top: '38.5%', left: '31%', status: '在岗', avatarBg: 'bg-teal-600', personId: 'EMP-003' },
-  { id: 'W-05', name: '孙敏', role: '探伤工程师', area: '龙门吊作业区', top: '30.5%', left: '23%', status: '在岗', avatarBg: 'bg-teal-600', personId: 'EMP-002' },
+  // 1. 码头与船台作业区 (1#、2#、3#、4#、6#码头与西北龙门吊)
+  { id: 'W-01', name: '李强', role: '起重指挥', area: '西北龙门吊舾装区', top: '19%', left: '12.5%', status: '在岗', avatarBg: 'bg-emerald-500', personId: 'EMP-003', worldPos3d: [-52, 1.0, -32] },
+  { id: 'W-02', name: '王伟', role: '龙门吊司机', area: '西北龙门吊舾装区', top: '16.5%', left: '23%', status: '在岗', avatarBg: 'bg-blue-600', personId: 'EMP-001', worldPos3d: [-32, 1.0, -40] },
+  { id: 'W-05', name: '孙敏', role: '探伤工程师', area: '西北龙门吊舾装区', top: '30.5%', left: '23%', status: '在岗', avatarBg: 'bg-teal-600', personId: 'EMP-002', worldPos3d: [-22, 1.0, -24] },
+  { id: 'W-17', name: '林涛', role: 'PCTC舾装员', area: '2号码头泊位', top: '20%', left: '10%', status: '在岗', avatarBg: 'bg-amber-600', personId: 'EMP-005', worldPos3d: [-78, 5.2, -66] },
+  { id: 'W-12', name: '钱亮', role: '舾装管系工', area: '3号码头集装箱泊位', top: '27%', left: '72%', status: '在岗', avatarBg: 'bg-cyan-500', personId: 'EMP-005', worldPos3d: [12, 5.2, -66] },
+  { id: 'W-13', name: '徐峰', role: '电气调试工', area: '3号码头集装箱泊位', top: '38%', left: '75%', status: '在岗', avatarBg: 'bg-blue-600', personId: 'EMP-005', worldPos3d: [24, 5.2, -66] },
+  { id: 'W-14', name: '马涛', role: '船检工程师', area: '3号码头泊位', top: '45%', left: '79%', status: '在岗', avatarBg: 'bg-indigo-500', personId: 'EMP-002', worldPos3d: [-4, 2.0, -62] },
+  { id: 'W-18', name: '许磊', role: '桩腿调试工程师', area: '4号浮动码头风电船', top: '14%', left: '66%', status: '在岗', avatarBg: 'bg-purple-600', personId: 'EMP-002', worldPos3d: [48, 5.4, -88] },
+  { id: 'W-19', name: '宋杰', role: '密闭涂装检验员', area: '6号临水总装船台', top: '26%', left: '58%', status: '在岗', avatarBg: 'bg-orange-500', personId: 'EMP-004', worldPos3d: [49, 4.8, -32] },
+  { id: 'W-15', name: '杨光', role: '船台装配工', area: '1号干船坞LNG船', top: '12%', left: '8%', status: '在岗', avatarBg: 'bg-emerald-500', personId: 'EMP-006', worldPos3d: [84, 4.8, -22] },
+  { id: 'W-16', name: '方舟', role: '结构焊工', area: '1号干船坞LNG船', top: '22%', left: '16%', status: '在岗', avatarBg: 'bg-orange-600', personId: 'EMP-001', worldPos3d: [92, 4.8, -8] },
 
-  // 2. 钢材与预处理厂区人员点位
-  { id: 'W-06', name: '陈建国', role: '数控切割工', area: '钢材预处理厂区', top: '58%', left: '22%', status: '在岗', avatarBg: 'bg-blue-500', personId: 'EMP-006' },
-  // 钢材预处理同一点位重叠人员
-  { id: 'W-07A', name: '周志强', role: '行车吊运工', area: '钢材预处理厂区', top: '58%', left: '38%', status: '在岗', avatarBg: 'bg-purple-600', personId: 'EMP-003' },
-  { id: 'W-07B', name: '郑浩', role: '钢板质检员', area: '钢材预处理厂区', top: '58%', left: '38%', status: '在岗', avatarBg: 'bg-sky-600', personId: 'EMP-002' },
-  { id: 'W-08', name: '吴凯', role: '流水线操作工', area: '钢材预处理厂区', top: '63%', left: '48%', status: '在岗', avatarBg: 'bg-emerald-600', personId: 'EMP-006' },
-  { id: 'W-10', name: '黄海', role: '预处理喷砂工', area: '钢材预处理厂区', top: '82%', left: '45%', status: '在岗', avatarBg: 'bg-amber-600', personId: 'EMP-004' },
-  { id: 'W-11', name: '周华', role: '物料转运工', area: '钢材预处理厂区', top: '74%', left: '60%', status: '在岗', avatarBg: 'bg-slate-600', personId: 'EMP-003' },
+  // 2. 西侧户外分段建造区 & 涂装车间 & 西南中心仓库
+  { id: 'W-20', name: '陈勇', role: '分段装焊组长', area: '户外分段建造区', top: '44%', left: '9%', status: '在岗', avatarBg: 'bg-emerald-600', personId: 'EMP-001', worldPos3d: [-122, 1.2, 4] },
+  { id: 'W-21', name: '郭亮', role: '球鼻艏装配工', area: '户外分段建造区', top: '52%', left: '7%', status: '在岗', avatarBg: 'bg-rose-600', personId: 'EMP-006', worldPos3d: [-146, 1.2, 22] },
+  { id: 'W-32', name: '唐伟', role: '上建舾装技工', area: '户外分段建造区', top: '60%', left: '10%', status: '在岗', avatarBg: 'bg-sky-600', personId: 'EMP-005', worldPos3d: [-124, 1.2, 44] },
+  { id: 'W-22', name: '何超', role: '特种涂装技师', area: '涂装与特种车间', top: '28%', left: '14%', status: '在岗', avatarBg: 'bg-cyan-600', personId: 'EMP-004', worldPos3d: [-80, 1.2, -23] },
+  { id: 'W-24', name: '高强', role: '仓储调度员', area: '船用材料中心仓库', top: '76%', left: '11%', status: '在岗', avatarBg: 'bg-amber-600', personId: 'EMP-003', worldPos3d: [-116, 1.2, 82] },
 
-  // 3. S105轮及3号码头人员点位
-  { id: 'W-12', name: '钱亮', role: '舾装管系工', area: 'S105轮舾装泊位', top: '27%', left: '72%', status: '在岗', avatarBg: 'bg-cyan-500', personId: 'EMP-005' },
-  { id: 'W-13', name: '徐峰', role: '电气调试工', area: 'S105轮舾装泊位', top: '38%', left: '75%', status: '在岗', avatarBg: 'bg-blue-600', personId: 'EMP-005' },
-  { id: 'W-14', name: '马涛', role: '船检工程师', area: 'S105轮舾装泊位', top: '45%', left: '79%', status: '在岗', avatarBg: 'bg-indigo-500', personId: 'EMP-002' },
+  // 3. 中区车间、分段通道与预处理区 (保留聚合点位 + 各车间补齐)
+  { id: 'W-04A', name: '赵六', role: '装配钳工', area: '中区分段大组通道', top: '38.5%', left: '31%', status: '在岗', avatarBg: 'bg-amber-500', personId: 'EMP-006', worldPos3d: [-48, 1.0, 16] },
+  { id: 'W-04B', name: '刘洋', role: '电焊工', area: '中区分段大组通道', top: '38.5%', left: '31%', status: '在岗', avatarBg: 'bg-indigo-600', personId: 'EMP-001', worldPos3d: [-48, 1.0, 16] },
+  { id: 'W-04C', name: '王鹏', role: '起重辅助工', area: '中区分段大组通道', top: '38.5%', left: '31%', status: '在岗', avatarBg: 'bg-teal-600', personId: 'EMP-003', worldPos3d: [-48, 1.0, 16] },
+  { id: 'W-07A', name: '周志强', role: '行车吊运工', area: '中区预处理胎架区', top: '58%', left: '38%', status: '在岗', avatarBg: 'bg-purple-600', personId: 'EMP-003', worldPos3d: [-64, 1.0, 42] },
+  { id: 'W-07B', name: '郑浩', role: '钢板质检员', area: '中区预处理胎架区', top: '58%', left: '38%', status: '在岗', avatarBg: 'bg-sky-600', personId: 'EMP-002', worldPos3d: [-64, 1.0, 42] },
+  { id: 'W-06', name: '陈建国', role: '数控切割工', area: '制造部内场车间', top: '58%', left: '22%', status: '在岗', avatarBg: 'bg-blue-500', personId: 'EMP-006', worldPos3d: [-58, 1.2, 60] },
+  { id: 'W-08', name: '吴凯', role: '流水线操作工', area: '数控切割预处理车间', top: '63%', left: '48%', status: '在岗', avatarBg: 'bg-emerald-600', personId: 'EMP-006', worldPos3d: [-2, 1.2, 26] },
+  { id: 'W-03', name: '张三', role: '合拢焊工', area: '总组装焊车间', top: '48%', left: '56%', status: '在岗', avatarBg: 'bg-cyan-600', personId: 'EMP-001', worldPos3d: [34, 1.2, 26] },
+  { id: 'W-25', name: '韩博', role: '激光拼焊技师', area: '激光拼焊制造车间', top: '80%', left: '34%', status: '在岗', avatarBg: 'bg-blue-600', personId: 'EMP-001', worldPos3d: [-44, 1.2, 78] },
 
-  // 4. 1#船台分段区人员点位
-  { id: 'W-15', name: '杨光', role: '船台装配工', area: '1#船台分段区', top: '12%', left: '8%', status: '在岗', avatarBg: 'bg-emerald-500', personId: 'EMP-006' },
-  { id: 'W-16', name: '方舟', role: '结构焊工', area: '1#船台分段区', top: '22%', left: '16%', status: '在岗', avatarBg: 'bg-orange-600', personId: 'EMP-001' },
+  // 4. 东侧车间仓库与办公保障/门岗区域
+  { id: 'W-11', name: '周华', role: '物料转运工', area: '机电与舾装仓库', top: '74%', left: '60%', status: '在岗', avatarBg: 'bg-slate-600', personId: 'EMP-003', worldPos3d: [72, 1.2, 50] },
+  { id: 'W-27', name: '范明', role: '管系预制技师', area: '舾装管系加工车间', top: '46%', left: '84%', status: '在岗', avatarBg: 'bg-teal-600', personId: 'EMP-005', worldPos3d: [118, 1.2, 16] },
+  { id: 'W-28', name: '曹阳', role: '备件库管员', area: '钢材备件综合仓库', top: '68%', left: '84%', status: '在岗', avatarBg: 'bg-amber-600', personId: 'EMP-003', worldPos3d: [118, 1.2, 54] },
+  { id: 'W-10', name: '黄海', role: '安全巡检专员', area: '综合办公大楼', top: '82%', left: '45%', status: '在岗', avatarBg: 'bg-amber-600', personId: 'EMP-002', worldPos3d: [-10, 1.2, 76] },
+  { id: 'W-29', name: '罗军', role: '后勤保障安全员', area: '职工食堂与保障区', top: '81%', left: '62%', status: '在岗', avatarBg: 'bg-emerald-600', personId: 'EMP-004', worldPos3d: [40, 1.2, 79] },
+  { id: 'W-30', name: '谢宇', role: '大门安保值班员', area: '船厂主大门', top: '92%', left: '56%', status: '在岗', avatarBg: 'bg-blue-700', personId: 'EMP-002', worldPos3d: [22, 1.2, 104] },
+  { id: 'W-31', name: '邓刚', role: '物流门岗查验员', area: '重件物流西门', top: '92%', left: '26%', status: '在岗', avatarBg: 'bg-indigo-600', personId: 'EMP-003', worldPos3d: [-74, 1.2, 104] },
 ];
 
-// 厂区全景图空间设备标定数据 (精准对应各建筑实物位置)
+// 厂区全景图空间设备标定数据 (均衡覆盖各码头、船台、户外分段区、车间仓库与大门)
 const YARD_SPATIAL_DEVICES: SpatialDevice[] = [
-  // 1. 主基站 (广域高功率骨干节点)
+  // 1. 主基站 (广域高功率骨干节点，均衡覆盖全厂区东中西与码头)
   {
     id: 'DEV-BS-MAIN-01',
-    name: '龙门吊主梁中枢基站',
+    name: '西北龙门吊中枢主基站',
     category: 'main_station',
     categoryLabel: '主基站',
     code: 'BS-M-01',
-    location: '龙门吊立柱顶端与轨道中枢',
+    location: '西北龙门吊立柱与轨道中枢',
     top: '22%',
     left: '34%',
     status: 'online',
@@ -1558,7 +1579,8 @@ const YARD_SPATIAL_DEVICES: SpatialDevice[] = [
     battery: '外接供电 100%',
     frequency: '无线信道 CH2 (高精频段)',
     power: '28dBm (覆盖 R:150m)',
-    valueText: '骨干同步中 · 信号优秀'
+    valueText: '骨干同步中 · 信号优秀',
+    worldPos3d: [-36, 1.0, -34],
   },
   {
     id: 'DEV-BS-MAIN-02',
@@ -1566,7 +1588,7 @@ const YARD_SPATIAL_DEVICES: SpatialDevice[] = [
     category: 'main_station',
     categoryLabel: '主基站',
     code: 'BS-M-02',
-    location: '3号码头舾装指挥塔顶',
+    location: '3号码头舾装栈桥中枢',
     top: '38%',
     left: '70%',
     status: 'online',
@@ -1575,15 +1597,16 @@ const YARD_SPATIAL_DEVICES: SpatialDevice[] = [
     battery: '外接供电 100%',
     frequency: '无线信道 CH5 (高精频段)',
     power: '30dBm (覆盖 R:160m)',
-    valueText: '骨干同步中 · 信号优秀'
+    valueText: '骨干同步中 · 信号优秀',
+    worldPos3d: [-4, 1.5, -72],
   },
   {
     id: 'DEV-BS-MAIN-03',
-    name: '预处理总厂区主基站',
+    name: '中区分段大组主基站',
     category: 'main_station',
     categoryLabel: '主基站',
     code: 'BS-M-03',
-    location: '钢材厂房屋脊中央天线塔',
+    location: '中区胎架通道中央立杆',
     top: '64%',
     left: '36%',
     status: 'online',
@@ -1592,70 +1615,90 @@ const YARD_SPATIAL_DEVICES: SpatialDevice[] = [
     battery: '外接供电 100%',
     frequency: '无线信道 CH2 (高精频段)',
     power: '28dBm (覆盖 R:140m)',
-    valueText: '骨干同步中 · 信号优秀'
+    valueText: '骨干同步中 · 信号优秀',
+    worldPos3d: [-56, 1.0, 28],
   },
-
-  // 2. 作业面基站 (归类为主基站)
   {
     id: 'DEV-BS-WORK-01',
-    name: '数控下料切割工位主基站',
+    name: '数控切割预处理车间主基站',
     category: 'main_station',
     categoryLabel: '主基站',
     code: 'BS-W-01',
-    location: '智能下料流水线支架',
+    location: '数控切割预处理车间屋脊',
     top: '62%',
     left: '44%',
     status: 'online',
     coverageRadius: 75,
     coverageColor: '#00d2ff',
-    battery: '94% (太阳能/锂电)',
+    battery: '市电+UPS 100%',
     frequency: '无线信道 CH5 (高精频段)',
-    power: '18dBm (覆盖 R:90m)',
-    valueText: '挂载终端: 16台 · 测距精度 ±10cm'
+    power: '24dBm (覆盖 R:110m)',
+    valueText: '挂载终端: 18台 · 测距精度 ±10cm',
+    worldPos3d: [-2, 9.2, 14],
   },
   {
     id: 'DEV-BS-WORK-02',
-    name: '1#船台合拢作业主基站',
+    name: '1#干船坞合拢作业主基站',
     category: 'main_station',
     categoryLabel: '主基站',
     code: 'BS-W-02',
-    location: '1号码头船台外板支架',
+    location: '1号船台西侧坞墙支架',
     top: '16%',
     left: '18%',
     status: 'online',
-    coverageRadius: 70,
+    coverageRadius: 75,
     coverageColor: '#00d2ff',
-    battery: '88% (锂电池)',
+    battery: '94% (锂电备电)',
     frequency: '无线信道 CH2 (高精频段)',
-    power: '18dBm (覆盖 R:85m)',
-    valueText: '挂载终端: 22台 · 测距精度 ±10cm'
+    power: '22dBm (覆盖 R:95m)',
+    valueText: '挂载终端: 22台 · 测距精度 ±10cm',
+    worldPos3d: [70, 2.2, -26],
   },
   {
     id: 'DEV-BS-WORK-03',
-    name: 'S105轮甲板舾装主基站',
+    name: '西侧户外分段建造区主基站',
     category: 'main_station',
     categoryLabel: '主基站',
     code: 'BS-W-03',
-    location: 'S105轮舾装主甲板挂篮',
-    top: '42%',
-    left: '77%',
+    location: '户外分段建造区中央基站塔',
+    top: '48%',
+    left: '10%',
     status: 'online',
-    coverageRadius: 65,
+    coverageRadius: 90,
     coverageColor: '#00d2ff',
-    battery: '96%',
+    battery: '外接供电 100%',
     frequency: '无线信道 CH3 (高精频段)',
-    power: '16dBm (覆盖 R:80m)',
-    valueText: '挂载终端: 14台 · 测距精度 ±10cm'
+    power: '26dBm (覆盖 R:120m)',
+    valueText: '挂载终端: 15台 · 测距精度 ±10cm',
+    worldPos3d: [-134, 1.0, 18],
+  },
+  {
+    id: 'DEV-BS-EAST-01',
+    name: '东区机电舾装仓库主基站',
+    category: 'main_station',
+    categoryLabel: '主基站',
+    code: 'BS-E-01',
+    location: '机电与舾装仓库屋脊天线塔',
+    top: '68%',
+    left: '74%',
+    status: 'online',
+    coverageRadius: 95,
+    coverageColor: '#00d2ff',
+    battery: '外接供电 100%',
+    frequency: '无线信道 CH6 (高精频段)',
+    power: '26dBm (覆盖 R:125m)',
+    valueText: '骨干同步中 · 信号优秀',
+    worldPos3d: [86, 9.0, 50],
   },
 
-  // 3. 气体检测仪 (密闭与受限空间气体传感)
+  // 2. 气体检测仪 (码头船舱、涂装车间、激光拼焊与东区加工车间全覆盖)
   {
     id: 'DEV-GAS-01',
-    name: '钢材车间防爆气体探测器',
+    name: '钢材切割车间防爆气体探测器',
     category: 'gas_detector',
     categoryLabel: '气体探测器',
     code: 'GAS-01',
-    location: '预处理下料切割下风口',
+    location: '预处理胎架西侧下风口',
     top: '72%',
     left: '30%',
     status: 'online',
@@ -1664,34 +1707,108 @@ const YARD_SPATIAL_DEVICES: SpatialDevice[] = [
     battery: '98%',
     frequency: 'LoraWAN 470MHz',
     power: '检测半径 45m',
-    valueText: '可燃气: 0%LEL | VOC: 正常 | 达标'
+    valueText: '可燃气: 0%LEL | VOC: 正常 | 达标',
+    worldPos3d: [-74, 1.0, 28],
   },
   {
     id: 'DEV-GAS-02',
-    name: '龙门吊合拢舱段气体探测器',
+    name: '2号码头散货船舱气体探测器',
     category: 'gas_detector',
     categoryLabel: '气体探测器',
     code: 'GAS-02',
-    location: '合拢分段底舱通风口',
-    top: '32%',
-    left: '26%',
+    location: '2号码头东侧泊位舷梯口',
+    top: '20%',
+    left: '20%',
     status: 'online',
     coverageRadius: 55,
     coverageColor: '#00e676',
     battery: '91%',
     frequency: 'LoraWAN 470MHz',
     power: '检测半径 45m',
-    valueText: 'O₂: 20.9% | CO: 0ppm | 达标'
+    valueText: 'O₂: 20.9% | CO: 0ppm | 达标',
+    worldPos3d: [-40, 4.6, -66],
+  },
+  {
+    id: 'DEV-GAS-03',
+    name: '6号船台涂装气体探测器',
+    category: 'gas_detector',
+    categoryLabel: '气体探测器',
+    code: 'GAS-03',
+    location: '6号平船台VLCC左舷护壁',
+    top: '30%',
+    left: '58%',
+    status: 'online',
+    coverageRadius: 55,
+    coverageColor: '#00e676',
+    battery: '95%',
+    frequency: 'LoraWAN 470MHz',
+    power: '检测半径 45m',
+    valueText: 'VOC: 2.1ppm | O₂: 20.8% | 达标',
+    worldPos3d: [32, 2.2, -36],
+  },
+  {
+    id: 'DEV-GAS-04',
+    name: '涂装与特种车间VOC气体探测器',
+    category: 'gas_detector',
+    categoryLabel: '气体探测器',
+    code: 'GAS-04',
+    location: '涂装与特种车间排风口',
+    top: '32%',
+    left: '14%',
+    status: 'online',
+    coverageRadius: 55,
+    coverageColor: '#00e676',
+    battery: '96%',
+    frequency: 'LoraWAN 470MHz',
+    power: '检测半径 40m',
+    valueText: '苯系物/VOC 0.8mg/m³ | 达标',
+    worldPos3d: [-80, 9.0, -36],
+  },
+  {
+    id: 'DEV-GAS-05',
+    name: '激光拼焊车间保护气监测仪',
+    category: 'gas_detector',
+    categoryLabel: '气体探测器',
+    code: 'GAS-05',
+    location: '激光拼焊制造车间北门柱',
+    top: '82%',
+    left: '34%',
+    status: 'online',
+    coverageRadius: 50,
+    coverageColor: '#00e676',
+    battery: '100%',
+    frequency: 'LoraWAN 470MHz',
+    power: '检测半径 40m',
+    valueText: '氩气/CO₂浓度正常 | 烟尘达标',
+    worldPos3d: [-44, 8.8, 88],
+  },
+  {
+    id: 'DEV-GAS-06',
+    name: '舾装管系车间焊接气体探测器',
+    category: 'gas_detector',
+    categoryLabel: '气体探测器',
+    code: 'GAS-06',
+    location: '东侧舾装管系加工车间屋顶',
+    top: '48%',
+    left: '86%',
+    status: 'online',
+    coverageRadius: 55,
+    coverageColor: '#00e676',
+    battery: '97%',
+    frequency: 'LoraWAN 470MHz',
+    power: '检测半径 45m',
+    valueText: '可燃气 0%LEL | 通风状态正常',
+    worldPos3d: [134, 9.8, 16],
   },
 
-  // 4. 声光报警器 (吊装高危防碰与超距预警)
+  // 3. 声光报警器 (吊装、浮动码头、仓库与西大门防撞警示)
   {
     id: 'DEV-ALM-01',
     name: '龙门吊吊运防碰声光报警器',
     category: 'alarm',
     categoryLabel: '声光报警器',
     code: 'ALM-01',
-    location: '龙门吊主小车吊钩滑道',
+    location: '西北龙门吊轨行区东侧',
     top: '17%',
     left: '46%',
     status: 'online',
@@ -1700,15 +1817,16 @@ const YARD_SPATIAL_DEVICES: SpatialDevice[] = [
     battery: '100%',
     frequency: 'Zigbee 2.4GHz',
     power: '声光覆盖 80m',
-    valueText: '吊装警戒中 · 状态正常'
+    valueText: '吊装警戒中 · 状态正常',
+    worldPos3d: [-20, 1.0, -42],
   },
   {
     id: 'DEV-ALM-02',
-    name: '钢材运输通道防撞警报器',
+    name: '中区物流交叉口防撞报警器',
     category: 'alarm',
     categoryLabel: '声光报警器',
     code: 'ALM-02',
-    location: '预处理主干道路口道闸',
+    location: '中区胎架与干道交叉口',
     top: '52%',
     left: '52%',
     status: 'online',
@@ -1717,17 +1835,72 @@ const YARD_SPATIAL_DEVICES: SpatialDevice[] = [
     battery: '100%',
     frequency: 'Zigbee 2.4GHz',
     power: '声光覆盖 70m',
-    valueText: '车辆穿行声光联动正常'
+    valueText: 'SPMT平板车通行声光联动正常',
+    worldPos3d: [-26, 1.0, 44],
+  },
+  {
+    id: 'DEV-ALM-03',
+    name: '4号浮动码头防风声光报警器',
+    category: 'alarm',
+    categoryLabel: '声光报警器',
+    code: 'ALM-03',
+    location: '4号浮动码头登船引桥端头',
+    top: '14%',
+    left: '64%',
+    status: 'online',
+    coverageRadius: 65,
+    coverageColor: '#ff9800',
+    battery: '100%',
+    frequency: 'Zigbee 2.4GHz',
+    power: '声光覆盖 85m',
+    valueText: '水上桩腿吊装联锁正常',
+    worldPos3d: [48, 1.5, -78],
+  },
+  {
+    id: 'DEV-ALM-04',
+    name: '船用材料中心仓库消防报警器',
+    category: 'alarm',
+    categoryLabel: '声光报警器',
+    code: 'ALM-04',
+    location: '西南材料中心仓库装卸顶棚',
+    top: '76%',
+    left: '14%',
+    status: 'online',
+    coverageRadius: 60,
+    coverageColor: '#ff9800',
+    battery: '100%',
+    frequency: 'Zigbee 2.4GHz',
+    power: '声光覆盖 75m',
+    valueText: '仓库消防与叉车预警正常',
+    worldPos3d: [-134, 8.8, 82],
+  },
+  {
+    id: 'DEV-ALM-05',
+    name: '重件物流西门道闸声光报警器',
+    category: 'alarm',
+    categoryLabel: '声光报警器',
+    code: 'ALM-05',
+    location: '西侧货运大门门框立柱',
+    top: '90%',
+    left: '26%',
+    status: 'online',
+    coverageRadius: 60,
+    coverageColor: '#ff9800',
+    battery: '100%',
+    frequency: 'Zigbee 2.4GHz',
+    power: '声光覆盖 70m',
+    valueText: '重件出入限高声光警报正常',
+    worldPos3d: [-74, 7.6, 109],
   },
 
-  // 5. 摄像头 (AI智慧安防与违规识别)
+  // 4. 摄像头 (AI智慧安防，覆盖码头、船坞、车间、户外分段区、仓库与南大门)
   {
     id: 'DEV-CAM-01',
-    name: '香烟与烟火识别摄像头',
+    name: '3号码头登船天梯识别摄像头',
     category: 'camera',
     categoryLabel: '摄像头',
     code: 'CAM-01',
-    location: '制造部边跨高危烟火监控点',
+    location: '3号码头舾装泊位入口',
     top: '28%',
     left: '42%',
     status: 'online',
@@ -1736,25 +1909,117 @@ const YARD_SPATIAL_DEVICES: SpatialDevice[] = [
     battery: '市电 100%',
     frequency: 'RTSP 4K/30fps',
     power: '视场角 110°',
-    valueText: 'AI吸烟/明火检测使能 · 运行正常'
+    valueText: 'AI安全帽/救生衣识别使能 · 正常',
+    worldPos3d: [2, 1.4, -56],
   },
   {
     id: 'DEV-CAM-02',
-    name: '登船安全帽识别摄像头',
+    name: '1#干船坞合拢安全AI摄像头',
     category: 'camera',
     categoryLabel: '摄像头',
     code: 'CAM-02',
-    location: '2万吨船台登船天梯口',
+    location: '1号干船坞东侧坞壁高杆',
     top: '15%',
     left: '24%',
     status: 'online',
-    coverageRadius: 50,
+    coverageRadius: 55,
     coverageColor: '#a855f7',
     battery: '市电 100%',
     frequency: 'RTSP 1080P',
     power: '视场角 90°',
-    valueText: '安全帽/反光衣穿戴识别正常'
-  }
+    valueText: '坞内高空防坠与烟火AI监测正常',
+    worldPos3d: [106, 2.2, -14],
+  },
+  {
+    id: 'DEV-CAM-03',
+    name: '户外分段建造区全景摄像头',
+    category: 'camera',
+    categoryLabel: '摄像头',
+    code: 'CAM-03',
+    location: '户外分段建造区东沿通道',
+    top: '54%',
+    left: '14%',
+    status: 'online',
+    coverageRadius: 60,
+    coverageColor: '#a855f7',
+    battery: '市电 100%',
+    frequency: 'RTSP 4K/30fps',
+    power: '视场角 120°',
+    valueText: '分段吊装与人员边界入侵监测正常',
+    worldPos3d: [-112, 1.0, 34],
+  },
+  {
+    id: 'DEV-CAM-04',
+    name: '制造部内场车间AI监控摄像头',
+    category: 'camera',
+    categoryLabel: '摄像头',
+    code: 'CAM-04',
+    location: '制造部内场车间东侧檐口',
+    top: '62%',
+    left: '22%',
+    status: 'online',
+    coverageRadius: 55,
+    coverageColor: '#a855f7',
+    battery: '市电 100%',
+    frequency: 'RTSP 4K/30fps',
+    power: '视场角 110°',
+    valueText: '内场天车与烟火AI识别运行正常',
+    worldPos3d: [-74, 10.0, 62],
+  },
+  {
+    id: 'DEV-CAM-05',
+    name: '总组装焊车间全景摄像头',
+    category: 'camera',
+    categoryLabel: '摄像头',
+    code: 'CAM-05',
+    location: '总组装焊车间天窗脊顶',
+    top: '46%',
+    left: '58%',
+    status: 'online',
+    coverageRadius: 60,
+    coverageColor: '#a855f7',
+    battery: '市电 100%',
+    frequency: 'RTSP 4K/30fps',
+    power: '视场角 120°',
+    valueText: '总组焊接作业秩序监测正常',
+    worldPos3d: [34, 10.6, 14],
+  },
+  {
+    id: 'DEV-CAM-06',
+    name: '东区钢材备件仓库监控摄像头',
+    category: 'camera',
+    categoryLabel: '摄像头',
+    code: 'CAM-06',
+    location: '钢材备件综合仓库西侧檐口',
+    top: '66%',
+    left: '86%',
+    status: 'online',
+    coverageRadius: 55,
+    coverageColor: '#a855f7',
+    battery: '市电 100%',
+    frequency: 'RTSP 1080P',
+    power: '视场角 105°',
+    valueText: '物资进出与堆场AI巡检正常',
+    worldPos3d: [134, 9.0, 54],
+  },
+  {
+    id: 'DEV-CAM-07',
+    name: '船厂主大门人车卡口摄像头',
+    category: 'camera',
+    categoryLabel: '摄像头',
+    code: 'CAM-07',
+    location: '船厂南主大门门楼LED横梁',
+    top: '92%',
+    left: '56%',
+    status: 'online',
+    coverageRadius: 60,
+    coverageColor: '#a855f7',
+    battery: '市电 100%',
+    frequency: 'RTSP 4K/30fps',
+    power: '视场角 120°',
+    valueText: '车牌/安全帽入厂核验正常',
+    worldPos3d: [22, 10.2, 109],
+  },
 ];
 
 // 造船项目船模内部空间定位设备标定数据 (各造船项目具备差异化的设备数量、安装物理点位及监测参数)
@@ -2128,7 +2393,7 @@ const PROJECT_SPATIAL_DEVICES: Record<string, SpatialDevice[]> = {
 
 interface DashboardProps {
   onExit?: () => void;
-  onNavigate?: (view: ViewType, extra?: { personId?: string; autoPlay?: boolean; projectId?: string; viewScope?: 'yard' | 'project' }) => void;
+  onNavigate?: (view: ViewType, extra?: { personId?: string; autoPlay?: boolean; fromDashboard?: boolean; projectId?: string; viewScope?: 'yard' | 'project' }) => void;
   initialProjectId?: string;
   initialViewScope?: 'yard' | 'project';
   exhibitionMode?: boolean;
@@ -2151,7 +2416,7 @@ export function Dashboard({
 }: DashboardProps) {
   // 核心视图切换状态：'yard' (厂区) | 'project' (造船项目)
   const [viewScope, setViewScope] = useState<'yard' | 'project'>(initialViewScope || (initialProjectId ? 'project' : 'yard'));
-  
+
   // 选中的造船项目 (从项目管理列表中获取)
   const [selectedProjectId, setSelectedProjectId] = useState<string>(initialProjectId || 'PRJ-2026-LNG01');
   const [isProjectDropdownOpen, setIsProjectDropdownOpen] = useState(false);
@@ -2167,10 +2432,61 @@ export function Dashboard({
   // 选中的造船项目3D模型层次 (如底舱、中舱、甲板等轮船分层信息)
   const [selectedModelLevel, setSelectedModelLevel] = useState<ShipModelLevel>('all');
   const [showModelLevelMenu, setShowModelLevelMenu] = useState(false);
+  const [selectedFloor, setSelectedFloor] = useState<number | 'all'>('all');
+  const [isFloorDropdownOpen, setIsFloorDropdownOpen] = useState(false);
+
+  // Three.js 3D 场景视角控制状态
+  const [cameraPreset, setCameraPreset] = useState<YardCameraPreset>('overview');
+  const [presetVersion, setPresetVersion] = useState<number>(0);
+  const [isAutoOrbit, setIsAutoOrbit] = useState<boolean>(false);
+  const [simulateTide, setSimulateTide] = useState<boolean>(false);
+
+  useEffect(() => {
+    setCameraPreset('overview');
+    setSelectedFloor('all');
+    setIsFloorDropdownOpen(false);
+  }, [viewScope, selectedProjectId]);
+
+  // 浏览器原生全屏状态感知与切换，驱动全屏/大屏下各数据块长宽自适应
+  const dashboardRootRef = useRef<HTMLDivElement | null>(null);
+  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsBrowserFullscreen(Boolean(document.fullscreenElement || (document as any).webkitFullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+    };
+  }, []);
+
+  const toggleBrowserFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement && !(document as any).webkitFullscreenElement) {
+        const targetEl = dashboardRootRef.current || document.documentElement;
+        if (targetEl.requestFullscreen) {
+          await targetEl.requestFullscreen();
+        } else if ((targetEl as any).webkitRequestFullscreen) {
+          await (targetEl as any).webkitRequestFullscreen();
+        }
+      } else if (document.exitFullscreen) {
+        await document.exitFullscreen();
+      } else if ((document as any).webkitExitFullscreen) {
+        await (document as any).webkitExitFullscreen();
+      }
+    } catch {
+      // ignore if browser blocks fullscreen gesture
+    }
+  };
 
   const [currentTime, setCurrentTime] = useState(new Date());
   const [searchKey, setSearchKey] = useState('');
-  
+
   // 综合搜索类型定义 (仅保留人员与设备两种分类)
   type SearchTargetType = 'personnel' | 'device';
   const [searchTargetType, setSearchTargetType] = useState<SearchTargetType>('personnel');
@@ -2185,7 +2501,14 @@ export function Dashboard({
   const [showDeviceLayer, setShowDeviceLayer] = useState<boolean>(false);
   const [showFenceLayer, setShowFenceLayer] = useState<boolean>(true);
   const [showShipDistributionLayer, setShowShipDistributionLayer] = useState<boolean>(false);
-  const [selectedDeviceCategory, setSelectedDeviceCategory] = useState<DeviceCategoryType>('all');
+  const [selectedDeviceCategories, setSelectedDeviceCategories] = useState<Exclude<DeviceCategoryType, 'all'>[]>([
+    'main_station',
+    'gas_detector',
+    'alarm',
+    'camera',
+  ]);
+  const [showDeviceCategoryMenu, setShowDeviceCategoryMenu] = useState<boolean>(false);
+  const popupAnchorRef = useRef<HTMLDivElement | null>(null);
   const [selectedDeviceDetail, setSelectedDeviceDetail] = useState<SpatialDevice | null>(null);
   const [selectedFenceDetail, setSelectedFenceDetail] = useState<SpatialElectronicFence | null>(null);
   const [selectedWorkerDetail, setSelectedWorkerDetail] = useState<SpatialWorkerDetail | null>(null);
@@ -2279,7 +2602,7 @@ export function Dashboard({
 
     try {
       if (document.fullscreenElement) {
-        document.exitFullscreen().catch(() => {});
+        document.exitFullscreen().catch(() => { });
       }
     } catch {
       // ignore
@@ -2351,11 +2674,13 @@ export function Dashboard({
   };
 
   // 点击背景图：普通模式切换面板显隐；展厅模式下点击屏幕自动滑出/收起底部触控操作栏
-  const handleBackgroundClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (selectedDeviceDetail || selectedFenceDetail || selectedWorkerDetail || selectedShipDetail || selectedWorkerCluster || activeAlarmModalData || isAlarmListModalOpen || isProjectDropdownOpen || isSearchTypeDropdownOpen || isExitAuthOpen) {
+  const handleBackgroundClick = (e?: React.MouseEvent) => {
+    e?.stopPropagation?.();
+    if (selectedDeviceDetail || selectedFenceDetail || selectedWorkerDetail || selectedShipDetail || selectedWorkerCluster || activeAlarmModalData || isAlarmListModalOpen || isProjectDropdownOpen || isFloorDropdownOpen || isSearchTypeDropdownOpen || isExitAuthOpen || showDeviceCategoryMenu) {
       setIsProjectDropdownOpen(false);
+      setIsFloorDropdownOpen(false);
       setIsSearchTypeDropdownOpen(false);
+      setShowDeviceCategoryMenu(false);
       setSelectedDeviceDetail(null);
       setSelectedFenceDetail(null);
       setSelectedWorkerDetail(null);
@@ -2404,8 +2729,8 @@ export function Dashboard({
       let targetProj: any = null;
 
       // 厂区人员点位匹配 (姓名、工号/编号)
-      const yardMatch = YARD_SPATIAL_WORKERS.find(w => 
-        w.name.toLowerCase().includes(kw) || 
+      const yardMatch = YARD_SPATIAL_WORKERS.find(w =>
+        w.name.toLowerCase().includes(kw) ||
         (w.personId && w.personId.toLowerCase().includes(kw)) ||
         w.id.toLowerCase().includes(kw)
       );
@@ -2414,8 +2739,8 @@ export function Dashboard({
       let projMatch: any = null;
       let projMatchOwner: any = null;
       for (const prj of projectListConfig) {
-        const m = prj.markers.find(marker => 
-          marker.name.toLowerCase().includes(kw) || 
+        const m = prj.markers.find(marker =>
+          marker.name.toLowerCase().includes(kw) ||
           marker.id.toLowerCase().includes(kw) ||
           ((marker as any).personId && (marker as any).personId.toLowerCase().includes(kw))
         );
@@ -2501,9 +2826,9 @@ export function Dashboard({
       let targetScope: 'yard' | 'project' = viewScope;
       let targetProj: any = null;
 
-      const yardDevMatch = YARD_SPATIAL_DEVICES.find(d => 
-        d.name.toLowerCase().includes(kw) || 
-        d.code.toLowerCase().includes(kw) || 
+      const yardDevMatch = YARD_SPATIAL_DEVICES.find(d =>
+        d.name.toLowerCase().includes(kw) ||
+        d.code.toLowerCase().includes(kw) ||
         d.id.toLowerCase().includes(kw)
       );
 
@@ -2511,9 +2836,9 @@ export function Dashboard({
       let projDevOwner: any = null;
       for (const prj of projectListConfig) {
         const devs = PROJECT_SPATIAL_DEVICES[prj.id] || [];
-        const d = devs.find(item => 
-          item.name.toLowerCase().includes(kw) || 
-          item.code.toLowerCase().includes(kw) || 
+        const d = devs.find(item =>
+          item.name.toLowerCase().includes(kw) ||
+          item.code.toLowerCase().includes(kw) ||
           item.id.toLowerCase().includes(kw)
         );
         if (d) {
@@ -2555,7 +2880,9 @@ export function Dashboard({
           setViewScope('yard');
         }
         setShowDeviceLayer(true);
-        setSelectedDeviceCategory('all');
+        setSelectedDeviceCategories((prev) =>
+          prev.includes(matchedDev.category) ? prev : [...prev, matchedDev.category]
+        );
         setSelectedDeviceDetail(matchedDev);
         setAlarmNoticeToast(`已定位到设备：${matchedDev.name} (${matchedDev.code})`);
       } else {
@@ -2565,18 +2892,15 @@ export function Dashboard({
     setTimeout(() => setAlarmNoticeToast(null), 3500);
   };
 
-  // 动态获取当前背景图 (使用最新上传的宽屏版素材，保持等比例与清晰度不拉伸)
-  const currentBackgroundImage = viewScope === 'yard' ? '/assets/shipyard_wide_bg.jpg' : currentProject.bgImage;
-
   // 动态获取当前数据流
   const currentDistribution = viewScope === 'yard' ? yardDistributionData : currentProject.distributionData;
   const currentTypeData = viewScope === 'yard' ? yardTypeData : currentProject.typeData;
-  const currentAlarmTrendData = viewScope === 'yard' 
-    ? yardAlarmTrendData 
+  const currentAlarmTrendData = viewScope === 'yard'
+    ? yardAlarmTrendData
     : (projectAlarmTrendMap[currentProject.id] || yardAlarmTrendData);
   const currentAlerts = viewScope === 'yard' ? yardAlerts : currentProject.alerts;
   const currentDeviceSummary = viewScope === 'yard' ? { total: 512, online: 485, offline: 27, fault: 8 } : currentProject.deviceSummary;
-  
+
   // 动态获取当前设备类型统计 (包含台数与占比)
   const currentDeviceTypes = useMemo(() => {
     if (viewScope === 'yard') {
@@ -2645,463 +2969,212 @@ export function Dashboard({
   }, [currentAlerts]);
 
   // 动态获取当前空间定位设备
-  const allCurrentSpatialDevices = viewScope === 'yard' 
-    ? YARD_SPATIAL_DEVICES 
+  const allCurrentSpatialDevices = viewScope === 'yard'
+    ? YARD_SPATIAL_DEVICES
     : (PROJECT_SPATIAL_DEVICES[currentProject.id] || YARD_SPATIAL_DEVICES);
 
-  const activeFilteredDevices = allCurrentSpatialDevices.filter(dev => {
-    if (selectedDeviceCategory === 'all') return true;
-    return dev.category === selectedDeviceCategory;
-  });
+  const selectedDeviceCategory: DeviceCategoryType =
+    selectedDeviceCategories.length === 1 ? selectedDeviceCategories[0] : 'all';
+
+  const activeFilteredDevices = allCurrentSpatialDevices.filter(dev =>
+    selectedDeviceCategories.includes(dev.category)
+  );
+
+  const activePopupKey = selectedDeviceDetail
+    ? `dev-${selectedDeviceDetail.id}`
+    : selectedWorkerCluster
+      ? `w-${selectedWorkerCluster.top}_${selectedWorkerCluster.left}`
+      : selectedWorkerDetail
+        ? `${viewScope === 'yard' ? 'w' : 'pm'}-${selectedWorkerDetail.top}_${selectedWorkerDetail.left}`
+        : null;
 
   // 动态获取当前电子围栏
-  const currentFences = viewScope === 'yard' 
-    ? YARD_ELECTRONIC_FENCES 
+  const currentFences = viewScope === 'yard'
+    ? YARD_ELECTRONIC_FENCES
     : (PROJECT_ELECTRONIC_FENCES[currentProject.id] || []);
 
+  const isFullscreenLayout = isBrowserFullscreen || exhibitionMode;
+
   return (
-    <div 
+    <div
+      ref={dashboardRootRef}
       className="fixed inset-0 z-50 bg-[#020b14] text-[#e2f1ff] overflow-hidden flex flex-col font-sans select-none"
+      style={{
+        ['--hud-col-w' as string]: isFullscreenLayout
+          ? 'clamp(288px, 22.5vw, 468px)'
+          : 'clamp(272px, 21vw, 420px)',
+      }}
     >
-      
-      {/* 1. 全画幅静态背景底图 (厂区视角为宽屏鸟瞰总图 /assets/shipyard_wide_bg.jpg，船舶项目视角为高精度船型三维外观图) */}
-      <div 
-        onClick={handleBackgroundClick}
-        className="absolute inset-0 z-0 overflow-hidden bg-[#020b14] pointer-events-auto cursor-pointer"
-        title={exhibitionMode ? '轻触屏幕可呼出或收起底部触控操作栏' : '点击空白背景可切换两侧数据面板显隐'}
+
+      {/* 1. Three.js 智慧船厂三维数字孪生实时场景背景 (替换原静态背景图，支持全厂区鸟瞰与单船分层透视) */}
+      <div
+        className="absolute inset-0 z-0 overflow-hidden bg-[#020b14] pointer-events-auto"
       >
-        {/* 原版静态高清背景图片 (使用宽屏鸟瞰大图及各船型三维外观图) */}
-        <img 
-          src={currentBackgroundImage} 
-          alt={viewScope === 'yard' ? '船厂全景鸟瞰总图' : `${currentProject.name} 三维效果图`} 
-          className="w-full h-full object-cover select-none pointer-events-none transition-opacity duration-500"
-          draggable={false}
-        />
-        {/* 工业科技微光深色遮罩，提升前景图表与标定点的对比度与清晰度 */}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#020b14]/85 via-[#020b14]/40 to-[#020b14]/65 pointer-events-none" />
-        {/* 微弱科技网格扫描线覆层 */}
-        <div 
-          className="absolute inset-0 opacity-20 pointer-events-none"
-          style={{
-            backgroundImage: 'linear-gradient(rgba(0,210,255,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(0,210,255,0.06) 1px, transparent 1px)',
-            backgroundSize: '40px 40px'
+        <Shipyard3DScene
+          viewScope={viewScope}
+          projectId={currentProject.id}
+          selectedModelLevel={selectedModelLevel}
+          selectedFloor={selectedFloor}
+          isPanelsVisible={isPanelsVisible}
+          cameraPreset={cameraPreset}
+          presetVersion={presetVersion}
+          autoRotate={isAutoOrbit}
+          simulateTide={simulateTide}
+          showLabels={!showShipDistributionLayer}
+          showPersonnelLayer={showPersonnelLayer}
+          showDeviceLayer={showDeviceLayer}
+          showFenceLayer={showFenceLayer}
+          showShipDistributionLayer={showShipDistributionLayer}
+          selectedDeviceCategory={selectedDeviceCategory}
+          selectedDeviceCategories={selectedDeviceCategories}
+          activePopupKey={activePopupKey}
+          popupAnchorRef={popupAnchorRef}
+          spatialDevices={allCurrentSpatialDevices}
+          yardWorkers={YARD_SPATIAL_WORKERS}
+          projectMarkers={currentProject.markers}
+          onBackgroundClick={handleBackgroundClick}
+          onSelectProject={(pid) => {
+            const exists = projectListConfig.some((p) => p.id === pid);
+            if (exists) {
+              setSelectedDeviceDetail(null);
+              setSelectedWorkerDetail(null);
+              setSelectedWorkerCluster(null);
+              setSelectedFenceDetail(null);
+              setSelectedProjectId(pid);
+              setViewScope('project');
+              setShowModelLevelMenu(false);
+            }
           }}
+          onSelectFenceId={(fenceId) => {
+            const found =
+              currentFences.find((f) => f.id === fenceId) ||
+              (fenceId.endsWith('-FENCE-1') ? currentFences[0] : currentFences[1]);
+            if (found) {
+              setSelectedDeviceDetail(null);
+              setSelectedWorkerDetail(null);
+              setSelectedWorkerCluster(null);
+              setSelectedFenceDetail((prev) => (prev?.id === found.id ? null : found));
+            }
+          }}
+          onSelectDevice={(dev) => {
+            setSelectedFenceDetail(null);
+            setSelectedWorkerDetail(null);
+            setSelectedWorkerCluster(null);
+            setSelectedDeviceDetail((prev) => (prev?.id === dev.id ? null : dev));
+          }}
+          onSelectYardWorkerGroup={(workers) => {
+            setSelectedDeviceDetail(null);
+            setSelectedFenceDetail(null);
+            if (workers.length > 1) {
+              const first = workers[0];
+              setSelectedWorkerDetail(null);
+              setSelectedWorkerCluster((prev) =>
+                prev?.top === first.top && prev?.left === first.left
+                  ? null
+                  : {
+                    area: first.area,
+                    top: first.top,
+                    left: first.left,
+                    workers,
+                  }
+              );
+            } else if (workers.length === 1) {
+              const firstWorker = workers[0];
+              setSelectedWorkerCluster(null);
+              const targetId = `W-2026-${firstWorker.id}`;
+              setSelectedWorkerDetail((prev) =>
+                prev?.id === targetId
+                  ? null
+                  : {
+                    id: targetId,
+                    name: firstWorker.name,
+                    role: firstWorker.role,
+                    status: firstWorker.status === '在岗' ? 'online' : 'alarm',
+                    location: firstWorker.area,
+                    projectName: '厂区全景作业区',
+                    time: formatDate(currentTime),
+                    battery: '95%',
+                    signalPower: '-64 dBm (优秀)',
+                    phone: '138-1234-5678',
+                    company: '江南造船总装一厂',
+                    wearables: ['防爆UWB定位手环 #HB-092', '智能安全帽传感器'],
+                    top: firstWorker.top,
+                    left: firstWorker.left,
+                    workerRef: firstWorker,
+                  }
+              );
+            }
+          }}
+          onSelectProjectWorker={(marker) => {
+            setSelectedDeviceDetail(null);
+            setSelectedFenceDetail(null);
+            setSelectedWorkerCluster(null);
+            if (marker.type === 'alarm') {
+              setActiveAlarmModalData({
+                id: `ALERT-${marker.id}`,
+                time: formatDate(currentTime).split(' ')[1],
+                name: marker.name,
+                workerId: marker.id,
+                role: marker.role,
+                reason: `${marker.role}作业面未佩戴防护且触及禁入警戒线`,
+                location: `${currentProject.name} - ${marker.role}作业区`,
+                projectName: currentProject.name,
+                dangerLevel: 'high',
+                gasReading: '氧气 18.2% (偏低警告) | 可燃气 0%LEL',
+                deviceLinked: 'LNG-GAS-01 气体检测仪 & 龙门吊防碰声光报警器',
+                status: 'pending',
+              });
+            }
+            setSelectedWorkerDetail((prev) =>
+              prev?.id === marker.id
+                ? null
+                : {
+                  id: marker.id,
+                  name: marker.name,
+                  role: marker.role,
+                  status: marker.type,
+                  location: `${currentProject.name} - ${marker.role}作业面`,
+                  projectName: currentProject.name,
+                  time: formatDate(currentTime),
+                  battery: marker.type === 'offline' ? '12% (低电)' : '88%',
+                  signalPower: '-68 dBm (良好)',
+                  phone: '139-8765-4321',
+                  company: `${currentProject.shipType}建造工程部`,
+                  wearables: ['防爆定位手环', '气密作业感知徽章'],
+                  top: marker.top,
+                  left: marker.left,
+                }
+            );
+          }}
+          className="w-full h-full"
         />
-        {/* 造船项目视角专属的科幻蓝图微光覆层 */}
-        {viewScope === 'project' && (
-          <div className="absolute inset-0 bg-gradient-to-t from-[#020b14]/75 via-transparent to-[#020b14]/30 pointer-events-none"></div>
-        )}
+        {/* 边缘轻量渐晕遮罩：保留晴朗蓝天白云与海天一色视觉通透感，同时兼顾外围 HUD 面板对比度 */}
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_58%,rgba(9,20,38,0.42)_100%)] pointer-events-none" />
       </div>
 
       {/* ===================== 全画幅空间矢量标定图层 (全屏百分比对齐背景图) ===================== */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none z-20">
-        
 
-        {/* 1. 空间电子围栏多边形与工业作业状态浮标图层 (受 showFenceLayer 开关控制) */}
-        {showFenceLayer && (
-          <div className="absolute inset-0 pointer-events-none">
-            {/* SVG 多边形矢量图层 (确保 SVG 本身透传点位，而 polygon 精准响应单击与发光悬停) */}
-            <svg 
-              className="absolute inset-0 w-full h-full overflow-visible pointer-events-none" 
-              viewBox="0 0 100 100" 
-              preserveAspectRatio="none"
-              style={{ pointerEvents: 'none' }}
-            >
-              <defs>
-                <filter id="fence-glow-filter" x="-20%" y="-20%" width="140%" height="140%">
-                  <feGaussianBlur stdDeviation="0.6" result="blur" />
-                  <feComposite in="SourceGraphic" in2="blur" operator="over" />
-                </filter>
-              </defs>
 
-              {currentFences.map((fence) => (
-                <g 
-                  key={fence.id}
-                  className="cursor-pointer group pointer-events-auto"
-                  style={{ pointerEvents: 'all' }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedFenceDetail(prev => prev?.id === fence.id ? null : fence);
-                  }}
-                >
-                  {/* 多边形区域 (半透明彩色填充 + 发光霓虹边框，仅保留区域展示与单击查看详情) */}
-                  <polygon
-                    points={fence.points}
-                    fill={fence.fillColor}
-                    stroke={fence.strokeColor}
-                    strokeWidth="0.45"
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                    filter="url(#fence-glow-filter)"
-                    className="transition-all duration-300 group-hover:opacity-95 group-hover:stroke-white cursor-pointer pointer-events-auto"
-                    style={{ pointerEvents: 'all' }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedFenceDetail(prev => prev?.id === fence.id ? null : fence);
-                    }}
-                  >
-                    <title>{`点击查看电子围栏详情`}</title>
-                  </polygon>
-                </g>
-              ))}
-            </svg>
-          </div>
-        )}
+        {/* 电子围栏、设备与人员定位已全面集成至 Three.js 3D 实时场景与镜头同步投影层中 */}
 
-        {/* 2. 设备图层与信号覆盖范围 (受 showDeviceLayer 开关控制) */}
-        {showDeviceLayer && (
-          <div className="absolute inset-0 pointer-events-none transition-opacity duration-500 opacity-100">
-            {activeFilteredDevices.map((dev) => (
-              <div 
-                key={dev.id}
-                className="absolute pointer-events-auto transition-all z-20 group -translate-x-1/2 -translate-y-1/2 p-2"
-                style={{ top: dev.top, left: dev.left }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedDeviceDetail(prev => prev?.id === dev.id ? null : dev);
-                }}
-              >
-                {/* 📡 动态信号覆盖范围光圈 (带脉冲扫描波纹与范围标尺) */}
-                <div 
-                  className="absolute rounded-full pointer-events-none -translate-x-1/2 -translate-y-1/2 flex items-center justify-center transition-all duration-700"
-                  style={{
-                    width: `${dev.coverageRadius * 2}px`,
-                    height: `${dev.coverageRadius * 2}px`,
-                    top: '50%',
-                    left: '50%',
-                  }}
-                >
-                  {/* 背景半透明径向辐射色 */}
-                  <div 
-                    className="absolute inset-0 rounded-full border border-dashed opacity-60 transition-all duration-500 group-hover:opacity-95"
-                    style={{
-                      background: `radial-gradient(circle, ${dev.coverageColor}38 0%, ${dev.coverageColor}18 55%, transparent 75%)`,
-                      borderColor: `${dev.coverageColor}99`,
-                      boxShadow: `0 0 20px ${dev.coverageColor}33`,
-                    }}
-                  />
-
-                  {/* 动态扩散脉冲动画波纹 (Radar Ping) */}
-                  <div 
-                    className="absolute inset-0 rounded-full border animate-ping opacity-35"
-                    style={{ borderColor: dev.coverageColor, animationDuration: '3.5s' }}
-                  />
-
-                  {/* 信号覆盖范围半径标尺悬浮提示 */}
-                  <div 
-                    className="absolute bottom-1 right-2 text-[9px] font-mono px-1 rounded bg-[#030e1d]/80 text-[#8ab4f8] border border-white/10 opacity-0 group-hover:opacity-100 transition-opacity"
-                  >
-                    覆盖 R:{dev.coverageRadius}m
-                  </div>
-                </div>
-
-                {/* 📍 设备核心发光图标徽标 */}
-                <div 
-                  className="relative w-7 h-7 rounded-full border-2 border-white shadow-[0_0_15px_rgba(0,0,0,0.8)] flex items-center justify-center cursor-pointer transition-transform duration-300 hover:scale-130"
-                  style={{
-                    backgroundColor: dev.coverageColor,
-                    boxShadow: `0 0 16px ${dev.coverageColor}, inset 0 0 6px rgba(255,255,255,0.7)`
-                  }}
-                  title={`点击查看设备: ${dev.name} (${dev.categoryLabel})`}
-                >
-                  {dev.category === 'main_station' && <Radio className="w-3.5 h-3.5 text-white" />}
-                  {dev.category === 'gas_detector' && <Wind className="w-3.5 h-3.5 text-white" />}
-                  {dev.category === 'alarm' && <Volume2 className="w-3.5 h-3.5 text-white" />}
-                  {dev.category === 'camera' && <Camera className="w-3.5 h-3.5 text-white" />}
-                </div>
-
-                {/* 设备简易悬浮标签 (悬停时显现) */}
-                <div className="absolute top-8 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 pointer-events-none transition-all duration-200 translate-y-1 group-hover:translate-y-0 z-30">
-                  <div className="bg-[#061833]/95 border border-[#00d2ff]/80 text-[10px] text-white px-2 py-0.5 rounded shadow-lg whitespace-nowrap flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#00e676]"></span>
-                    <span>{dev.name}</span>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* 3. 人员定位点位 (受 showPersonnelLayer 开关控制) */}
-        {showPersonnelLayer && (
-          <div className="absolute inset-0 pointer-events-none transition-opacity duration-500 opacity-100">
-            {viewScope === 'yard' ? (
-              // 厂区人员点位：根据坐标分组，若出现人员聚焦，点位椭圆带出尖图标上显示聚焦人数
-              (() => {
-                const groupedMap = new Map<string, YardWorkerPoint[]>();
-                YARD_SPATIAL_WORKERS.forEach(w => {
-                  const key = `${w.top}_${w.left}`;
-                  if (!groupedMap.has(key)) {
-                    groupedMap.set(key, []);
-                  }
-                  groupedMap.get(key)!.push(w);
-                });
-
-                return Array.from(groupedMap.entries()).map(([key, workers]) => {
-                  const firstWorker = workers[0];
-                  const isClustered = workers.length > 1;
-
-                  return (
-                    <div 
-                      key={key}
-                      className="absolute pointer-events-auto z-20 group/marker cursor-pointer -translate-x-1/2 -translate-y-full flex flex-col items-center"
-                      style={{ top: firstWorker.top, left: firstWorker.left }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (isClustered) {
-                          // 点击人员聚焦聚合点：弹出聚焦人员列表
-                          setSelectedWorkerDetail(null);
-                          setSelectedWorkerCluster(prev => (prev?.top === firstWorker.top && prev?.left === firstWorker.left) ? null : {
-                            area: firstWorker.area,
-                            top: firstWorker.top,
-                            left: firstWorker.left,
-                            workers: workers
-                          });
-                        } else {
-                          // 单个工人：直接显示详细信息气泡
-                          setSelectedWorkerCluster(null);
-                          const targetId = `W-2026-${firstWorker.id}`;
-                          setSelectedWorkerDetail(prev => prev?.id === targetId ? null : {
-                            id: targetId,
-                            name: firstWorker.name,
-                            role: firstWorker.role,
-                            status: firstWorker.status === '在岗' ? 'online' : 'alarm',
-                            location: firstWorker.area,
-                            projectName: '厂区全景作业区',
-                            time: formatDate(currentTime),
-                            battery: '95%',
-                            signalPower: '-64 dBm (优秀)',
-                            phone: '138-1234-5678',
-                            company: '江南造船总装一厂',
-                            wearables: ['防爆UWB定位手环 #HB-092', '智能安全帽传感器'],
-                            top: firstWorker.top,
-                            left: firstWorker.left,
-                            workerRef: firstWorker
-                          });
-                        }
-                      }}
-                    >
-                      {/* 🎯 定位人员图标：点位椭圆带出尖设计 (聚焦显示聚焦人数，单人显示人员图标) */}
-                      <div className="relative flex flex-col items-center transition-all duration-300 group-hover/marker:scale-125 select-none">
-                        {/* 椭圆主体 */}
-                        <div 
-                          className={`flex items-center justify-center border-2 border-white transition-all shadow-[0_2px_8px_rgba(0,0,0,0.4)] ${
-                            isClustered
-                              ? 'min-w-[34px] px-2 h-[25px] rounded-full bg-gradient-to-b from-[#00f0ff] via-[#0099ff] to-[#0055d4] text-white shadow-[0_0_14px_rgba(0,210,255,0.85)]'
-                              : firstWorker.status === '告警'
-                                ? 'w-7 h-[25px] rounded-full bg-gradient-to-b from-[#ff5252] via-[#e53935] to-[#b71c1c] text-white shadow-[0_0_14px_rgba(255,23,68,0.85)] animate-pulse'
-                                : 'w-7 h-[25px] rounded-full bg-gradient-to-b from-[#00e676] via-[#00c853] to-[#007e33] text-white shadow-[0_0_12px_rgba(0,230,118,0.85)]'
-                          }`}
-                        >
-                          {isClustered ? (
-                            /* 聚焦情况显示聚焦的人数 */
-                            <div className="flex items-center gap-0.5 leading-none">
-                              <Users className="w-3 h-3 text-white shrink-0 mr-0.5" />
-                              <span className="font-mono text-xs font-black text-white tracking-tight">{workers.length}</span>
-                            </div>
-                          ) : (
-                            <User className="w-3.5 h-3.5 text-white" />
-                          )}
-                        </div>
-
-                        {/* 椭圆底部出尖设计 (倒三角平滑尖端向下指向地面坐标) */}
-                        <div 
-                          className={`w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[6px] -mt-[1px] drop-shadow-[0_2px_3px_rgba(0,0,0,0.5)] ${
-                            isClustered
-                              ? 'border-t-[#0055d4]'
-                              : firstWorker.status === '告警'
-                                ? 'border-t-[#b71c1c]'
-                                : 'border-t-[#007e33]'
-                          }`}
-                        />
-
-                        {/* 地面微光波纹/投影光斑 */}
-                        <div className="relative -mt-[1px] flex items-center justify-center">
-                          <div 
-                            className={`w-2.5 h-1 rounded-full blur-[0.5px] ${
-                              isClustered 
-                                ? 'bg-[#00f0ff]/80 shadow-[0_0_8px_#00f0ff]' 
-                                : firstWorker.status === '告警'
-                                  ? 'bg-[#ff1744]/80 shadow-[0_0_8px_#ff1744]'
-                                  : 'bg-[#00e676]/80 shadow-[0_0_8px_#00e676]'
-                            }`} 
-                          />
-                          {isClustered && (
-                            <div className="absolute w-4 h-1.5 rounded-full border border-[#00f0ff]/70 animate-ping opacity-60" />
-                          )}
-                        </div>
-                      </div>
-
-                      {/* 人员悬浮快速标签 */}
-                      <div className="absolute -top-8 left-1/2 -translate-x-1/2 opacity-0 group-hover/marker:opacity-100 pointer-events-none transition-all duration-200 z-50">
-                        <div className="bg-[#061833]/95 border border-[#00d2ff] text-[10px] text-white px-2.5 py-1 rounded-lg shadow-xl whitespace-nowrap flex items-center gap-1.5 backdrop-blur-md">
-                          {isClustered ? (
-                            <div className="flex items-center gap-1 font-medium">
-                              <span className="text-[#00e5ff] font-bold">人员聚焦 {workers.length} 人：</span>
-                              <span className="text-white">{workers.map(w => w.name).join('、')}</span>
-                              <span className="text-cyan-300/80">({firstWorker.area})</span>
-                            </div>
-                          ) : (
-                            <div className="flex items-center gap-1 font-medium">
-                              <span className="text-[#00e676] font-bold">{firstWorker.name}</span>
-                              <span className="text-[#8ab4f8]">({firstWorker.role} · {firstWorker.area})</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                });
-              })()
-            ) : (
-              (() => {
-                const projGrouped = new Map<string, typeof currentProject.markers>();
-                currentProject.markers.forEach(m => {
-                  const key = `${m.top}_${m.left}`;
-                  if (!projGrouped.has(key)) {
-                    projGrouped.set(key, []);
-                  }
-                  projGrouped.get(key)!.push(m);
-                });
-
-                return Array.from(projGrouped.entries()).map(([key, pMarkers]) => {
-                  const firstMarker = pMarkers[0];
-                  const isClustered = pMarkers.length > 1;
-
-                  return (
-                    <div 
-                      key={key}
-                      className="absolute pointer-events-auto z-20 group/marker cursor-pointer -translate-x-1/2 -translate-y-full flex flex-col items-center"
-                      style={{ top: firstMarker.top, left: firstMarker.left }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (firstMarker.type === 'alarm') {
-                          setActiveAlarmModalData({
-                            id: `ALERT-${firstMarker.id}`,
-                            time: formatDate(currentTime).split(' ')[1],
-                            name: firstMarker.name,
-                            workerId: firstMarker.id,
-                            role: firstMarker.role,
-                            reason: `${firstMarker.role}作业面未佩戴防护且触及禁入警戒线`,
-                            location: `${currentProject.name} - ${firstMarker.role}作业区`,
-                            projectName: currentProject.name,
-                            dangerLevel: 'high',
-                            gasReading: '氧气 18.2% (偏低警告) | 可燃气 0%LEL',
-                            deviceLinked: 'LNG-GAS-01 气体检测仪 & 龙门吊防碰声光报警器',
-                            status: 'pending'
-                          });
-                        }
-                        setSelectedWorkerDetail(prev => prev?.id === firstMarker.id ? null : {
-                          id: firstMarker.id,
-                          name: firstMarker.name,
-                          role: firstMarker.role,
-                          status: firstMarker.type,
-                          location: `${currentProject.name} - ${firstMarker.role}作业面`,
-                          projectName: currentProject.name,
-                          time: formatDate(currentTime),
-                          battery: firstMarker.type === 'offline' ? '12% (低电)' : '88%',
-                          signalPower: '-68 dBm (良好)',
-                          phone: '139-8765-4321',
-                          company: `${currentProject.shipType}建造工程部`,
-                          wearables: ['防爆定位手环', '气密作业感知徽章'],
-                          top: firstMarker.top,
-                          left: firstMarker.left
-                        });
-                      }}
-                    >
-                      {/* 🎯 定位人员图标：点位椭圆带出尖设计 */}
-                      <div className="relative flex flex-col items-center transition-all duration-300 group-hover/marker:scale-125 select-none">
-                        {/* 椭圆主体 */}
-                        <div 
-                          className={`flex items-center justify-center border-2 border-white transition-all shadow-[0_2px_8px_rgba(0,0,0,0.4)] ${
-                            isClustered
-                              ? 'min-w-[34px] px-2 h-[25px] rounded-full bg-gradient-to-b from-[#00f0ff] via-[#0099ff] to-[#0055d4] text-white shadow-[0_0_14px_rgba(0,210,255,0.85)]'
-                              : firstMarker.type === 'alarm'
-                                ? 'w-7 h-[25px] rounded-full bg-gradient-to-b from-[#ff5252] via-[#e53935] to-[#b71c1c] text-white shadow-[0_0_14px_rgba(255,23,68,0.85)] animate-pulse'
-                                : firstMarker.type === 'offline'
-                                  ? 'w-7 h-[25px] rounded-full bg-gradient-to-b from-[#ffb300] via-[#fb8c00] to-[#e65100] text-white shadow-[0_0_10px_rgba(255,179,0,0.7)]'
-                                  : 'w-7 h-[25px] rounded-full bg-gradient-to-b from-[#00e676] via-[#00c853] to-[#007e33] text-white shadow-[0_0_12px_rgba(0,230,118,0.85)]'
-                          }`}
-                        >
-                          {isClustered ? (
-                            <div className="flex items-center gap-0.5 leading-none">
-                              <Users className="w-3 h-3 text-white shrink-0 mr-0.5" />
-                              <span className="font-mono text-xs font-black text-white tracking-tight">{pMarkers.length}</span>
-                            </div>
-                          ) : (
-                            <User className="w-3.5 h-3.5 text-white" />
-                          )}
-                        </div>
-
-                        {/* 椭圆底部出尖设计 */}
-                        <div 
-                          className={`w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[6px] -mt-[1px] drop-shadow-[0_2px_3px_rgba(0,0,0,0.5)] ${
-                            isClustered
-                              ? 'border-t-[#0055d4]'
-                              : firstMarker.type === 'alarm'
-                                ? 'border-t-[#b71c1c]'
-                                : firstMarker.type === 'offline'
-                                  ? 'border-t-[#e65100]'
-                                  : 'border-t-[#007e33]'
-                          }`}
-                        />
-
-                        {/* 地面微光 */}
-                        <div className="relative -mt-[1px] flex items-center justify-center">
-                          <div 
-                            className={`w-2.5 h-1 rounded-full blur-[0.5px] ${
-                              isClustered
-                                ? 'bg-[#00f0ff]/80 shadow-[0_0_8px_#00f0ff]'
-                                : firstMarker.type === 'alarm'
-                                  ? 'bg-[#ff1744]/80 shadow-[0_0_8px_#ff1744]'
-                                  : firstMarker.type === 'offline'
-                                    ? 'bg-[#ffb300]/80 shadow-[0_0_8px_#ffb300]'
-                                    : 'bg-[#00e676]/80 shadow-[0_0_8px_#00e676]'
-                            }`} 
-                          />
-                          {isClustered && (
-                            <div className="absolute w-4 h-1.5 rounded-full border border-[#00f0ff]/70 animate-ping opacity-60" />
-                          )}
-                        </div>
-                      </div>
-
-                      {/* 悬停信息浮层 */}
-                      <div className="absolute -top-8 left-1/2 -translate-x-1/2 opacity-0 group-hover/marker:opacity-100 pointer-events-none transition-all duration-200 z-50">
-                        <div className="bg-[#061833]/95 border border-[#00d2ff] text-[10px] text-white px-2.5 py-1 rounded-lg shadow-xl whitespace-nowrap flex items-center gap-1 backdrop-blur-md">
-                          {isClustered ? (
-                            <span className="text-[#00e5ff] font-bold">人员聚焦 {pMarkers.length} 人：{pMarkers.map(m => m.name).join('、')}</span>
-                          ) : (
-                            <>
-                              <span className="text-[#00e676] font-bold">{firstMarker.name}</span>
-                              <span className="text-[#8ab4f8]">({firstMarker.role})</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                });
-              })()
-            )}
-          </div>
-        )}
-
-        {/* 4. 6个停泊区域 (编号1~6) 精简图层 (仅在全景模式 viewScope === 'yard' 下显示) */}
+        {/* 4. 6个停泊区域 (编号1~6) 精简图层 (仅在全景模式 viewScope === 'yard' 下显示，自适应避让右侧数据面板) */}
         {viewScope === 'yard' && showShipDistributionLayer && (
-          <div className="absolute inset-0 pointer-events-none transition-opacity duration-500 opacity-100">
+          <div
+            className={`absolute top-[128px] z-30 pointer-events-auto flex flex-col gap-2 overflow-y-auto pr-1 transition-all duration-500 ${isPanelsVisible
+              ? 'right-[356px] max-h-[calc(100vh-280px)]'
+              : 'right-5 max-h-[calc(100vh-160px)]'
+              }`}
+          >
             {DOCK_ZONES_CONFIG.map((dock) => {
               const zoneShips = IN_CONSTRUCTION_SHIP_PARKINGS.filter((s) => s.zoneNumber === dock.zoneNumber);
               return (
-                <div 
+                <div
                   key={dock.dockId}
-                  className="absolute pointer-events-auto flex flex-col items-start select-none transition-all duration-300"
-                  style={{
-                    top: dock.top,
-                    left: dock.left
-                  }}
+                  className="flex flex-col items-start select-none transition-all duration-300"
                 >
                   {/* 1) 码头精简主体条：只留编号、名称和当前占用情况 */}
-                  <div 
+                  <div
                     className="rounded-full bg-[#061833]/95 border px-3 py-1 text-xs flex items-center gap-2 shadow-[0_4px_16px_rgba(0,0,0,0.85)] backdrop-blur-md"
                     style={{
                       borderColor: dock.borderColor,
@@ -3109,7 +3182,7 @@ export function Dashboard({
                     }}
                   >
                     {/* 编号 */}
-                    <span 
+                    <span
                       className="w-5 h-5 rounded-full flex items-center justify-center font-bold font-mono text-[11px] text-white shrink-0 shadow"
                       style={{ backgroundColor: dock.borderColor }}
                     >
@@ -3131,11 +3204,10 @@ export function Dashboard({
                       {zoneShips.map((ship) => {
                         const isSelected = viewScope === 'project' && currentProject.id === ship.projectId;
                         return (
-                          <div 
+                          <div
                             key={ship.projectId}
-                            className={`bg-[#061833]/92 border hover:border-[#00d2ff] rounded-xl px-2.5 py-1.5 text-xs backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.7)] flex items-center gap-2 cursor-pointer transition-all hover:scale-[1.02] ${
-                              isSelected ? 'ring-2 ring-[#00d2ff] bg-[#0c2e5a]' : ''
-                            }`}
+                            className={`bg-[#061833]/92 border hover:border-[#00d2ff] rounded-xl px-2.5 py-1.5 text-xs backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.7)] flex items-center gap-2 cursor-pointer transition-all hover:scale-[1.02] ${isSelected ? 'ring-2 ring-[#00d2ff] bg-[#0c2e5a]' : ''
+                              }`}
                             style={{ borderColor: isSelected ? '#00d2ff' : `${ship.badgeColor}88` }}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -3179,20 +3251,26 @@ export function Dashboard({
           </div>
         )}
 
-        {/* 📋 4. 点击电子围栏弹出的详情卡片 (精简化：保留名称标题、所属项目、围栏类型、创建时间、关联布设设备) */}
+        {/* 📋 4. 点击电子围栏弹出的详情卡片 (避让顶部 3D视角切换栏 与 左侧图层面板，置于右侧安全空域) */}
         {selectedFenceDetail && (
-          <div 
+          <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute top-24 left-1/2 -translate-x-1/2 w-84 bg-[#061833]/96 border backdrop-blur-xl rounded-2xl p-4 shadow-[0_8px_32px_rgba(0,0,0,0.85)] z-50 animate-fadeIn pointer-events-auto"
-            style={{ borderColor: selectedFenceDetail.strokeColor, boxShadow: `0 0 28px ${selectedFenceDetail.strokeColor}55` }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed top-[clamp(148px,18vh,188px)] w-[min(336px,calc(100vw-48px))] max-h-[calc(100vh-310px)] overflow-y-auto bg-[#061833]/96 border backdrop-blur-xl rounded-2xl p-4 shadow-[0_8px_32px_rgba(0,0,0,0.85)] z-[65] animate-fadeIn pointer-events-auto transition-all duration-300"
+            style={{
+              right: isPanelsVisible ? 'calc(var(--hud-col-w, 330px) + clamp(20px, 2vw, 34px))' : '24px',
+              borderColor: selectedFenceDetail.strokeColor,
+              boxShadow: `0 0 28px ${selectedFenceDetail.strokeColor}55`,
+            }}
           >
             {/* 标题栏 (名称标题) */}
             <div className="flex items-center justify-between border-b border-[#1f4a7c]/80 pb-2.5 mb-3">
               <div className="flex items-center gap-2.5">
-                <div 
+                <div
                   className="w-8 h-8 rounded-xl flex items-center justify-center border shrink-0"
-                  style={{ 
-                    backgroundColor: `${selectedFenceDetail.strokeColor}22`, 
+                  style={{
+                    backgroundColor: `${selectedFenceDetail.strokeColor}22`,
                     borderColor: selectedFenceDetail.strokeColor,
                     color: selectedFenceDetail.strokeColor
                   }}
@@ -3204,7 +3282,7 @@ export function Dashboard({
                   <span className="text-[10px] text-[#8ab4f8] font-mono">{selectedFenceDetail.code}</span>
                 </div>
               </div>
-              <button 
+              <button
                 onClick={() => setSelectedFenceDetail(null)}
                 className="text-[#8ab4f8] hover:text-white p-1 rounded-full hover:bg-white/10 cursor-pointer shrink-0 ml-1"
                 title="关闭"
@@ -3228,13 +3306,13 @@ export function Dashboard({
                 <span className="text-[#8ab4f8] shrink-0 mr-2">围栏类型</span>
                 <span className="font-medium text-[#00e5ff] truncate max-w-[180px]">
                   {selectedFenceDetail.type === 'dock' ? '深水舾装码头水域围栏' :
-                   selectedFenceDetail.type === 'crane' ? '起重吊装防碰警戒围栏' :
-                   selectedFenceDetail.type === 'assembly' ? '钢材切割下料作业围栏' :
-                   selectedFenceDetail.type === 'hull' ? '船台分段合拢警戒围栏' :
-                   selectedFenceDetail.name.includes('受限') || selectedFenceDetail.name.includes('密闭') ? '受限空间安全管控围栏' :
-                   selectedFenceDetail.name.includes('动火') ? '特级动火作业监控围栏' :
-                   selectedFenceDetail.name.includes('高空') || selectedFenceDetail.name.includes('防坠') ? '高空防坠安全管控围栏' :
-                   '生产安全立体电子围栏'}
+                    selectedFenceDetail.type === 'crane' ? '起重吊装防碰警戒围栏' :
+                      selectedFenceDetail.type === 'assembly' ? '钢材切割下料作业围栏' :
+                        selectedFenceDetail.type === 'hull' ? '船台分段合拢警戒围栏' :
+                          selectedFenceDetail.name.includes('受限') || selectedFenceDetail.name.includes('密闭') ? '受限空间安全管控围栏' :
+                            selectedFenceDetail.name.includes('动火') ? '特级动火作业监控围栏' :
+                              selectedFenceDetail.name.includes('高空') || selectedFenceDetail.name.includes('防坠') ? '高空防坠安全管控围栏' :
+                                '生产安全立体电子围栏'}
                 </span>
               </div>
 
@@ -3272,279 +3350,261 @@ export function Dashboard({
           </div>
         )}
 
-        {/* 📱 5. 点击空间设备弹出的冒泡参数卡片 (靠近元件位置显示，点击实现开关) */}
-        {selectedDeviceDetail && (
-          <div 
-            onClick={(e) => e.stopPropagation()}
-            className="absolute z-50 animate-fadeIn pointer-events-auto transition-all duration-200"
-            style={{
-              top: selectedDeviceDetail.top,
-              left: selectedDeviceDetail.left,
-              transform: 'translate(-50%, -100%)',
-              marginTop: '-18px'
-            }}
-          >
-            <div className="w-80 bg-[#061833]/95 border border-[#00e5ff] backdrop-blur-xl rounded-2xl p-3.5 shadow-[0_8px_32px_rgba(0,0,0,0.85),0_0_24px_rgba(0,229,255,0.35)] relative text-[#e2f1ff]">
-              {/* 向下指向的冒泡小小三角 */}
-              <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 bg-[#061833] border-r border-b border-[#00e5ff] rotate-45"></div>
+        {/* 📱👤👥 5-7. 实时跟随 3D 人员/设备锚点的冒泡信息卡片容器 (60fps 投影跟随) */}
+        <div
+          ref={popupAnchorRef}
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed left-0 top-0 z-[70] select-none will-change-transform"
+          style={{ opacity: 0, pointerEvents: 'none' }}
+        >
+          {/* 📱 5. 点击空间设备弹出的冒泡参数卡片 (靠近元件位置显示，点击实现开关) */}
+          {selectedDeviceDetail && (
+            <div className="animate-fadeIn pointer-events-auto">
+              <div className="w-80 bg-[#061833]/95 border border-[#00e5ff] backdrop-blur-xl rounded-2xl p-3.5 shadow-[0_8px_32px_rgba(0,0,0,0.85),0_0_24px_rgba(0,229,255,0.35)] relative text-[#e2f1ff]">
+                {/* 向下指向的冒泡小小三角 */}
+                <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 bg-[#061833] border-r border-b border-[#00e5ff] rotate-45"></div>
 
-              <div className="flex items-center justify-between border-b border-[#1f4a7c]/80 pb-2 mb-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div 
-                    className="w-7 h-7 rounded-lg flex items-center justify-center border shrink-0"
-                    style={{ 
-                      backgroundColor: `${selectedDeviceDetail.coverageColor}22`, 
-                      borderColor: selectedDeviceDetail.coverageColor,
-                      color: selectedDeviceDetail.coverageColor
-                    }}
-                  >
-                    {selectedDeviceDetail.category === 'main_station' && <Radio className="w-4 h-4" />}
-                    {selectedDeviceDetail.category === 'gas_detector' && <Wind className="w-4 h-4" />}
-                    {selectedDeviceDetail.category === 'alarm' && <Volume2 className="w-4 h-4" />}
-                    {selectedDeviceDetail.category === 'camera' && <Camera className="w-4 h-4" />}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <h4 className="text-xs font-bold text-white leading-none truncate">{selectedDeviceDetail.name}</h4>
-                      <span className="text-[9px] px-1.5 py-0.2 rounded-full font-bold bg-[#00e676]/15 text-[#00e676] border border-[#00e676]/40 flex items-center gap-1 shrink-0">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#00e676] animate-pulse"></span>
-                        在线
-                      </span>
+                <div className="flex items-center justify-between border-b border-[#1f4a7c]/80 pb-2 mb-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div
+                      className="w-7 h-7 rounded-lg flex items-center justify-center border shrink-0"
+                      style={{
+                        backgroundColor: `${selectedDeviceDetail.coverageColor}22`,
+                        borderColor: selectedDeviceDetail.coverageColor,
+                        color: selectedDeviceDetail.coverageColor
+                      }}
+                    >
+                      {selectedDeviceDetail.category === 'main_station' && <Radio className="w-4 h-4" />}
+                      {selectedDeviceDetail.category === 'gas_detector' && <Wind className="w-4 h-4" />}
+                      {selectedDeviceDetail.category === 'alarm' && <Volume2 className="w-4 h-4" />}
+                      {selectedDeviceDetail.category === 'camera' && <Camera className="w-4 h-4" />}
                     </div>
-                    <span className="text-[10px] text-[#8ab4f8] font-mono block mt-0.5">{selectedDeviceDetail.code} · {selectedDeviceDetail.categoryLabel}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <h4 className="text-xs font-bold text-white leading-none truncate">{selectedDeviceDetail.name}</h4>
+                        <span className="text-[9px] px-1.5 py-0.2 rounded-full font-bold bg-[#00e676]/15 text-[#00e676] border border-[#00e676]/40 flex items-center gap-1 shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#00e676] animate-pulse"></span>
+                          在线
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-[#8ab4f8] font-mono block mt-0.5">{selectedDeviceDetail.code} · {selectedDeviceDetail.categoryLabel}</span>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setSelectedDeviceDetail(null)}
+                    className="text-[#8ab4f8] hover:text-white p-1 rounded-full hover:bg-white/10 cursor-pointer shrink-0 ml-1"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="space-y-1.5 text-[11px]">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[#8ab4f8]">安装物理位置:</span>
+                    <span className="text-white font-medium truncate max-w-[170px]">{selectedDeviceDetail.location}</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-[#8ab4f8]">覆盖指标:</span>
+                    <span className="font-mono text-[#00e5ff] font-bold">{selectedDeviceDetail.power || `R: ${selectedDeviceDetail.coverageRadius}m 范围`}</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-[#8ab4f8]">电池/供电:</span>
+                    <span className="font-mono text-[#00e676]">{selectedDeviceDetail.battery}</span>
+                  </div>
+                  {selectedDeviceDetail.valueText && (
+                    <div className="mt-2 pt-1.5 border-t border-[#1f4a7c]/60 bg-[#092244]/70 p-2 rounded-lg">
+                      <div className="text-[10px] text-[#8ab4f8]">实时监测/负载信息:</div>
+                      <div className="text-xs font-mono font-bold text-white mt-0.5">{selectedDeviceDetail.valueText}</div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 👤 6. 点击人员头像弹出的冒泡定位卡片 (靠近元件位置显示，无蒙层，点击实现开关) */}
+          {selectedWorkerDetail && (
+            <div className="animate-fadeIn pointer-events-auto">
+              <div className="w-80 bg-[#061833]/95 border-2 border-[#00e676] rounded-2xl p-3.5 shadow-[0_8px_32px_rgba(0,0,0,0.85),0_0_24px_rgba(0,230,118,0.35)] backdrop-blur-xl relative text-[#e2f1ff]">
+                {/* 向下指向的冒泡小三角 */}
+                <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 bg-[#061833] border-r border-b border-[#00e676] rotate-45"></div>
+
+                {/* 标题栏 */}
+                <div className="flex items-center justify-between border-b border-[#1f4a7c] pb-2 mb-2.5">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg bg-[#00e676]/20 border border-[#00e676] flex items-center justify-center text-[#00e676] shrink-0">
+                      <User className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-xs font-bold text-white leading-none flex items-center gap-1.5">
+                        <span>{selectedWorkerDetail.name}</span>
+                        <span className={`text-[9px] px-1.5 py-0.2 rounded font-bold border ${selectedWorkerDetail.status === 'alarm' || selectedWorkerDetail.status === '告警'
+                          ? 'bg-red-500/20 text-red-400 border-red-500/40 animate-pulse'
+                          : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                          }`}>
+                          {selectedWorkerDetail.status === 'alarm' || selectedWorkerDetail.status === '告警' ? '🔴 告警' : '🟢 在岗'}
+                        </span>
+                      </h3>
+                      <p className="text-[10px] text-[#8ab4f8] mt-0.5 font-mono">
+                        工号: {selectedWorkerDetail.id} · {selectedWorkerDetail.role}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => setSelectedWorkerDetail(null)}
+                    className="text-[#8ab4f8] hover:text-white p-1 rounded-full hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* 内容 */}
+                <div className="space-y-1.5 text-[11px]">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[#8ab4f8]">班组组织:</span>
+                    <span className="text-white font-medium">{selectedWorkerDetail.company || '造船施工一部'}</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-[#8ab4f8]">联系电话:</span>
+                    <span className="text-white font-mono">{selectedWorkerDetail.phone || '138-1234-5678'}</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-[#8ab4f8] flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-[#00e5ff]" />
+                      当前位置:
+                    </span>
+                    <span className="font-bold text-[#00e5ff] truncate max-w-[170px]">{selectedWorkerDetail.location}</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-[#8ab4f8]">关联基站:</span>
+                    <span className="text-white font-mono text-[10px]">{selectedWorkerDetail.baseStation || `${selectedWorkerDetail.location.split(' ')[0] || '厂区'}主基站`}</span>
+                  </div>
+                  <div className="flex justify-between items-center pt-1 border-t border-[#1f4a7c]/60 text-[10px]">
+                    <span className="text-[#8ab4f8]">终端电量: <strong className="text-[#00e676] font-mono">{selectedWorkerDetail.battery || '95%'}</strong></span>
+                    <span className="text-[#8ab4f8] flex items-center gap-1">
+                      <Wifi className="w-3 h-3 text-[#00e5ff]" />
+                      <strong className="text-[#00e5ff] font-mono">{selectedWorkerDetail.signalPower || '-64 dBm'}</strong>
+                    </span>
                   </div>
                 </div>
-                <button 
-                  onClick={() => setSelectedDeviceDetail(null)}
-                  className="text-[#8ab4f8] hover:text-white p-1 rounded-full hover:bg-white/10 cursor-pointer shrink-0 ml-1"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
 
-              <div className="space-y-1.5 text-[11px]">
-                <div className="flex justify-between items-center">
-                  <span className="text-[#8ab4f8]">安装物理位置:</span>
-                  <span className="text-white font-medium truncate max-w-[170px]">{selectedDeviceDetail.location}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-[#8ab4f8]">覆盖指标:</span>
-                  <span className="font-mono text-[#00e5ff] font-bold">{selectedDeviceDetail.power || `R: ${selectedDeviceDetail.coverageRadius}m 范围`}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-[#8ab4f8]">电池/供电:</span>
-                  <span className="font-mono text-[#00e676]">{selectedDeviceDetail.battery}</span>
-                </div>
-                {selectedDeviceDetail.valueText && (
-                  <div className="mt-2 pt-1.5 border-t border-[#1f4a7c]/60 bg-[#092244]/70 p-2 rounded-lg">
-                    <div className="text-[10px] text-[#8ab4f8]">实时监测/负载信息:</div>
-                    <div className="text-xs font-mono font-bold text-white mt-0.5">{selectedDeviceDetail.valueText}</div>
+                {/* 轨迹回放（展厅展示模式下不提供跳离驾驶舱入口） */}
+                {!exhibitionMode && (
+                  <div className="mt-2.5 pt-2 border-t border-[#1f4a7c]">
+                    <button
+                      onClick={() => {
+                        const personId = selectedWorkerDetail.workerRef?.personId || 'EMP-001';
+                        if (onNavigate) {
+                          onNavigate('personnel_track', { personId, autoPlay: true, fromDashboard: true });
+                        } else {
+                          setAlarmNoticeToast(`已调取【${selectedWorkerDetail.name}】今日作业行动轨迹`);
+                          setTimeout(() => setAlarmNoticeToast(null), 3000);
+                        }
+                      }}
+                      className="w-full py-1.5 rounded-xl bg-cyan-600/30 hover:bg-cyan-600/50 border border-cyan-400 text-xs font-bold text-[#00e5ff] transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-[0_0_12px_rgba(0,229,255,0.2)]"
+                    >
+                      <Crosshair className="w-3.5 h-3.5 text-[#00e5ff]" />
+                      <span>查看轨迹回放</span>
+                    </button>
                   </div>
                 )}
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* 👤 6. 点击人员头像弹出的冒泡定位卡片 (靠近元件位置显示，无蒙层，点击实现开关) */}
-        {selectedWorkerDetail && (
-          <div 
-            onClick={(e) => e.stopPropagation()}
-            className="absolute z-50 animate-fadeIn pointer-events-auto transition-all duration-200 select-none"
-            style={{
-              top: selectedWorkerDetail.top || '40%',
-              left: selectedWorkerDetail.left || '50%',
-              transform: 'translate(-50%, -100%)',
-              marginTop: '-36px'
-            }}
-          >
-            <div className="w-80 bg-[#061833]/95 border-2 border-[#00e676] rounded-2xl p-3.5 shadow-[0_8px_32px_rgba(0,0,0,0.85),0_0_24px_rgba(0,230,118,0.35)] backdrop-blur-xl relative text-[#e2f1ff]">
-              {/* 向下指向的冒泡小三角 */}
-              <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 bg-[#061833] border-r border-b border-[#00e676] rotate-45"></div>
+          {/* 👥 7. 点击重叠人员聚焦位弹出的重叠人员列表浮窗 */}
+          {selectedWorkerCluster && (
+            <div className="animate-fadeIn pointer-events-auto">
+              <div className="w-88 bg-[#061833]/95 border-2 border-cyan-400 rounded-2xl p-4 shadow-[0_8px_32px_rgba(0,0,0,0.85),0_0_24px_rgba(0,210,255,0.35)] backdrop-blur-xl relative text-[#e2f1ff]">
+                {/* 向下指向的冒泡小三角 */}
+                <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 bg-[#061833] border-r border-b border-cyan-400 rotate-45"></div>
 
-              {/* 标题栏 */}
-              <div className="flex items-center justify-between border-b border-[#1f4a7c] pb-2 mb-2.5">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-[#00e676]/20 border border-[#00e676] flex items-center justify-center text-[#00e676] shrink-0">
-                    <User className="w-4 h-4" />
+                {/* 标题栏 */}
+                <div className="flex items-center justify-between border-b border-[#1f4a7c] pb-2.5 mb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg bg-cyan-500/20 border border-cyan-400 flex items-center justify-center text-cyan-400 shrink-0">
+                      <Users className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-xs font-bold text-white leading-none flex items-center gap-1.5">
+                        <span>同位聚焦人员列表</span>
+                        <span className="text-[10px] bg-cyan-950 text-cyan-300 border border-cyan-700/60 px-1.5 py-0.2 rounded-full font-mono font-bold">
+                          {selectedWorkerCluster.workers.length} 人
+                        </span>
+                      </h3>
+                      <p className="text-[10px] text-cyan-300/80 mt-0.5 flex items-center gap-1">
+                        <MapPin className="w-3 h-3 text-cyan-400" />
+                        <span>{selectedWorkerCluster.area}</span>
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <h3 className="text-xs font-bold text-white leading-none flex items-center gap-1.5">
-                      <span>{selectedWorkerDetail.name}</span>
-                      <span className={`text-[9px] px-1.5 py-0.2 rounded font-bold border ${
-                        selectedWorkerDetail.status === 'alarm' || selectedWorkerDetail.status === '告警'
-                          ? 'bg-red-500/20 text-red-400 border-red-500/40 animate-pulse'
-                          : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-                      }`}>
-                        {selectedWorkerDetail.status === 'alarm' || selectedWorkerDetail.status === '告警' ? '🔴 告警' : '🟢 在岗'}
-                      </span>
-                    </h3>
-                    <p className="text-[10px] text-[#8ab4f8] mt-0.5 font-mono">
-                      工号: {selectedWorkerDetail.id} · {selectedWorkerDetail.role}
-                    </p>
-                  </div>
-                </div>
 
-                <button 
-                  onClick={() => setSelectedWorkerDetail(null)}
-                  className="text-[#8ab4f8] hover:text-white p-1 rounded-full hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {/* 内容 */}
-              <div className="space-y-1.5 text-[11px]">
-                <div className="flex justify-between items-center">
-                  <span className="text-[#8ab4f8]">班组组织:</span>
-                  <span className="text-white font-medium">{selectedWorkerDetail.company || '造船施工一部'}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-[#8ab4f8]">联系电话:</span>
-                  <span className="text-white font-mono">{selectedWorkerDetail.phone || '138-1234-5678'}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-[#8ab4f8] flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-[#00e5ff]" />
-                    当前位置:
-                  </span>
-                  <span className="font-bold text-[#00e5ff] truncate max-w-[170px]">{selectedWorkerDetail.location}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-[#8ab4f8]">关联基站:</span>
-                  <span className="text-white font-mono text-[10px]">{selectedWorkerDetail.baseStation || `${selectedWorkerDetail.location.split(' ')[0] || '厂区'}主基站`}</span>
-                </div>
-                <div className="flex justify-between items-center pt-1 border-t border-[#1f4a7c]/60 text-[10px]">
-                  <span className="text-[#8ab4f8]">终端电量: <strong className="text-[#00e676] font-mono">{selectedWorkerDetail.battery || '95%'}</strong></span>
-                  <span className="text-[#8ab4f8] flex items-center gap-1">
-                    <Wifi className="w-3 h-3 text-[#00e5ff]" />
-                    <strong className="text-[#00e5ff] font-mono">{selectedWorkerDetail.signalPower || '-64 dBm'}</strong>
-                  </span>
-                </div>
-              </div>
-
-              {/* 轨迹回放（展厅展示模式下不提供跳离驾驶舱入口） */}
-              {!exhibitionMode && (
-                <div className="mt-2.5 pt-2 border-t border-[#1f4a7c]">
                   <button
-                    onClick={() => {
-                      const personId = selectedWorkerDetail.workerRef?.personId || 'EMP-001';
-                      if (onNavigate) {
-                        onNavigate('personnel', { personId, autoPlay: true });
-                      } else {
-                        setAlarmNoticeToast(`已调取【${selectedWorkerDetail.name}】今日作业行动轨迹`);
-                        setTimeout(() => setAlarmNoticeToast(null), 3000);
-                      }
-                    }}
-                    className="w-full py-1.5 rounded-xl bg-cyan-600/30 hover:bg-cyan-600/50 border border-cyan-400 text-xs font-bold text-[#00e5ff] transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-[0_0_12px_rgba(0,229,255,0.2)]"
+                    onClick={() => setSelectedWorkerCluster(null)}
+                    className="text-slate-400 hover:text-white p-1 rounded-full hover:bg-white/10 transition-colors cursor-pointer shrink-0"
                   >
-                    <Crosshair className="w-3.5 h-3.5 text-[#00e5ff]" />
-                    <span>查看轨迹回放</span>
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
-              )}
-            </div>
-          </div>
-        )}
 
-        {/* 👥 7. 点击重叠人员聚焦位弹出的重叠人员列表浮窗 */}
-        {selectedWorkerCluster && (
-          <div 
-            onClick={(e) => e.stopPropagation()}
-            className="absolute z-50 animate-fadeIn pointer-events-auto transition-all duration-200 select-none"
-            style={{
-              top: selectedWorkerCluster.top || '40%',
-              left: selectedWorkerCluster.left || '50%',
-              transform: 'translate(-50%, -100%)',
-              marginTop: '-36px'
-            }}
-          >
-            <div className="w-88 bg-[#061833]/95 border-2 border-cyan-400 rounded-2xl p-4 shadow-[0_8px_32px_rgba(0,0,0,0.85),0_0_24px_rgba(0,210,255,0.35)] backdrop-blur-xl relative text-[#e2f1ff]">
-              {/* 向下指向的冒泡小三角 */}
-              <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 bg-[#061833] border-r border-b border-cyan-400 rotate-45"></div>
-
-              {/* 标题栏 */}
-              <div className="flex items-center justify-between border-b border-[#1f4a7c] pb-2.5 mb-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-cyan-500/20 border border-cyan-400 flex items-center justify-center text-cyan-400 shrink-0">
-                    <Users className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-xs font-bold text-white leading-none flex items-center gap-1.5">
-                      <span>同位聚焦人员列表</span>
-                      <span className="text-[10px] bg-cyan-950 text-cyan-300 border border-cyan-700/60 px-1.5 py-0.2 rounded-full font-mono font-bold">
-                        {selectedWorkerCluster.workers.length} 人
-                      </span>
-                    </h3>
-                    <p className="text-[10px] text-cyan-300/80 mt-0.5 flex items-center gap-1">
-                      <MapPin className="w-3 h-3 text-cyan-400" />
-                      <span>{selectedWorkerCluster.area}</span>
-                    </p>
-                  </div>
-                </div>
-
-                <button 
-                  onClick={() => setSelectedWorkerCluster(null)}
-                  className="text-slate-400 hover:text-white p-1 rounded-full hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {/* 重叠人员列表卡片 */}
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                {selectedWorkerCluster.workers.map((worker) => (
-                  <div 
-                    key={worker.id}
-                    className="p-2.5 rounded-xl bg-[#0a2347]/70 border border-cyan-500/30 hover:border-cyan-400 hover:bg-[#0e2f5e]/90 transition-all flex items-center justify-between gap-2"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {/* 头像 */}
-                      <div className={`w-8 h-8 rounded-full ${worker.avatarBg || 'bg-blue-600'} text-white font-bold text-xs flex items-center justify-center shrink-0 border border-white/40 shadow-sm`}>
-                        {worker.name.slice(0, 1)}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-bold text-white truncate">{worker.name}</span>
-                          <span className="text-[10px] font-mono text-cyan-300 bg-cyan-950/60 px-1.5 py-0.2 rounded border border-cyan-800/40">
-                            {worker.role}
-                          </span>
+                {/* 重叠人员列表卡片 */}
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                  {selectedWorkerCluster.workers.map((worker) => (
+                    <div
+                      key={worker.id}
+                      className="p-2.5 rounded-xl bg-[#0a2347]/70 border border-cyan-500/30 hover:border-cyan-400 hover:bg-[#0e2f5e]/90 transition-all flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {/* 头像 */}
+                        <div className={`w-8 h-8 rounded-full ${worker.avatarBg || 'bg-blue-600'} text-white font-bold text-xs flex items-center justify-center shrink-0 border border-white/40 shadow-sm`}>
+                          {worker.name.slice(0, 1)}
                         </div>
-                        <p className="text-[10px] text-slate-400 font-mono mt-0.5 truncate">
-                          状态: <span className="text-emerald-400 font-semibold">{worker.status}</span> · 工号: {worker.id}
-                        </p>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-white truncate">{worker.name}</span>
+                            <span className="text-[10px] font-mono text-cyan-300 bg-cyan-950/60 px-1.5 py-0.2 rounded border border-cyan-800/40">
+                              {worker.role}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-400 font-mono mt-0.5 truncate">
+                            状态: <span className="text-emerald-400 font-semibold">{worker.status}</span> · 工号: {worker.id}
+                          </p>
+                        </div>
                       </div>
-                    </div>
 
-                    {/* 点击查看轨迹跳转按钮（展厅模式下隐藏） */}
-                    {!exhibitionMode && (
-                      <button
-                        onClick={() => {
-                          const personId = worker.personId || 'EMP-001';
-                          if (onNavigate) {
-                            onNavigate('personnel', { personId, autoPlay: true });
-                          } else {
-                            setAlarmNoticeToast(`跳转查看【${worker.name}】定位轨迹`);
-                            setTimeout(() => setAlarmNoticeToast(null), 3000);
-                          }
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/40 border border-cyan-400 text-[11px] font-bold text-cyan-300 transition-all cursor-pointer flex items-center gap-1 shrink-0 whitespace-nowrap hover:shadow-[0_0_10px_rgba(0,210,255,0.4)]"
-                        title="点击跳转到人员定位页面并自动播放历史轨迹"
-                      >
-                        <Crosshair className="w-3 h-3 text-cyan-300" />
-                        <span>查看轨迹</span>
-                      </button>
-                    )}
-                  </div>
-                ))}
+                      {/* 点击查看轨迹跳转按钮（展厅模式下隐藏） */}
+                      {!exhibitionMode && (
+                        <button
+                          onClick={() => {
+                            const personId = worker.personId || 'EMP-001';
+                            if (onNavigate) {
+                              onNavigate('personnel_track', { personId, autoPlay: true, fromDashboard: true });
+                            } else {
+                              setAlarmNoticeToast(`跳转查看【${worker.name}】定位轨迹`);
+                              setTimeout(() => setAlarmNoticeToast(null), 3000);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/40 border border-cyan-400 text-[11px] font-bold text-cyan-300 transition-all cursor-pointer flex items-center gap-1 shrink-0 whitespace-nowrap hover:shadow-[0_0_10px_rgba(0,210,255,0.4)]"
+                          title="点击跳转到人员定位页面并自动播放历史轨迹"
+                        >
+                          <Crosshair className="w-3 h-3 text-cyan-300" />
+                          <span>查看轨迹</span>
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* 🚢 8. 搜索船只或选中船只弹出的冒泡定位详情卡片 */}
         {selectedShipDetail && (
-          <div 
+          <div
             onClick={(e) => e.stopPropagation()}
             className="absolute z-50 animate-fadeIn pointer-events-auto transition-all duration-200 select-none"
             style={{
@@ -3577,7 +3637,7 @@ export function Dashboard({
                     </span>
                   </div>
                 </div>
-                <button 
+                <button
                   onClick={() => setSelectedShipDetail(null)}
                   className="text-[#8ab4f8] hover:text-white p-1 rounded-full hover:bg-white/10 cursor-pointer shrink-0 ml-1"
                 >
@@ -3640,12 +3700,12 @@ export function Dashboard({
 
         {/* 🚨 告警明显提示窗 (触发告警时弹出) */}
         {activeAlarmModalData && (
-          <div 
+          <div
             onClick={(e) => e.stopPropagation()}
             className="fixed inset-0 z-50 bg-black/80 backdrop-blur-lg flex items-center justify-center p-4 animate-fadeIn pointer-events-auto select-none"
           >
             <div className="w-full max-w-lg bg-[#0b121e]/95 border-2 border-red-500 rounded-3xl p-6 shadow-[0_0_60px_rgba(239,68,68,0.7)] relative backdrop-blur-2xl text-white overflow-hidden">
-              
+
               {/* 警示斜纹装饰 */}
               <div className="absolute top-0 left-0 right-0 h-2 bg.repeating-linear-gradient(45deg,#ef4444,#ef4444_12px,#1e293b_12px,#1e293b_24px)]"></div>
               <div className="absolute -top-20 -right-20 w-56 h-56 bg-red-600/20 rounded-full blur-3xl pointer-events-none animate-pulse"></div>
@@ -3671,7 +3731,7 @@ export function Dashboard({
                   </div>
                 </div>
 
-                <button 
+                <button
                   onClick={() => setActiveAlarmModalData(null)}
                   className="text-slate-400 hover:text-white p-1.5 rounded-full hover:bg-white/10 transition-colors cursor-pointer"
                 >
@@ -3681,7 +3741,7 @@ export function Dashboard({
 
               {/* 内容详情 */}
               <div className="space-y-3">
-                
+
                 {/* 告警事件 */}
                 <div className="bg-red-950/40 border border-red-500/50 p-3.5 rounded-2xl">
                   <div className="text-xs text-red-300 font-medium">违规告警原因:</div>
@@ -3776,12 +3836,12 @@ export function Dashboard({
 
         {/* 📋 当天实时告警信息全量列表弹窗 (点击更多时打开) */}
         {isAlarmListModalOpen && (
-          <div 
+          <div
             onClick={(e) => e.stopPropagation()}
             className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xl flex items-center justify-center p-4 md:p-6 animate-fadeIn pointer-events-auto select-none"
           >
             <div className="w-full max-w-5xl h-[84vh] bg-[#071326]/98 border-2 border-red-500/70 rounded-3xl p-6 shadow-[0_0_70px_rgba(239,68,68,0.45)] relative backdrop-blur-2xl text-white flex flex-col overflow-hidden">
-              
+
               {/* 顶部警示发光饰条 */}
               <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-transparent via-red-500 to-transparent"></div>
               <div className="absolute -top-24 -right-24 w-72 h-72 bg-red-600/15 rounded-full blur-3xl pointer-events-none"></div>
@@ -3807,7 +3867,7 @@ export function Dashboard({
                   </div>
                 </div>
 
-                <button 
+                <button
                   onClick={() => setIsAlarmListModalOpen(false)}
                   className="text-slate-400 hover:text-white p-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer shrink-0"
                   title="关闭弹窗"
@@ -3871,11 +3931,10 @@ export function Dashboard({
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => setAlarmCategoryFilter('all')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                      alarmCategoryFilter === 'all'
-                        ? 'bg-gradient-to-r from-red-600 to-rose-600 text-white shadow-[0_0_12px_rgba(239,68,68,0.5)]'
-                        : 'bg-[#0f2d57]/60 text-[#8ab4f8] hover:text-white hover:bg-[#153a6e]'
-                    }`}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${alarmCategoryFilter === 'all'
+                      ? 'bg-gradient-to-r from-red-600 to-rose-600 text-white shadow-[0_0_12px_rgba(239,68,68,0.5)]'
+                      : 'bg-[#0f2d57]/60 text-[#8ab4f8] hover:text-white hover:bg-[#153a6e]'
+                      }`}
                   >
                     <Bell className="w-3.5 h-3.5" />
                     <span>全部告警 ({currentAlerts.length})</span>
@@ -3883,11 +3942,10 @@ export function Dashboard({
 
                   <button
                     onClick={() => setAlarmCategoryFilter('environment')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                      alarmCategoryFilter === 'environment'
-                        ? 'bg-cyan-600 text-white shadow-[0_0_12px_rgba(6,182,212,0.5)] border border-cyan-400'
-                        : 'bg-[#0f2d57]/60 text-[#8ab4f8] hover:text-white hover:bg-[#153a6e]'
-                    }`}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${alarmCategoryFilter === 'environment'
+                      ? 'bg-cyan-600 text-white shadow-[0_0_12px_rgba(6,182,212,0.5)] border border-cyan-400'
+                      : 'bg-[#0f2d57]/60 text-[#8ab4f8] hover:text-white hover:bg-[#153a6e]'
+                      }`}
                   >
                     <Wind className="w-3.5 h-3.5 text-cyan-300" />
                     <span>环境与有害气体 ({currentAlerts.filter(a => a.category === 'environment').length})</span>
@@ -3895,11 +3953,10 @@ export function Dashboard({
 
                   <button
                     onClick={() => setAlarmCategoryFilter('person')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                      alarmCategoryFilter === 'person'
-                        ? 'bg-indigo-600 text-white shadow-[0_0_12px_rgba(99,102,241,0.5)] border border-indigo-400'
-                        : 'bg-[#0f2d57]/60 text-[#8ab4f8] hover:text-white hover:bg-[#153a6e]'
-                    }`}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${alarmCategoryFilter === 'person'
+                      ? 'bg-indigo-600 text-white shadow-[0_0_12px_rgba(99,102,241,0.5)] border border-indigo-400'
+                      : 'bg-[#0f2d57]/60 text-[#8ab4f8] hover:text-white hover:bg-[#153a6e]'
+                      }`}
                   >
                     <User className="w-3.5 h-3.5 text-indigo-300" />
                     <span>人员违规行为 ({currentAlerts.filter(a => a.category === 'person').length})</span>
@@ -3923,24 +3980,22 @@ export function Dashboard({
                     const isPending = alert.status === 'pending';
                     const isHandling = alert.status === 'handling';
                     return (
-                      <div 
+                      <div
                         key={alert.id || idx}
-                        className={`p-3.5 rounded-2xl border transition-all flex flex-col md:flex-row md:items-center justify-between gap-3 ${
-                          isPending 
-                            ? 'bg-gradient-to-r from-red-950/40 via-[#0b2447]/90 to-[#071a35] border-red-500/60 shadow-[0_0_16px_rgba(239,68,68,0.15)]' 
-                            : isHandling 
-                            ? 'bg-[#0b2447]/80 border-amber-500/40' 
+                        className={`p-3.5 rounded-2xl border transition-all flex flex-col md:flex-row md:items-center justify-between gap-3 ${isPending
+                          ? 'bg-gradient-to-r from-red-950/40 via-[#0b2447]/90 to-[#071a35] border-red-500/60 shadow-[0_0_16px_rgba(239,68,68,0.15)]'
+                          : isHandling
+                            ? 'bg-[#0b2447]/80 border-amber-500/40'
                             : 'bg-[#081d3a]/60 border-[#1f4a7c]/60 opacity-90'
-                        }`}
+                          }`}
                       >
                         {/* 左侧主体信息 */}
                         <div className="flex items-start gap-3 min-w-0 flex-1">
                           {/* 图标 */}
-                          <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 border ${
-                            isEnv 
-                              ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.3)]' 
-                              : 'bg-rose-500/20 border-rose-500 text-rose-400 shadow-[0_0_12px_rgba(244,63,94,0.3)]'
-                          }`}>
+                          <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 border ${isEnv
+                            ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.3)]'
+                            : 'bg-rose-500/20 border-rose-500 text-rose-400 shadow-[0_0_12px_rgba(244,63,94,0.3)]'
+                            }`}>
                             {isEnv ? <Wind className="w-5 h-5" /> : <User className="w-5 h-5" />}
                           </div>
 
@@ -3954,20 +4009,18 @@ export function Dashboard({
                               </span>
 
                               {/* 类别标签 */}
-                              <span className={`text-[10px] px-2 py-0.5 rounded-md font-bold border ${
-                                isEnv 
-                                  ? 'bg-cyan-950 text-cyan-300 border-cyan-600' 
-                                  : 'bg-indigo-950 text-indigo-300 border-indigo-600'
-                              }`}>
+                              <span className={`text-[10px] px-2 py-0.5 rounded-md font-bold border ${isEnv
+                                ? 'bg-cyan-950 text-cyan-300 border-cyan-600'
+                                : 'bg-indigo-950 text-indigo-300 border-indigo-600'
+                                }`}>
                                 {isEnv ? '环境气体异常' : '人员违规告警'}
                               </span>
 
                               {/* 等级标签 */}
-                              <span className={`text-[10px] px-2 py-0.5 rounded-md font-bold ${
-                                alert.dangerLevel === 'high'
-                                  ? 'bg-red-500/30 text-red-300 border border-red-500'
-                                  : 'bg-amber-500/30 text-amber-300 border border-amber-500'
-                              }`}>
+                              <span className={`text-[10px] px-2 py-0.5 rounded-md font-bold ${alert.dangerLevel === 'high'
+                                ? 'bg-red-500/30 text-red-300 border border-red-500'
+                                : 'bg-amber-500/30 text-amber-300 border border-amber-500'
+                                }`}>
                                 {alert.dangerLevel === 'high' ? '特级高危' : '中危警戒'}
                               </span>
 
@@ -4010,16 +4063,14 @@ export function Dashboard({
                         {/* 右侧处置状态与操作按钮 */}
                         <div className="flex md:flex-col items-end justify-between gap-2 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-[#1f4a7c]/60">
                           {/* 状态徽章 */}
-                          <div className={`px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 ${
-                            isPending 
-                              ? 'bg-red-500/20 text-red-400 border border-red-500 shadow-[0_0_10px_rgba(239,68,68,0.4)] animate-pulse'
-                              : isHandling 
+                          <div className={`px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 ${isPending
+                            ? 'bg-red-500/20 text-red-400 border border-red-500 shadow-[0_0_10px_rgba(239,68,68,0.4)] animate-pulse'
+                            : isHandling
                               ? 'bg-amber-500/20 text-amber-300 border border-amber-500'
                               : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500'
-                          }`}>
-                            <div className={`w-2 h-2 rounded-full ${
-                              isPending ? 'bg-red-500' : isHandling ? 'bg-amber-500' : 'bg-emerald-500'
-                            }`}></div>
+                            }`}>
+                            <div className={`w-2 h-2 rounded-full ${isPending ? 'bg-red-500' : isHandling ? 'bg-amber-500' : 'bg-emerald-500'
+                              }`}></div>
                             <span>{isPending ? '待处置' : isHandling ? '处置中' : '已解除'}</span>
                           </div>
 
@@ -4095,17 +4146,16 @@ export function Dashboard({
       </div>
 
       {/* 2. 顶部 Header 栏 */}
-      <header 
-        onClick={(e) => e.stopPropagation()} 
-        className={`relative z-40 h-[82px] flex items-start justify-between pt-2 bg-gradient-to-b from-[#031326]/95 via-[#031326]/60 to-transparent shrink-0 cursor-default ${
-          exhibitionMode ? 'pl-6 pr-4' : 'px-6'
-        }`}
+      <header
+        onClick={(e) => e.stopPropagation()}
+        className={`relative z-40 h-[clamp(78px,7.8vh,88px)] flex items-start justify-between pt-[clamp(4px,0.6vh,8px)] bg-gradient-to-b from-[#031326]/95 via-[#031326]/60 to-transparent shrink-0 cursor-default gap-2 ${exhibitionMode ? 'pl-5 pr-4' : 'px-[clamp(10px,1vw,20px)]'
+          }`}
       >
-        
+
         {/* 左侧：「返回系统」按钮（普通模式） + 搜索框 */}
-        <div className="flex items-center gap-2.5 pt-2 whitespace-nowrap shrink-0">
+        <div className="flex items-center gap-2 pt-2 whitespace-nowrap shrink-0">
           {!exhibitionMode && (
-            <button 
+            <button
               onClick={() => {
                 if (onExit) {
                   onExit();
@@ -4125,7 +4175,7 @@ export function Dashboard({
           <div className="relative flex items-center bg-[#071d3d]/90 border border-[#1f4a7c] focus-within:border-[#00d2ff] rounded-full p-0.5 shadow-[inset_0_0_8px_rgba(0,0,0,0.4),0_0_10px_rgba(0,210,255,0.15)] transition-all">
             {/* 搜索类型下拉选择器 */}
             <div className="relative">
-              <button 
+              <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -4143,7 +4193,7 @@ export function Dashboard({
 
               {/* 下拉菜单 (仅保留 人员 与 设备) */}
               {isSearchTypeDropdownOpen && (
-                <div 
+                <div
                   onClick={(e) => e.stopPropagation()}
                   className="absolute top-full mt-1.5 left-0 w-28 bg-[#061833]/98 border border-[#00d2ff] rounded-xl shadow-[0_8px_24px_rgba(0,0,0,0.85),0_0_16px_rgba(0,210,255,0.3)] py-1 z-50 animate-fadeIn backdrop-blur-xl select-none"
                 >
@@ -4158,9 +4208,8 @@ export function Dashboard({
                         setSearchTargetType(opt.type);
                         setIsSearchTypeDropdownOpen(false);
                       }}
-                      className={`w-full text-left px-2.5 py-1.5 text-xs flex items-center justify-between hover:bg-[#0f386b] cursor-pointer transition-colors ${
-                        searchTargetType === opt.type ? 'text-[#00e5ff] font-bold bg-[#00e5ff]/15' : 'text-[#8ab4f8]'
-                      }`}
+                      className={`w-full text-left px-2.5 py-1.5 text-xs flex items-center justify-between hover:bg-[#0f386b] cursor-pointer transition-colors ${searchTargetType === opt.type ? 'text-[#00e5ff] font-bold bg-[#00e5ff]/15' : 'text-[#8ab4f8]'
+                        }`}
                     >
                       <div className="flex items-center gap-1.5">
                         <opt.icon className="w-3 h-3 text-[#00d2ff]" />
@@ -4176,8 +4225,10 @@ export function Dashboard({
             </div>
 
             {/* 输入框：人员按姓名/工号搜索，设备按名称/编号搜索 */}
-            <input 
-              type="text" 
+            <input
+              id="dashboard-spatial-search"
+              name="dashboard-spatial-search"
+              type="text"
               value={searchKey}
               onChange={(e) => setSearchKey(e.target.value)}
               onKeyDown={(e) => {
@@ -4186,11 +4237,11 @@ export function Dashboard({
                 }
               }}
               placeholder={
-                searchTargetType === 'personnel' 
-                  ? '按姓名/工号搜索...' 
+                searchTargetType === 'personnel'
+                  ? '按姓名/工号搜索...'
                   : '按名称/编号搜索...'
               }
-              className="bg-transparent border-none pl-2.5 pr-1.5 py-1 text-xs text-[#e2f1ff] focus:outline-none w-36 focus:w-48 transition-all placeholder-[#476582]"
+              className="bg-transparent border-none pl-2 pr-1 py-1 text-xs text-[#e2f1ff] focus:outline-none w-28 focus:w-36 transition-all placeholder-[#476582]"
             />
 
             {/* 搜索/回车按钮 */}
@@ -4206,14 +4257,14 @@ export function Dashboard({
         </div>
 
         {/* 中间：标题与“厂区/造船项目”双视图切换栏 */}
-        <div className="flex-1 flex flex-col items-center px-2">
-          
+        <div className="flex-1 min-w-0 flex flex-col items-center px-1">
+
           {/* 主标题底座 */}
-          <div className="relative px-16 py-1 flex items-center justify-center whitespace-nowrap">
+          <div className="relative px-10 py-1 flex items-center justify-center whitespace-nowrap">
             {/* 科技梯形光效底框 */}
             <div className="absolute inset-0 bg-gradient-to-r from-transparent via-[#0d3b6f]/85 to-transparent [clip-path:polygon(0_0,100%_0,85%_100%,15%_100%)] border-b-2 border-[#00d2ff]"></div>
             <div className="absolute -top-1 left-1/2 -translate-x-1/2 w-48 h-[2px] bg-gradient-to-r from-transparent via-[#00d2ff] to-transparent"></div>
-            
+
             <h1 className="relative z-10 text-[25px] font-extrabold tracking-[0.25em] text-transparent bg-clip-text bg-gradient-to-b from-white via-[#dbeafe] to-[#38bdf8] drop-shadow-[0_0_12px_rgba(56,189,248,0.85)] whitespace-nowrap">
               智慧船厂驾驶舱
             </h1>
@@ -4222,7 +4273,7 @@ export function Dashboard({
           {/* “厂区” 与 “造船项目” 视图切换 & 项目下拉选择器（普通模式位于顶部；展厅模式下移至厂区今日数据概览上方正中间常驻显示） */}
           {!exhibitionMode && (
             <div className="flex items-center gap-3 mt-1.5 whitespace-nowrap relative">
-              
+
               {/* 视图双切换胶囊按钮 */}
               <div className="flex items-center bg-[#071d3d]/90 p-0.5 rounded-full border border-[#1f4a7c] shadow-[0_0_16px_rgba(0,210,255,0.25)]">
                 {/* 厂区视图按钮 */}
@@ -4232,11 +4283,10 @@ export function Dashboard({
                     setViewScope('yard');
                     setIsProjectDropdownOpen(false);
                   }}
-                  className={`px-4 py-1 text-[12px] font-bold tracking-wider transition-all duration-300 rounded-full flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                    viewScope === 'yard'
-                      ? 'text-white bg-gradient-to-r from-blue-600 to-cyan-500 shadow-[0_0_14px_rgba(0,210,255,0.7)]'
-                      : 'text-[#8ab4f8] hover:text-white hover:bg-[#0c315e]/50'
-                  }`}
+                  className={`px-4 py-1 text-[12px] font-bold tracking-wider transition-all duration-300 rounded-full flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${viewScope === 'yard'
+                    ? 'text-white bg-gradient-to-r from-blue-600 to-cyan-500 shadow-[0_0_14px_rgba(0,210,255,0.7)]'
+                    : 'text-[#8ab4f8] hover:text-white hover:bg-[#0c315e]/50'
+                    }`}
                 >
                   <Building2 className="w-3.5 h-3.5" />
                   <span>厂区全景</span>
@@ -4247,13 +4297,12 @@ export function Dashboard({
                   onClick={(e) => {
                     e.stopPropagation();
                     setViewScope('project');
-                    setShowModelLevelMenu(true);
+                    setShowModelLevelMenu(false);
                   }}
-                  className={`px-4 py-1 text-[12px] font-bold tracking-wider transition-all duration-300 rounded-full flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                    viewScope === 'project'
-                      ? 'text-white bg-gradient-to-r from-blue-600 to-cyan-500 shadow-[0_0_14px_rgba(0,210,255,0.7)]'
-                      : 'text-[#8ab4f8] hover:text-white hover:bg-[#0c315e]/50'
-                  }`}
+                  className={`px-3.5 py-1 text-[12px] font-bold tracking-wider transition-all duration-300 rounded-full flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${viewScope === 'project'
+                    ? 'text-white bg-gradient-to-r from-blue-600 to-cyan-500 shadow-[0_0_14px_rgba(0,210,255,0.7)]'
+                    : 'text-[#8ab4f8] hover:text-white hover:bg-[#0c315e]/50'
+                    }`}
                 >
                   <Ship className="w-3.5 h-3.5" />
                   <span>造船项目</span>
@@ -4262,24 +4311,25 @@ export function Dashboard({
 
               {/* 当处于“造船项目”视图时，调取项目管理中的项目名称列表供实时切换 (模型分层选择已移至图层控制) */}
               {viewScope === 'project' && (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
                   {/* 1. 项目选择器 */}
                   <div className="relative">
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
+                        setIsFloorDropdownOpen(false);
                         setIsProjectDropdownOpen(!isProjectDropdownOpen);
                       }}
-                      className="flex items-center gap-2 bg-[#0a264a]/90 hover:bg-[#0f3466] border border-[#00d2ff]/80 px-3.5 py-1 rounded-full text-xs text-[#e2f1ff] shadow-[0_0_14px_rgba(0,210,255,0.35)] transition-all duration-200 cursor-pointer"
+                      className="flex items-center gap-1.5 bg-[#0a264a]/90 hover:bg-[#0f3466] border border-[#00d2ff]/80 px-3 py-1 rounded-full text-xs text-[#e2f1ff] shadow-[0_0_14px_rgba(0,210,255,0.35)] transition-all duration-200 cursor-pointer"
                     >
-                      <Anchor className="w-3 h-3 text-[#00d2ff]" />
-                      <span className="font-bold text-[#00d2ff]">{currentProject.name}</span>
-                      <ChevronDown className={`w-3.5 h-3.5 text-[#00d2ff] transition-transform duration-200 ${isProjectDropdownOpen ? 'rotate-180' : ''}`} />
+                      <Anchor className="w-3 h-3 text-[#00d2ff] shrink-0" />
+                      <span className="font-bold text-[#00d2ff] max-w-[135px] xl:max-w-[180px] truncate">{currentProject.name}</span>
+                      <ChevronDown className={`w-3.5 h-3.5 text-[#00d2ff] shrink-0 transition-transform duration-200 ${isProjectDropdownOpen ? 'rotate-180' : ''}`} />
                     </button>
 
                     {/* 项目下拉选择弹窗菜单 */}
                     {isProjectDropdownOpen && (
-                      <div 
+                      <div
                         onClick={(e) => e.stopPropagation()}
                         className="absolute top-full mt-1.5 left-0 w-80 bg-[#061833]/95 border border-[#00d2ff] rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.8),0_0_20px_rgba(0,210,255,0.4)] backdrop-blur-xl p-2 z-50 animate-fadeIn"
                       >
@@ -4298,11 +4348,10 @@ export function Dashboard({
                                   setSelectedProjectId(prj.id);
                                   setIsProjectDropdownOpen(false);
                                 }}
-                                className={`p-2 rounded-xl cursor-pointer transition-all flex items-center justify-between ${
-                                  isSelected
-                                    ? 'bg-gradient-to-r from-[#19528f]/90 to-[#0c315e]/90 border border-[#00d2ff] shadow-[0_0_12px_rgba(0,210,255,0.4)]'
-                                    : 'hover:bg-[#0b2447] border border-transparent hover:border-[#1f4a7c]'
-                                }`}
+                                className={`p-2 rounded-xl cursor-pointer transition-all flex items-center justify-between ${isSelected
+                                  ? 'bg-gradient-to-r from-[#19528f]/90 to-[#0c315e]/90 border border-[#00d2ff] shadow-[0_0_12px_rgba(0,210,255,0.4)]'
+                                  : 'hover:bg-[#0b2447] border border-transparent hover:border-[#1f4a7c]'
+                                  }`}
                               >
                                 <div className="flex flex-col min-w-0 pr-2">
                                   <div className="flex items-center gap-1.5">
@@ -4329,6 +4378,81 @@ export function Dashboard({
                       </div>
                     )}
                   </div>
+
+                  {/* 2. 楼层分层选择器 (复刻参考页面「全部楼层」下拉切层能力) */}
+                  <div className="relative">
+                    {(() => {
+                      const floors = getShipFloorsForProject(currentProject.id);
+                      const activeFloorLabel =
+                        selectedFloor === 'all'
+                          ? '全部楼层'
+                          : floors.find((f) => f.floor === selectedFloor)?.label || `${selectedFloor}F`;
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setIsProjectDropdownOpen(false);
+                              setIsFloorDropdownOpen((prev) => !prev);
+                            }}
+                            className="flex items-center gap-1.5 bg-[#0a264a]/90 hover:bg-[#0f3466] border border-[#00d2ff]/70 px-3 py-1 rounded-full text-xs text-[#e2f1ff] shadow-[0_0_12px_rgba(0,210,255,0.28)] transition-all duration-200 cursor-pointer"
+                          >
+                            <Layers className="w-3 h-3 text-[#00e5ff]" />
+                            <span className="font-bold text-[#e2f1ff] max-w-[120px] truncate">{activeFloorLabel}</span>
+                            <ChevronDown className={`w-3.5 h-3.5 text-[#00d2ff] transition-transform duration-200 ${isFloorDropdownOpen ? 'rotate-180' : ''}`} />
+                          </button>
+
+                          {isFloorDropdownOpen && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="absolute top-full mt-1.5 left-0 w-52 bg-[#061833]/95 border border-[#00d2ff] rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.85),0_0_20px_rgba(0,210,255,0.4)] backdrop-blur-xl p-1.5 z-50 animate-fadeIn"
+                            >
+                              <div className="text-[10px] font-bold text-[#8ab4f8] px-2 py-1 border-b border-[#1f4a7c]/60 mb-1 flex items-center justify-between">
+                                <span>船舶楼层切层</span>
+                                <span className="text-[#00d2ff]">{floors.length}层</span>
+                              </div>
+                              <div className="space-y-0.5 max-h-60 overflow-y-auto pr-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedFloor('all');
+                                    setSelectedModelLevel('all');
+                                    setIsFloorDropdownOpen(false);
+                                  }}
+                                  className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs transition-all cursor-pointer flex items-center justify-between ${selectedFloor === 'all'
+                                    ? 'bg-gradient-to-r from-[#19528f]/90 to-[#0c315e]/90 border border-[#00d2ff] text-white font-bold'
+                                    : 'text-[#8ab4f8] hover:text-white hover:bg-[#0b2447]'
+                                    }`}
+                                >
+                                  <span>全部楼层</span>
+                                  {selectedFloor === 'all' && <span className="w-1.5 h-1.5 rounded-full bg-[#00e676]" />}
+                                </button>
+                                {floors.map((fl) => (
+                                  <button
+                                    key={fl.floor}
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedFloor(fl.floor);
+                                      setSelectedModelLevel('all');
+                                      setIsFloorDropdownOpen(false);
+                                    }}
+                                    className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs transition-all cursor-pointer flex items-center justify-between ${selectedFloor === fl.floor
+                                      ? 'bg-gradient-to-r from-[#19528f]/90 to-[#0c315e]/90 border border-[#00d2ff] text-white font-bold'
+                                      : 'text-[#8ab4f8] hover:text-white hover:bg-[#0b2447]'
+                                      }`}
+                                  >
+                                    <span className="truncate">{fl.label}</span>
+                                    {selectedFloor === fl.floor && <span className="w-1.5 h-1.5 rounded-full bg-[#00e676]" />}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
                 </div>
               )}
 
@@ -4337,14 +4461,13 @@ export function Dashboard({
         </div>
 
         {/* 右侧：普通模式保留全量控制按钮；展厅模式下右上角保留时间日期天气，并将登录人员信息保留在最右边（移除全屏与触发告警按钮） */}
-        <div className={`flex justify-end items-center whitespace-nowrap shrink-0 ${
-          exhibitionMode ? 'gap-2.5 pt-2.5 pr-1' : 'gap-3 pt-2'
-        }`}>
-          
+        <div className={`flex justify-end items-center whitespace-nowrap shrink-0 ${exhibitionMode ? 'gap-2 pt-2.5 pr-1' : 'gap-2 pt-2'
+          }`}>
+
           {/* 时间、日期与天气 */}
-          <div className="flex items-center text-[12px] text-[#8ab4f8] font-mono tracking-wide whitespace-nowrap">
+          <div className="hidden xl:flex items-center text-[11px] text-[#8ab4f8] font-mono tracking-tight whitespace-nowrap">
             <span className="whitespace-nowrap">{formatDate(currentTime)}</span>
-            <span className="ml-2.5 flex items-center text-[#00d2ff] whitespace-nowrap">
+            <span className="ml-2 hidden 2xl:flex items-center text-[#00d2ff] whitespace-nowrap">
               <Cloud className="w-3.5 h-3.5 mr-1 text-[#00d2ff] shrink-0" /> 25°C 晴
             </span>
           </div>
@@ -4367,11 +4490,10 @@ export function Dashboard({
                     return next;
                   });
                 }}
-                className={`flex items-center gap-1.5 text-xs text-[#e2f1ff] border px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 cursor-pointer transition-all active:scale-95 ${
-                  isExitAuthOpen
-                    ? 'border-[#00d2ff] bg-[#103a68] shadow-[0_0_14px_rgba(0,210,255,0.45)]'
-                    : 'border-[#1f4a7c] bg-[#0b2447]/75 hover:border-[#00d2ff]/80 hover:bg-[#0f3466]/90'
-                }`}
+                className={`flex items-center gap-1.5 text-xs text-[#e2f1ff] border px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 cursor-pointer transition-all active:scale-95 ${isExitAuthOpen
+                  ? 'border-[#00d2ff] bg-[#103a68] shadow-[0_0_14px_rgba(0,210,255,0.45)]'
+                  : 'border-[#1f4a7c] bg-[#0b2447]/75 hover:border-[#00d2ff]/80 hover:bg-[#0f3466]/90'
+                  }`}
                 title="点击验证当前登录者密码以退出系统"
               >
                 <div className="w-4 h-4 rounded-full bg-[#103a68] flex items-center justify-center border border-[#00d2ff] shrink-0">
@@ -4381,9 +4503,8 @@ export function Dashboard({
                   {currentUser?.name?.split(' ')[0] || currentUser?.username || '管理员'}
                 </span>
                 <ChevronDown
-                  className={`w-3 h-3 text-[#00d2ff]/80 transition-transform duration-200 ${
-                    isExitAuthOpen ? 'rotate-180' : ''
-                  }`}
+                  className={`w-3 h-3 text-[#00d2ff]/80 transition-transform duration-200 ${isExitAuthOpen ? 'rotate-180' : ''
+                    }`}
                 />
               </button>
 
@@ -4436,11 +4557,10 @@ export function Dashboard({
                             if (exitAuthError) setExitAuthError(null);
                           }}
                           placeholder="请输入当前账号密码"
-                          className={`w-full pl-3 pr-8 py-1.5 text-xs rounded-lg bg-[#041226] text-white placeholder-[#557696] border focus:outline-none transition-colors ${
-                            exitAuthError
-                              ? 'border-rose-500/80 focus:border-rose-400'
-                              : 'border-[#1f4a7c] focus:border-[#00d2ff]'
-                          }`}
+                          className={`w-full pl-3 pr-8 py-1.5 text-xs rounded-lg bg-[#041226] text-white placeholder-[#557696] border focus:outline-none transition-colors ${exitAuthError
+                            ? 'border-rose-500/80 focus:border-rose-400'
+                            : 'border-[#1f4a7c] focus:border-[#00d2ff]'
+                            }`}
                         />
                         <button
                           type="button"
@@ -4506,7 +4626,7 @@ export function Dashboard({
               </button>
 
               {/* 🚨 触发告警信息按钮 */}
-              <button 
+              <button
                 onClick={(e) => {
                   e.stopPropagation();
                   setActiveAlarmModalData({
@@ -4533,17 +4653,32 @@ export function Dashboard({
 
               <div className="h-4 w-px bg-[#1f4a7c]/60"></div>
 
+              {/* 全屏模式切换按钮 */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleBrowserFullscreen();
+                }}
+                className={`w-7 h-7 flex items-center justify-center border rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer ${isBrowserFullscreen
+                  ? 'border-[#00e5ff] bg-[#00e5ff]/20 text-[#00e5ff] shadow-[0_0_10px_rgba(0,229,255,0.4)]'
+                  : 'border-[#1f4a7c] bg-[#0b2447]/70 text-[#8ab4f8] hover:text-white hover:border-[#00d2ff]'
+                  }`}
+                title={isBrowserFullscreen ? "退出全屏模式" : "进入全屏模式 (自适应大屏比例)"}
+              >
+                {isBrowserFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              </button>
+
               {/* 全景模式按钮 */}
-              <button 
+              <button
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsPanelsVisible(!isPanelsVisible);
                 }}
-                className={`w-7 h-7 flex items-center justify-center border rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                  isPanelsVisible 
-                    ? 'border-[#1f4a7c] bg-[#0b2447]/70 text-[#8ab4f8] hover:text-white hover:border-[#00d2ff]' 
-                    : 'border-[#00d2ff] bg-[#00d2ff]/20 text-[#00d2ff] animate-pulse shadow-[0_0_10px_rgba(0,210,255,0.4)]'
-                }`}
+                className={`w-7 h-7 flex items-center justify-center border rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer ${isPanelsVisible
+                  ? 'border-[#1f4a7c] bg-[#0b2447]/70 text-[#8ab4f8] hover:text-white hover:border-[#00d2ff]'
+                  : 'border-[#00d2ff] bg-[#00d2ff]/20 text-[#00d2ff] animate-pulse shadow-[0_0_10px_rgba(0,210,255,0.4)]'
+                  }`}
                 title={isPanelsVisible ? "全景模式 (隐藏全部数据面板)" : "显示全部数据面板"}
               >
                 {isPanelsVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -4561,17 +4696,18 @@ export function Dashboard({
         </div>
       </header>
 
-      {/* 3. 核心大屏布局（带平滑滑动隐藏/展开动效与动态数据联动） */}
-      <div className="relative z-30 flex-1 flex gap-3 px-4 pb-3 overflow-hidden pointer-events-none">
-        
-        {/* 🎯 人员分布 / 设备分布 浮动图层控制工具面板 (精美工业数字孪生科技风) */}
-        <div 
-          onClick={(e) => e.stopPropagation()} 
+      {/* 3. 核心大屏布局（带平滑滑动隐藏/展开动效与动态数据联动，全屏自适应长宽比） */}
+      <div className="relative z-30 flex-1 min-h-0 flex gap-[clamp(8px,0.9vw,16px)] px-[clamp(10px,1vw,20px)] pb-[clamp(8px,1vh,16px)] overflow-hidden pointer-events-none">
+
+        {/* 🎯 人员分布 / 设备分布 浮动图层控制工具面板 (随左侧面板自适应宽度同步偏移) */}
+        <div
+          onClick={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onTouchStart={(e) => e.stopPropagation()}
-          className={`absolute top-[175px] z-40 flex items-start gap-2 select-none pointer-events-auto transition-all duration-500 ease-in-out ${
-            isPanelsVisible ? 'left-[350px]' : 'left-4'
-          }`}
+          className="absolute top-[clamp(96px,13vh,175px)] z-40 flex items-start gap-2 select-none pointer-events-auto transition-all duration-500 ease-in-out"
+          style={{
+            left: isPanelsVisible ? 'calc(var(--hud-col-w, 330px) + clamp(20px, 2vw, 34px))' : '16px',
+          }}
         >
           {/* 图层控制核心面板 */}
           <div className="bg-[#061833]/92 border border-[#00d2ff]/40 rounded-2xl p-2 shadow-[0_12px_32px_rgba(0,0,0,0.7),0_0_20px_rgba(0,210,255,0.15)] backdrop-blur-xl flex flex-col gap-1.5 w-[130px]">
@@ -4586,6 +4722,36 @@ export function Dashboard({
               </span>
             </div>
 
+            {/* 0. 3D 模型分层 (仅在造船项目视角 viewScope === 'project' 时显示) */}
+            {viewScope === 'project' && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowDeviceCategoryMenu(false);
+                  setShowModelLevelMenu(prev => !prev);
+                }}
+                className={`w-full px-2 py-1.5 rounded-xl border text-xs flex items-center justify-between gap-1 cursor-pointer transition-all duration-200 ${showModelLevelMenu || selectedModelLevel !== 'all' || selectedFloor !== 'all'
+                  ? 'bg-gradient-to-r from-[#00d2ff]/25 to-[#0b2447]/90 border-[#00d2ff] text-white shadow-[0_0_12px_rgba(0,210,255,0.25)]'
+                  : 'bg-[#0b2447]/40 border-[#1f4a7c]/60 text-[#8ab4f8] hover:border-[#00d2ff]/60 hover:text-white'
+                  }`}
+                title="点击展开/切换造船项目3D模型分层"
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Layers className={`w-3.5 h-3.5 shrink-0 ${showModelLevelMenu || selectedModelLevel !== 'all' || selectedFloor !== 'all' ? 'text-[#00e5ff]' : 'text-[#8ab4f8]'}`} />
+                  <div className="flex flex-col text-left min-w-0">
+                    <span className="font-medium whitespace-nowrap text-[11px] leading-tight">模型分层</span>
+                    <span className="text-[9px] text-[#00e5ff] font-bold truncate max-w-[54px]">
+                      {selectedFloor !== 'all'
+                        ? `${selectedFloor}F切层`
+                        : SHIP_MODEL_LEVELS.find(l => l.id === selectedModelLevel)?.shortName || '全船透视'}
+                    </span>
+                  </div>
+                </div>
+                <div className={`w-2 h-2 rounded-full shrink-0 ${selectedModelLevel !== 'all' || selectedFloor !== 'all' ? 'bg-[#00e676] shadow-[0_0_6px_#00e676]' : 'bg-[#00e5ff]'}`} />
+              </button>
+            )}
+
             {/* 1. 人员 */}
             <button
               type="button"
@@ -4593,11 +4759,10 @@ export function Dashboard({
                 e.stopPropagation();
                 setShowPersonnelLayer(prev => !prev);
               }}
-              className={`w-full px-2 py-1.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 cursor-pointer transition-all duration-200 ${
-                showPersonnelLayer 
-                  ? 'bg-gradient-to-r from-[#00d2ff]/25 to-[#0b2447]/90 border-[#00d2ff] text-white shadow-[0_0_12px_rgba(0,210,255,0.25)]' 
-                  : 'bg-[#0b2447]/40 border-[#1f4a7c]/60 text-[#8ab4f8] hover:border-[#00d2ff]/60 hover:text-white'
-              }`}
+              className={`w-full px-2 py-1.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 cursor-pointer transition-all duration-200 ${showPersonnelLayer
+                ? 'bg-gradient-to-r from-[#00d2ff]/25 to-[#0b2447]/90 border-[#00d2ff] text-white shadow-[0_0_12px_rgba(0,210,255,0.25)]'
+                : 'bg-[#0b2447]/40 border-[#1f4a7c]/60 text-[#8ab4f8] hover:border-[#00d2ff]/60 hover:text-white'
+                }`}
               title={showPersonnelLayer ? "点击隐藏人员分布" : "点击显示人员分布"}
             >
               <div className="flex items-center gap-1.5">
@@ -4605,41 +4770,106 @@ export function Dashboard({
                 <span className="font-medium whitespace-nowrap">人员</span>
               </div>
               {/* 科技平滑开关 */}
-              <div className={`w-6 h-3.5 rounded-full p-0.5 transition-colors relative flex items-center shrink-0 ${
-                showPersonnelLayer ? 'bg-[#00e5ff] shadow-[0_0_8px_#00e5ff]' : 'bg-[#1b2b36]'
-              }`}>
-                <div className={`w-2.5 h-2.5 rounded-full bg-[#061833] shadow transform transition-transform duration-200 ${
-                  showPersonnelLayer ? 'translate-x-2.5' : 'translate-x-0'
-                }`} />
+              <div className={`w-6 h-3.5 rounded-full p-0.5 transition-colors relative flex items-center shrink-0 ${showPersonnelLayer ? 'bg-[#00e5ff] shadow-[0_0_8px_#00e5ff]' : 'bg-[#1b2b36]'
+                }`}>
+                <div className={`w-2.5 h-2.5 rounded-full bg-[#061833] shadow transform transition-transform duration-200 ${showPersonnelLayer ? 'translate-x-2.5' : 'translate-x-0'
+                  }`} />
               </div>
             </button>
 
             {/* 2. 设备 */}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowDeviceLayer(prev => !prev);
-              }}
-              className={`w-full px-2 py-1.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 cursor-pointer transition-all duration-200 ${
-                showDeviceLayer 
-                  ? 'bg-gradient-to-r from-[#00d2ff]/25 to-[#0b2447]/90 border-[#00d2ff] text-white shadow-[0_0_12px_rgba(0,210,255,0.25)]' 
+            <div className="flex flex-col gap-1">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowDeviceLayer(prev => {
+                    const next = !prev;
+                    if (!next) {
+                      setShowDeviceCategoryMenu(false);
+                      setSelectedDeviceDetail(null);
+                    }
+                    return next;
+                  });
+                }}
+                className={`w-full px-2 py-1.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 cursor-pointer transition-all duration-200 ${showDeviceLayer
+                  ? 'bg-gradient-to-r from-[#00d2ff]/25 to-[#0b2447]/90 border-[#00d2ff] text-white shadow-[0_0_12px_rgba(0,210,255,0.25)]'
                   : 'bg-[#0b2447]/40 border-[#1f4a7c]/60 text-[#8ab4f8] hover:border-[#00d2ff]/60 hover:text-white'
-              }`}
-              title={showDeviceLayer ? "点击隐藏设备分布" : "点击展开设备分布与类型查询"}
-            >
-              <div className="flex items-center gap-1.5">
-                <Cpu className={`w-3.5 h-3.5 ${showDeviceLayer ? 'text-[#00e5ff]' : 'text-[#8ab4f8]'}`} />
-                <span className="font-medium whitespace-nowrap">设备</span>
-              </div>
-              <div className={`w-6 h-3.5 rounded-full p-0.5 transition-colors relative flex items-center shrink-0 ${
-                showDeviceLayer ? 'bg-[#00e5ff] shadow-[0_0_8px_#00e5ff]' : 'bg-[#1b2b36]'
-              }`}>
-                <div className={`w-2.5 h-2.5 rounded-full bg-[#061833] shadow transform transition-transform duration-200 ${
-                  showDeviceLayer ? 'translate-x-2.5' : 'translate-x-0'
-                }`} />
-              </div>
-            </button>
+                  }`}
+                title={showDeviceLayer ? "点击隐藏设备分布" : "点击开启设备分布"}
+              >
+                <div className="flex items-center gap-1.5">
+                  <Cpu className={`w-3.5 h-3.5 ${showDeviceLayer ? 'text-[#00e5ff]' : 'text-[#8ab4f8]'}`} />
+                  <span className="font-medium whitespace-nowrap">设备</span>
+                </div>
+                <div className={`w-6 h-3.5 rounded-full p-0.5 transition-colors relative flex items-center shrink-0 ${showDeviceLayer ? 'bg-[#00e5ff] shadow-[0_0_8px_#00e5ff]' : 'bg-[#1b2b36]'
+                  }`}>
+                  <div className={`w-2.5 h-2.5 rounded-full bg-[#061833] shadow transform transition-transform duration-200 ${showDeviceLayer ? 'translate-x-2.5' : 'translate-x-0'
+                    }`} />
+                </div>
+              </button>
+
+              {/* 设备开启时：按需弹出二级分类筛选，并直接展示当前已选设备类型 */}
+              {showDeviceLayer && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowModelLevelMenu(false);
+                    setShowDeviceCategoryMenu(prev => !prev);
+                  }}
+                  className={`w-full px-1.5 py-1 rounded-lg border text-left transition-all cursor-pointer flex flex-col gap-1 ${showDeviceCategoryMenu
+                    ? 'bg-[#00e5ff]/20 border-[#00e5ff] text-white shadow-[0_0_10px_rgba(0,229,255,0.28)]'
+                    : 'bg-[#071c3a]/85 border-[#1f4a7c]/80 text-[#a8ceff] hover:border-[#00e5ff]/70 hover:text-white'
+                    }`}
+                  title={`当前显示设备类型：${selectedDeviceCategories.length === 0
+                    ? '未选择任何类型'
+                    : selectedDeviceCategories
+                      .map((c) =>
+                        c === 'main_station'
+                          ? '主基站'
+                          : c === 'gas_detector'
+                            ? '气体探测器'
+                            : c === 'alarm'
+                              ? '声光报警器'
+                              : '摄像头'
+                      )
+                      .join('、')
+                    }（点击弹出筛选）`}
+                >
+                  <div className="flex items-center justify-between w-full gap-1">
+                    <span className="text-[9px] text-[#7fc8ff] font-medium whitespace-nowrap">
+                      {showDeviceCategoryMenu ? '收起筛选' : '类型筛选'}
+                    </span>
+                    <ChevronRight className={`w-3 h-3 text-[#00e5ff] transition-transform duration-200 ${showDeviceCategoryMenu ? 'rotate-180' : ''}`} />
+                  </div>
+                  <div className="flex flex-wrap gap-0.5 w-full">
+                    {selectedDeviceCategories.length === 0 ? (
+                      <span className="text-[9px] text-amber-300/90 leading-tight">未选类型</span>
+                    ) : selectedDeviceCategories.length === 4 ? (
+                      <span className="text-[9px] px-1 py-0.5 rounded bg-[#00e5ff]/15 text-[#00e5ff] border border-[#00e5ff]/35 font-semibold leading-none">
+                        全部(4类)
+                      </span>
+                    ) : (
+                      selectedDeviceCategories.map((cat) => (
+                        <span
+                          key={cat}
+                          className="text-[9px] px-1 py-0.5 rounded bg-[#00e5ff]/15 text-[#00e5ff] border border-[#00e5ff]/35 font-semibold leading-none"
+                        >
+                          {cat === 'main_station'
+                            ? '主基站'
+                            : cat === 'gas_detector'
+                              ? '气体'
+                              : cat === 'alarm'
+                                ? '报警器'
+                                : '摄像头'}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </button>
+              )}
+            </div>
 
             {/* 3. 区域 */}
             <button
@@ -4648,23 +4878,20 @@ export function Dashboard({
                 e.stopPropagation();
                 setShowFenceLayer(prev => !prev);
               }}
-              className={`w-full px-2 py-1.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 cursor-pointer transition-all duration-200 ${
-                showFenceLayer 
-                  ? 'bg-gradient-to-r from-[#00d2ff]/25 to-[#0b2447]/90 border-[#00d2ff] text-white shadow-[0_0_12px_rgba(0,210,255,0.25)]' 
-                  : 'bg-[#0b2447]/40 border-[#1f4a7c]/60 text-[#8ab4f8] hover:border-[#00d2ff]/60 hover:text-white'
-              }`}
+              className={`w-full px-2 py-1.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 cursor-pointer transition-all duration-200 ${showFenceLayer
+                ? 'bg-gradient-to-r from-[#00d2ff]/25 to-[#0b2447]/90 border-[#00d2ff] text-white shadow-[0_0_12px_rgba(0,210,255,0.25)]'
+                : 'bg-[#0b2447]/40 border-[#1f4a7c]/60 text-[#8ab4f8] hover:border-[#00d2ff]/60 hover:text-white'
+                }`}
               title={showFenceLayer ? "点击隐藏区域划分" : "点击显示区域划分"}
             >
               <div className="flex items-center gap-1.5">
                 <Layers className={`w-3.5 h-3.5 ${showFenceLayer ? 'text-[#00e5ff]' : 'text-[#8ab4f8]'}`} />
                 <span className="font-medium whitespace-nowrap">区域</span>
               </div>
-              <div className={`w-6 h-3.5 rounded-full p-0.5 transition-colors relative flex items-center shrink-0 ${
-                showFenceLayer ? 'bg-[#00e5ff] shadow-[0_0_8px_#00e5ff]' : 'bg-[#1b2b36]'
-              }`}>
-                <div className={`w-2.5 h-2.5 rounded-full bg-[#061833] shadow transform transition-transform duration-200 ${
-                  showFenceLayer ? 'translate-x-2.5' : 'translate-x-0'
-                }`} />
+              <div className={`w-6 h-3.5 rounded-full p-0.5 transition-colors relative flex items-center shrink-0 ${showFenceLayer ? 'bg-[#00e5ff] shadow-[0_0_8px_#00e5ff]' : 'bg-[#1b2b36]'
+                }`}>
+                <div className={`w-2.5 h-2.5 rounded-full bg-[#061833] shadow transform transition-transform duration-200 ${showFenceLayer ? 'translate-x-2.5' : 'translate-x-0'
+                  }`} />
               </div>
             </button>
 
@@ -4676,38 +4903,48 @@ export function Dashboard({
                   e.stopPropagation();
                   setShowShipDistributionLayer(prev => !prev);
                 }}
-                className={`w-full px-2 py-1.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 cursor-pointer transition-all duration-200 ${
-                  showShipDistributionLayer 
-                    ? 'bg-gradient-to-r from-[#00d2ff]/25 to-[#0b2447]/90 border-[#00d2ff] text-white shadow-[0_0_12px_rgba(0,210,255,0.25)]' 
-                    : 'bg-[#0b2447]/40 border-[#1f4a7c]/60 text-[#8ab4f8] hover:border-[#00d2ff]/60 hover:text-white'
-                }`}
+                className={`w-full px-2 py-1.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 cursor-pointer transition-all duration-200 ${showShipDistributionLayer
+                  ? 'bg-gradient-to-r from-[#00d2ff]/25 to-[#0b2447]/90 border-[#00d2ff] text-white shadow-[0_0_12px_rgba(0,210,255,0.25)]'
+                  : 'bg-[#0b2447]/40 border-[#1f4a7c]/60 text-[#8ab4f8] hover:border-[#00d2ff]/60 hover:text-white'
+                  }`}
                 title={showShipDistributionLayer ? "点击隐藏6个在建项目船只停放分布" : "点击显示6个在建项目船只停放分布"}
               >
                 <div className="flex items-center gap-1.5">
                   <Ship className={`w-3.5 h-3.5 ${showShipDistributionLayer ? 'text-[#00e5ff]' : 'text-[#8ab4f8]'}`} />
                   <span className="font-medium whitespace-nowrap">船只</span>
                 </div>
-                <div className={`w-6 h-3.5 rounded-full p-0.5 transition-colors relative flex items-center shrink-0 ${
-                  showShipDistributionLayer ? 'bg-[#00e5ff] shadow-[0_0_8px_#00e5ff]' : 'bg-[#1b2b36]'
-                }`}>
-                  <div className={`w-2.5 h-2.5 rounded-full bg-[#061833] shadow transform transition-transform duration-200 ${
-                    showShipDistributionLayer ? 'translate-x-2.5' : 'translate-x-0'
-                  }`} />
+                <div className={`w-6 h-3.5 rounded-full p-0.5 transition-colors relative flex items-center shrink-0 ${showShipDistributionLayer ? 'bg-[#00e5ff] shadow-[0_0_8px_#00e5ff]' : 'bg-[#1b2b36]'
+                  }`}>
+                  <div className={`w-2.5 h-2.5 rounded-full bg-[#061833] shadow transform transition-transform duration-200 ${showShipDistributionLayer ? 'translate-x-2.5' : 'translate-x-0'
+                    }`} />
                 </div>
               </button>
             )}
           </div>
 
-          {/* 🎯 当点击设备分布时再出现二级类型菜单查询，显示对应的设备信息 */}
-          {showDeviceLayer && (
-            <div 
+          {/* 🎯 仅当用户主动点击设备类型筛选时弹出二级多选菜单，选择后可收起 */}
+          {showDeviceLayer && showDeviceCategoryMenu && (
+            <div
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
-              className="bg-[#12363b]/95 border border-[#00e5ff]/60 rounded-xl p-2 min-w-[104px] shadow-[0_8px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(0,229,255,0.25)] backdrop-blur-md flex flex-col gap-1 animate-fadeIn transition-all duration-200"
+              className="bg-[#061833]/95 border border-[#00e5ff]/70 rounded-2xl p-2.5 min-w-[172px] shadow-[0_12px_32px_rgba(0,0,0,0.75),0_0_20px_rgba(0,229,255,0.28)] backdrop-blur-xl flex flex-col gap-1.5 animate-fadeIn transition-all duration-200 z-50"
             >
-              <div className="text-[10px] text-[#8ab4f8] px-2 py-0.5 font-medium border-b border-[#1f4a7c]/60 mb-0.5 flex items-center gap-1">
-                <Radio className="w-3 h-3 text-[#00e5ff]" />
-                <span>设备分类筛选</span>
+              <div className="text-[11px] text-[#8ab4f8] px-1.5 pb-1.5 font-bold border-b border-[#1f4a7c]/60 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Radio className="w-3.5 h-3.5 text-[#00e5ff]" />
+                  <span className="text-white">设备分类筛选</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowDeviceCategoryMenu(false);
+                  }}
+                  className="text-[#8ab4f8] hover:text-white p-0.5 rounded hover:bg-white/10 transition-colors cursor-pointer"
+                  title="收起筛选面板"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
 
               {/* 全部 */}
@@ -4715,104 +4952,87 @@ export function Dashboard({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setSelectedDeviceCategory('all');
+                  setSelectedDeviceCategories(
+                    selectedDeviceCategories.length === 4
+                      ? []
+                      : ['main_station', 'gas_detector', 'alarm', 'camera']
+                  );
                 }}
-                className={`px-2.5 py-1 rounded-lg text-xs text-left font-medium transition-all flex items-center justify-between cursor-pointer ${
-                  selectedDeviceCategory === 'all'
-                    ? 'text-[#00e5ff] font-bold bg-[#00e5ff]/20 border border-[#00e5ff]/50 shadow-[0_0_10px_rgba(0,229,255,0.3)]'
-                    : 'text-[#d0e5ea] hover:text-white hover:bg-white/10'
-                }`}
+                className={`px-2.5 py-1.5 rounded-lg text-xs text-left font-medium transition-all flex items-center justify-between gap-2 cursor-pointer ${selectedDeviceCategories.length === 4
+                  ? 'text-[#00e5ff] font-bold bg-[#00e5ff]/20 border border-[#00e5ff]/50 shadow-[0_0_10px_rgba(0,229,255,0.25)]'
+                  : 'text-[#d0e5ea] border border-transparent hover:text-white hover:bg-white/10'
+                  }`}
               >
-                <span>全部</span>
-                {selectedDeviceCategory === 'all' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#00e5ff] shadow-[0_0_6px_#00e5ff]"></span>
+                <span>全部类型 ({allCurrentSpatialDevices.length})</span>
+                {selectedDeviceCategories.length === 4 && (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#00e5ff] shrink-0" />
                 )}
               </button>
 
-              {/* 主基站 */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedDeviceCategory('main_station');
-                }}
-                className={`px-2.5 py-1 rounded-lg text-xs text-left font-medium transition-all flex items-center justify-between cursor-pointer ${
-                  selectedDeviceCategory === 'main_station'
-                    ? 'text-[#00e5ff] font-bold bg-[#00e5ff]/20 border border-[#00e5ff]/50 shadow-[0_0_10px_rgba(0,229,255,0.3)]'
-                    : 'text-[#d0e5ea] hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <span>主基站</span>
-                {selectedDeviceCategory === 'main_station' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#00e5ff] shadow-[0_0_6px_#00e5ff]"></span>
-                )}
-              </button>
+              {([
+                { key: 'main_station', label: '主基站', color: '#00e5ff' },
+                { key: 'gas_detector', label: '气体探测器', color: '#f59e0b' },
+                { key: 'alarm', label: '声光报警器', color: '#ff3d00' },
+                { key: 'camera', label: '摄像头', color: '#00e676' },
+              ] as const).map((item) => {
+                const isActive = selectedDeviceCategories.includes(item.key);
+                const count = allCurrentSpatialDevices.filter((d) => d.category === item.key).length;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedDeviceCategories((prev) =>
+                        prev.includes(item.key)
+                          ? prev.filter((c) => c !== item.key)
+                          : [...prev, item.key]
+                      );
+                    }}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs text-left font-medium transition-all flex items-center justify-between gap-2 cursor-pointer ${isActive
+                      ? 'text-[#00e5ff] font-bold bg-[#00e5ff]/18 border border-[#00e5ff]/50 shadow-[0_0_10px_rgba(0,229,255,0.2)]'
+                      : 'text-[#d0e5ea] border border-transparent hover:text-white hover:bg-white/10'
+                      }`}
+                  >
+                    <span className="flex items-center gap-1.5 whitespace-nowrap">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: item.color }}
+                      />
+                      <span>{item.label}</span>
+                      <span className="text-[10px] text-[#8ab4f8]/80 font-mono">({count})</span>
+                    </span>
+                    {isActive && (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#00e5ff] shrink-0" />
+                    )}
+                  </button>
+                );
+              })}
 
-              {/* 气体探测器 */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedDeviceCategory('gas_detector');
-                }}
-                className={`px-2.5 py-1 rounded-lg text-xs text-left font-medium transition-all flex items-center justify-between cursor-pointer ${
-                  selectedDeviceCategory === 'gas_detector'
-                    ? 'text-[#00e5ff] font-bold bg-[#00e5ff]/20 border border-[#00e5ff]/50 shadow-[0_0_10px_rgba(0,229,255,0.3)]'
-                    : 'text-[#d0e5ea] hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <span>气体探测器</span>
-                {selectedDeviceCategory === 'gas_detector' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#00e5ff] shadow-[0_0_6px_#00e5ff]"></span>
-                )}
-              </button>
-
-              {/* 声光报警器 */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedDeviceCategory('alarm');
-                }}
-                className={`px-2.5 py-1 rounded-lg text-xs text-left font-medium transition-all flex items-center justify-between cursor-pointer ${
-                  selectedDeviceCategory === 'alarm'
-                    ? 'text-[#00e5ff] font-bold bg-[#00e5ff]/20 border border-[#00e5ff]/50 shadow-[0_0_10px_rgba(0,229,255,0.3)]'
-                    : 'text-[#d0e5ea] hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <span>声光报警器</span>
-                {selectedDeviceCategory === 'alarm' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#00e5ff] shadow-[0_0_6px_#00e5ff]"></span>
-                )}
-              </button>
-
-              {/* 摄像头 */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedDeviceCategory('camera');
-                }}
-                className={`px-2.5 py-1 rounded-lg text-xs text-left font-medium transition-all flex items-center justify-between cursor-pointer ${
-                  selectedDeviceCategory === 'camera'
-                    ? 'text-[#00e5ff] font-bold bg-[#00e5ff]/20 border border-[#00e5ff]/50 shadow-[0_0_10px_rgba(0,229,255,0.3)]'
-                    : 'text-[#d0e5ea] hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <span>摄像头</span>
-                {selectedDeviceCategory === 'camera' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#00e5ff] shadow-[0_0_6px_#00e5ff]"></span>
-                )}
-              </button>
+              <div className="pt-1 mt-0.5 border-t border-[#1f4a7c]/50 flex items-center justify-between gap-1.5">
+                <span className="text-[10px] text-[#8ab4f8] px-1">
+                  已选 {selectedDeviceCategories.length} 类
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowDeviceCategoryMenu(false);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[#00e5ff]/20 hover:bg-[#00e5ff]/35 border border-[#00e5ff]/60 text-[11px] font-bold text-[#00e5ff] cursor-pointer transition-all"
+                >
+                  确认并收起
+                </button>
+              </div>
             </div>
           )}
 
           {/* 🎯 当处于造船项目且展开模型分层时，在图层控制面板右侧弹出模型分层切换选择面板 */}
-          {viewScope === 'project' && showModelLevelMenu && (
-            <div 
+          {isPanelsVisible && viewScope === 'project' && showModelLevelMenu && (
+            <div
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
-              className="bg-[#061833]/95 border border-[#00e5ff] rounded-2xl p-2.5 min-w-[245px] shadow-[0_12px_36px_rgba(0,0,0,0.85),0_0_20px_rgba(0,229,255,0.35)] backdrop-blur-xl flex flex-col gap-1.5 animate-fadeIn z-50 whitespace-nowrap"
+              className="bg-[#061833]/95 border border-[#00e5ff] rounded-2xl p-2 min-w-[235px] max-h-[340px] overflow-y-auto shadow-[0_12px_36px_rgba(0,0,0,0.85),0_0_20px_rgba(0,229,255,0.35)] backdrop-blur-xl flex flex-col gap-1 animate-fadeIn z-50 whitespace-nowrap"
             >
               <div className="text-[11px] font-bold text-[#8ab4f8] px-2 py-1 border-b border-[#1f4a7c]/60 mb-1 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-1.5">
@@ -4837,17 +5057,17 @@ export function Dashboard({
                       key={lvl.id}
                       onClick={() => {
                         setSelectedModelLevel(lvl.id);
+                        setSelectedFloor('all');
                         setShowModelLevelMenu(false);
                       }}
-                      className={`p-2 rounded-xl cursor-pointer transition-all flex items-center justify-between gap-3 ${
-                        isSelected
-                          ? 'bg-gradient-to-r from-[#00d2ff]/25 to-[#0c315e]/90 border border-[#00e5ff] shadow-[0_0_12px_rgba(0,229,255,0.3)] text-white'
-                          : 'hover:bg-[#0b2447] border border-transparent hover:border-[#1f4a7c] text-[#8ab4f8]'
-                      }`}
+                      className={`p-2 rounded-xl cursor-pointer transition-all flex items-center justify-between gap-3 ${isSelected
+                        ? 'bg-gradient-to-r from-[#00d2ff]/25 to-[#0c315e]/90 border border-[#00e5ff] shadow-[0_0_12px_rgba(0,229,255,0.3)] text-white'
+                        : 'hover:bg-[#0b2447] border border-transparent hover:border-[#1f4a7c] text-[#8ab4f8]'
+                        }`}
                     >
                       <div className="flex items-center gap-2">
-                        <span 
-                          className="w-2.5 h-2.5 rounded-full shrink-0 shadow-[0_0_8px_currentColor]" 
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0 shadow-[0_0_8px_currentColor]"
                           style={{ backgroundColor: lvl.color, color: lvl.color }}
                         ></span>
                         <div className="flex flex-col">
@@ -4886,76 +5106,75 @@ export function Dashboard({
             </div>
           )}
         </div>
-        
-        {/* ===================== 左侧面板 (向左滑入/滑出) ===================== */}
-        <div 
-          className={`w-[330px] flex flex-col gap-2 shrink-0 transition-all duration-500 ease-in-out relative pointer-events-auto ${
-            isPanelsVisible ? 'translate-x-0 opacity-100' : '-translate-x-[120%] opacity-0 pointer-events-none'
-          }`}
+
+        {/* ===================== 左侧面板 (向左滑入/滑出，全屏下按视口长宽自适应比例) ===================== */}
+        <div
+          className={`w-[var(--hud-col-w,330px)] h-full min-h-0 flex flex-col gap-[clamp(6px,0.85vh,14px)] shrink-0 transition-all duration-500 ease-in-out relative pointer-events-auto ${isPanelsVisible ? 'translate-x-0 opacity-100' : '-translate-x-[120%] opacity-0 pointer-events-none'
+            }`}
         >
-          
+
           {/* 左1: 人员到岗概览 */}
-          <SciFiPanel 
+          <SciFiPanel
             title={viewScope === 'yard' ? "人员到岗概览" : `${currentProject.shipType}人员到岗概览`}
             icon={<Crosshair className="w-3.5 h-3.5" />}
-            className="h-[142px]"
+            className="flex-[21_21_0%] min-h-[122px] max-h-[235px]"
           >
-            <div className="flex items-center h-full gap-3">
+            <div className="flex items-center h-full gap-[clamp(8px,0.9vw,16px)]">
               {/* 左侧人员大头像光环 */}
               <div className="flex flex-col items-center justify-center pl-1 shrink-0">
-                <div className="w-14 h-14 rounded-full border-2 border-[#00d2ff] shadow-[0_0_16px_rgba(0,210,255,0.45)] flex items-center justify-center bg-[#071d3d] relative">
+                <div className="w-[clamp(48px,4.8vh,74px)] h-[clamp(48px,4.8vh,74px)] rounded-full border-2 border-[#00d2ff] shadow-[0_0_16px_rgba(0,210,255,0.45)] flex items-center justify-center bg-[#071d3d] relative">
                   <div className="absolute inset-1 rounded-full border border-dashed border-[#00d2ff]/50 animate-spin" style={{ animationDuration: '12s' }}></div>
-                  <User className="w-7 h-7 text-[#00d2ff]" />
+                  <User className="w-[clamp(22px,2.4vh,34px)] h-[clamp(22px,2.4vh,34px)] text-[#00d2ff]" />
                 </div>
-                <div className="mt-1 text-[11px] text-[#8ab4f8] whitespace-nowrap">
-                  人员总数 <span className="text-[#00d2ff] font-bold font-mono text-sm ml-0.5">{currentTotal}</span>
+                <div className="mt-1 text-[clamp(10px,0.7vw,12px)] text-[#8ab4f8] whitespace-nowrap">
+                  人员总数 <span className="text-[#00d2ff] font-bold font-mono text-[clamp(13px,0.95vw,16px)] ml-0.5">{currentTotal}</span>
                 </div>
               </div>
 
               {/* 右侧2行状态卡片 */}
-              <div className="flex-1 flex flex-col justify-center gap-2 min-w-0">
-                <div className="flex items-center justify-between bg-[#0b2447]/90 border border-[#1e4976]/80 px-2.5 py-1.5 rounded-xl whitespace-nowrap">
-                  <div className="flex items-center gap-1.5 text-[11px] text-[#8ab4f8] whitespace-nowrap">
+              <div className="flex-1 flex flex-col justify-center gap-[clamp(6px,0.75vh,12px)] min-w-0">
+                <div className="flex items-center justify-between bg-[#0b2447]/90 border border-[#1e4976]/80 px-[clamp(8px,0.8vw,14px)] py-[clamp(5px,0.75vh,10px)] rounded-xl whitespace-nowrap">
+                  <div className="flex items-center gap-1.5 text-[clamp(11px,0.75vw,13px)] text-[#8ab4f8] whitespace-nowrap">
                     <div className="w-4 h-4 rounded-full bg-blue-600/30 flex items-center justify-center shrink-0">
                       <Users className="w-2.5 h-2.5 text-[#00d2ff]" />
                     </div>
                     <span className="whitespace-nowrap">实到人数</span>
                   </div>
-                  <span className="font-mono text-[#00d2ff] font-bold text-sm whitespace-nowrap ml-1">{currentOnDuty}</span>
+                  <span className="font-mono text-[#00d2ff] font-bold text-[clamp(13px,0.98vw,18px)] whitespace-nowrap ml-1">{currentOnDuty}</span>
                 </div>
 
-                <div className="flex items-center justify-between bg-[#0b2447]/90 border border-[#1e4976]/80 px-2.5 py-1.5 rounded-xl whitespace-nowrap">
-                  <div className="flex items-center gap-1.5 text-[11px] text-[#8ab4f8] whitespace-nowrap">
+                <div className="flex items-center justify-between bg-[#0b2447]/90 border border-[#1e4976]/80 px-[clamp(8px,0.8vw,14px)] py-[clamp(5px,0.75vh,10px)] rounded-xl whitespace-nowrap">
+                  <div className="flex items-center gap-1.5 text-[clamp(11px,0.75vw,13px)] text-[#8ab4f8] whitespace-nowrap">
                     <div className="w-4 h-4 rounded-full bg-amber-500/30 flex items-center justify-center shrink-0">
                       <User className="w-2.5 h-2.5 text-[#ffb300]" />
                     </div>
                     <span className="whitespace-nowrap">未到人数</span>
                   </div>
-                  <span className="font-mono text-[#ffb300] font-bold text-sm whitespace-nowrap ml-1">{currentOffDuty}</span>
+                  <span className="font-mono text-[#ffb300] font-bold text-[clamp(13px,0.98vw,18px)] whitespace-nowrap ml-1">{currentOffDuty}</span>
                 </div>
               </div>
             </div>
           </SciFiPanel>
 
           {/* 左2: 部门/班组分布 (流动条与数据区科技蓝风格统一) */}
-          <SciFiPanel 
+          <SciFiPanel
             title="部门/班组分布"
             icon={<Layers className="w-3.5 h-3.5" />}
-            className="flex-1 min-h-[230px]"
+            className="flex-[49_49_0%] min-h-[168px]"
           >
-            <div className="flex flex-col gap-2 h-full overflow-y-auto pr-1 custom-scrollbar justify-start pt-1">
+            <div className="flex flex-col gap-[clamp(6px,0.75vh,11px)] h-full min-h-0 overflow-y-auto pr-1 custom-scrollbar justify-start pt-0.5">
               {currentDistribution.map((item, index) => {
                 const percent = Math.min(100, Math.max(6, (item.value / item.max) * 100));
                 return (
-                  <div key={index} className="flex items-center text-[11px] whitespace-nowrap bg-[#0b2447]/60 hover:bg-[#0f3466]/80 rounded-xl px-2.5 py-1.5 border border-[#1e4976]/60 transition-all group">
-                    <div className="flex items-center gap-1.5 w-24 shrink-0 whitespace-nowrap truncate">
+                  <div key={index} className="flex items-center text-[clamp(10px,0.72vw,13px)] whitespace-nowrap bg-[#0b2447]/60 hover:bg-[#0f3466]/80 rounded-xl px-[clamp(8px,0.7vw,12px)] py-[clamp(5px,0.65vh,9px)] border border-[#1e4976]/60 transition-all group shrink-0">
+                    <div className="flex items-center gap-1.5 w-[clamp(76px,6.5vw,116px)] shrink-0 whitespace-nowrap truncate">
                       <div className="w-1.5 h-1.5 rounded-full bg-[#00d2ff] shadow-[0_0_6px_#00d2ff] group-hover:scale-125 transition-transform shrink-0"></div>
                       <span className="text-[#8ab4f8] group-hover:text-white truncate font-medium">{item.name}</span>
                     </div>
 
                     {/* 流动条样式与数据区统一 */}
-                    <div className="flex-1 h-2.5 bg-[#061833] mx-2 rounded-full overflow-hidden border border-[#19426f] shadow-[inset_0_1px_3px_rgba(0,0,0,0.8)] relative p-[1px]">
-                      <div 
+                    <div className="flex-1 h-[clamp(8px,0.85vh,12px)] bg-[#061833] mx-2 rounded-full overflow-hidden border border-[#19426f] shadow-[inset_0_1px_3px_rgba(0,0,0,0.8)] relative p-[1px]">
+                      <div
                         className="h-full rounded-full bg-gradient-to-r from-[#0284c7] via-[#00a8e8] to-[#00d2ff] relative transition-all duration-500 shadow-[0_0_8px_rgba(0,210,255,0.7)]"
                         style={{ width: `${percent}%` }}
                       >
@@ -4967,7 +5186,7 @@ export function Dashboard({
                     </div>
 
                     {/* 人数数据 */}
-                    <div className="w-12 text-right font-mono text-[#00d2ff] group-hover:text-white shrink-0 font-bold whitespace-nowrap">
+                    <div className="w-[clamp(42px,3.2vw,58px)] text-right font-mono text-[#00d2ff] group-hover:text-white shrink-0 font-bold whitespace-nowrap">
                       {item.value}<span className="text-[10px] text-[#8ab4f8] ml-0.5 font-normal">人</span>
                     </div>
                   </div>
@@ -4977,20 +5196,20 @@ export function Dashboard({
           </SciFiPanel>
 
           {/* 左3: 人员结构分布 */}
-          <SciFiPanel 
+          <SciFiPanel
             title="人员结构分布"
             icon={<Users className="w-3.5 h-3.5" />}
-            className="h-[175px] shrink-0"
+            className="flex-[30_30_0%] min-h-[148px] max-h-[280px] shrink-0"
           >
-            <div className="flex items-center h-full">
+            <div className="flex items-center h-full min-h-0 gap-[clamp(4px,0.6vw,12px)]">
               {/* 环形图 */}
-              <div className="w-[120px] h-full relative shrink-0">
+              <div className="w-[clamp(98px,38%,170px)] h-full min-h-[104px] relative shrink-0">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
                       data={currentTypeData}
-                      innerRadius={28}
-                      outerRadius={44}
+                      innerRadius="54%"
+                      outerRadius="82%"
                       paddingAngle={4}
                       dataKey="value"
                       stroke="none"
@@ -5002,24 +5221,24 @@ export function Dashboard({
                   </PieChart>
                 </ResponsiveContainer>
                 <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none whitespace-nowrap">
-                  <span className="text-base font-bold font-mono text-white leading-none">{currentTotal}</span>
-                  <span className="text-[9px] text-[#8ab4f8] mt-0.5">总人数</span>
+                  <span className="text-[clamp(14px,1.05vw,21px)] font-bold font-mono text-white leading-none">{currentTotal}</span>
+                  <span className="text-[clamp(9px,0.62vw,11px)] text-[#8ab4f8] mt-0.5">总人数</span>
                 </div>
               </div>
 
               {/* 图例 */}
-              <div className="flex-1 flex flex-col gap-1.5 justify-center pl-2 min-w-0">
+              <div className="flex-1 flex flex-col gap-[clamp(4px,0.65vh,10px)] justify-center pl-1 min-w-0">
                 {currentTypeData.map((item, index) => {
                   const count = item.count ?? Math.round((item.value / 100) * currentTotal);
                   return (
-                    <div key={index} className="flex items-center justify-between text-[11px] whitespace-nowrap">
-                      <div className="flex items-center gap-1.5 text-[#8ab4f8] whitespace-nowrap">
+                    <div key={index} className="flex items-center justify-between text-[clamp(10px,0.72vw,13px)] whitespace-nowrap">
+                      <div className="flex items-center gap-1.5 text-[#8ab4f8] whitespace-nowrap min-w-0">
                         <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: item.color }}></div>
-                        <span className="whitespace-nowrap">{item.name}</span>
+                        <span className="whitespace-nowrap truncate">{item.name}</span>
                       </div>
                       <div className="flex items-center gap-1.5 font-mono whitespace-nowrap ml-1">
                         <span className="text-[#00d2ff] font-bold">{count}<span className="text-[10px] text-[#8ab4f8] font-normal ml-0.5">人</span></span>
-                        <span className="text-[#8ab4f8] text-[10px]">({item.value}%)</span>
+                        <span className="text-[#8ab4f8] text-[clamp(9px,0.64vw,11px)]">({item.value}%)</span>
                       </div>
                     </div>
                   );
@@ -5032,9 +5251,90 @@ export function Dashboard({
 
         {/* ===================== 中间全景/船模交互与悬浮数据概览 ===================== */}
         <div className="flex-1 flex flex-col relative min-w-0 pointer-events-none">
-          
+
           {/* 中间上层漫游控制 */}
           <div className="flex-1 relative">
+            {/* Three.js 三维视角控制胶囊条 (悬浮于中间空旷区域上方，不遮挡面板，窄屏自动折行不裁切) */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              className="absolute top-3 left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-wrap justify-center items-center gap-1 max-w-[calc(100%-12px)] bg-[#041731]/85 border border-[#00d2ff]/45 backdrop-blur-xl px-2 py-1 rounded-2xl shadow-[0_6px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(0,210,255,0.2)] whitespace-nowrap"
+            >
+              <OrbitIcon className="w-3.5 h-3.5 text-[#00e5ff] ml-1 shrink-0" />
+              <span className="text-[10px] font-bold text-[#8ab4f8] pr-1 border-r border-[#1f4a7c]/70">
+                3D视角
+              </span>
+              {(viewScope === 'yard'
+                ? ([
+                  { id: 'overview', label: '全景鸟瞰' },
+                  { id: 'slipway', label: '船台重吊' },
+                  { id: 'pier', label: '舾装码头' },
+                  { id: 'top', label: '正顶俯视' },
+                ] as { id: YardCameraPreset; label: string }[])
+                : ([
+                  { id: 'overview', label: '标准轴测' },
+                  { id: 'side', label: '左舷平视' },
+                  { id: 'top', label: '俯视甲板' },
+                  { id: 'stern', label: '机舱艉部' },
+                ] as { id: YardCameraPreset; label: string }[])
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setCameraPreset(item.id);
+                    setPresetVersion((v) => v + 1);
+                  }}
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-all cursor-pointer ${cameraPreset === item.id
+                    ? 'bg-[#00d2ff]/25 text-white border border-[#00d2ff]/70 shadow-[0_0_8px_rgba(0,210,255,0.35)]'
+                    : 'text-[#8ab4f8] hover:text-white hover:bg-white/10 border border-transparent'
+                    }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+
+              <div className="w-px h-3 bg-[#1f4a7c]/80 mx-0.5" />
+
+              <button
+                type="button"
+                onClick={() => setIsAutoOrbit((prev) => !prev)}
+                className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-all cursor-pointer flex items-center gap-1 ${isAutoOrbit
+                  ? 'bg-[#00e676]/20 text-[#00e676] border border-[#00e676]/60'
+                  : 'text-[#8ab4f8] hover:text-white hover:bg-white/10 border border-transparent'
+                  }`}
+                title="开启或关闭三维场景自动慢速巡航"
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${isAutoOrbit ? 'bg-[#00e676] animate-pulse' : 'bg-[#8ab4f8]/60'}`} />
+                <span>自动巡航</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSimulateTide((prev) => !prev)}
+                className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-all cursor-pointer flex items-center gap-1 ${simulateTide
+                  ? 'bg-[#38bdf8]/25 text-[#38bdf8] border border-[#38bdf8]/70'
+                  : 'text-[#8ab4f8] hover:text-white hover:bg-white/10 border border-transparent'
+                  }`}
+                title="开启或关闭潮汐水位涨落与船舶随波浮沉模拟"
+              >
+                <Waves className="w-3 h-3" />
+                <span>模拟潮汐</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCameraPreset('overview');
+                  setPresetVersion((v) => v + 1);
+                }}
+                className="p-1 rounded-full text-[#8ab4f8] hover:text-[#00e5ff] hover:bg-white/10 transition-colors cursor-pointer"
+                title="重置默认视角 (支持左键旋转 / 右键平移 / 滚轮缩放)"
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+            </div>
+
             {/* 隐藏数据面板状态下的全景漫游提示气泡（仅普通模式可进入） */}
             {!exhibitionMode && !isPanelsVisible && (
               <div
@@ -5066,11 +5366,10 @@ export function Dashboard({
                     setViewScope('yard');
                     setIsProjectDropdownOpen(false);
                   }}
-                  className={`px-4 py-1.5 text-xs font-bold tracking-wider transition-all duration-200 rounded-full flex items-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-95 ${
-                    viewScope === 'yard'
-                      ? 'text-white bg-gradient-to-r from-blue-600 to-cyan-500 shadow-[0_0_14px_rgba(0,210,255,0.7)]'
-                      : 'text-[#8ab4f8] hover:text-white hover:bg-[#0c315e]/50'
-                  }`}
+                  className={`px-4 py-1.5 text-xs font-bold tracking-wider transition-all duration-200 rounded-full flex items-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-95 ${viewScope === 'yard'
+                    ? 'text-white bg-gradient-to-r from-blue-600 to-cyan-500 shadow-[0_0_14px_rgba(0,210,255,0.7)]'
+                    : 'text-[#8ab4f8] hover:text-white hover:bg-[#0c315e]/50'
+                    }`}
                 >
                   <Building2 className="w-3.5 h-3.5" />
                   <span>厂区全景</span>
@@ -5082,11 +5381,10 @@ export function Dashboard({
                     setViewScope('project');
                     setShowModelLevelMenu(true);
                   }}
-                  className={`px-4 py-1.5 text-xs font-bold tracking-wider transition-all duration-200 rounded-full flex items-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-95 ${
-                    viewScope === 'project'
-                      ? 'text-white bg-gradient-to-r from-blue-600 to-cyan-500 shadow-[0_0_14px_rgba(0,210,255,0.7)]'
-                      : 'text-[#8ab4f8] hover:text-white hover:bg-[#0c315e]/50'
-                  }`}
+                  className={`px-4 py-1.5 text-xs font-bold tracking-wider transition-all duration-200 rounded-full flex items-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-95 ${viewScope === 'project'
+                    ? 'text-white bg-gradient-to-r from-blue-600 to-cyan-500 shadow-[0_0_14px_rgba(0,210,255,0.7)]'
+                    : 'text-[#8ab4f8] hover:text-white hover:bg-[#0c315e]/50'
+                    }`}
                 >
                   <Ship className="w-3.5 h-3.5" />
                   <span>造船项目</span>
@@ -5128,11 +5426,10 @@ export function Dashboard({
                                 setSelectedProjectId(prj.id);
                                 setIsProjectDropdownOpen(false);
                               }}
-                              className={`p-2 rounded-xl cursor-pointer transition-all flex items-center justify-between ${
-                                isSelected
-                                  ? 'bg-gradient-to-r from-[#19528f]/90 to-[#0c315e]/90 border border-[#00d2ff] shadow-[0_0_12px_rgba(0,210,255,0.4)]'
-                                  : 'hover:bg-[#0b2447] border border-transparent hover:border-[#1f4a7c]'
-                              }`}
+                              className={`p-2 rounded-xl cursor-pointer transition-all flex items-center justify-between ${isSelected
+                                ? 'bg-gradient-to-r from-[#19528f]/90 to-[#0c315e]/90 border border-[#00d2ff] shadow-[0_0_12px_rgba(0,210,255,0.4)]'
+                                : 'hover:bg-[#0b2447] border border-transparent hover:border-[#1f4a7c]'
+                                }`}
                             >
                               <div className="flex flex-col min-w-0 pr-2">
                                 <div className="flex items-center gap-1.5">
@@ -5163,12 +5460,11 @@ export function Dashboard({
             </div>
           )}
 
-          {/* 底部：今日数据概览横幅 (向下滑入/滑出，圆角风格) */}
-          <div 
-            onClick={(e) => e.stopPropagation()} 
-            className={`w-full bg-[#061833]/85 border border-[#1f4a7c]/80 backdrop-blur-md rounded-2xl p-2.5 shadow-[0_4px_24px_rgba(0,0,0,0.5),inset_0_0_20px_rgba(31,74,124,0.35)] relative shrink-0 transition-all duration-500 ease-in-out cursor-default pointer-events-auto ${
-              isPanelsVisible ? 'translate-y-0 opacity-100' : 'translate-y-[140%] opacity-0 pointer-events-none'
-            }`}
+          {/* 底部：今日数据概览横幅 (向下滑入/滑出，全屏下自适应合理长宽比例) */}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-[clamp(560px,62vw,1200px)] mx-auto bg-[#061833]/85 border border-[#1f4a7c]/80 backdrop-blur-md rounded-2xl p-[clamp(8px,0.85vw,16px)] shadow-[0_4px_24px_rgba(0,0,0,0.5),inset_0_0_20px_rgba(31,74,124,0.35)] relative shrink-0 transition-all duration-500 ease-in-out cursor-default pointer-events-auto ${isPanelsVisible ? 'translate-y-0 opacity-100' : 'translate-y-[140%] opacity-0 pointer-events-none'
+              }`}
           >
             {/* 四角圆润发光装饰 */}
             <div className="absolute top-1.5 left-1.5 w-3 h-3 border-t-2 border-l-2 border-[#00d2ff]/80 rounded-tl-lg pointer-events-none"></div>
@@ -5177,10 +5473,10 @@ export function Dashboard({
             <div className="absolute bottom-1.5 right-1.5 w-3 h-3 border-b-2 border-r-2 border-[#00d2ff]/80 rounded-br-lg pointer-events-none"></div>
 
             {/* 标题栏 */}
-            <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-[#1f4a7c]/60 px-1 whitespace-nowrap">
+            <div className="flex items-center justify-between pb-[clamp(4px,0.5vh,8px)] mb-[clamp(4px,0.5vh,8px)] border-b border-[#1f4a7c]/60 px-1 whitespace-nowrap">
               <div className="flex items-center gap-1.5 whitespace-nowrap">
                 <Activity className="w-3.5 h-3.5 text-[#00d2ff] shrink-0" />
-                <span className="text-xs font-bold text-[#e2f1ff] tracking-wider whitespace-nowrap">
+                <span className="text-[clamp(11px,0.78vw,14px)] font-bold text-[#e2f1ff] tracking-wider whitespace-nowrap">
                   {viewScope === 'yard' ? '厂区今日数据概览' : `${currentProject.name} 今日数据概览`}
                 </span>
               </div>
@@ -5189,40 +5485,40 @@ export function Dashboard({
             {/* 数据概览维度列表 (厂区4维度 / 项目5维度) */}
             <div className={`grid ${viewScope === 'yard' ? 'grid-cols-4' : 'grid-cols-5'} divide-x divide-[#1f4a7c]/60 pt-0.5`}>
               {(viewScope === 'yard' ? [
-                { 
-                  label: '实时在场人数', 
-                  value: `${currentOnDuty.toLocaleString()} 人`, 
+                {
+                  label: '实时在场人数',
+                  value: `${currentOnDuty.toLocaleString()} 人`,
                   icon: Users,
-                  iconBg: 'bg-blue-600/30 text-[#00d2ff] border-blue-500/40' 
+                  iconBg: 'bg-blue-600/30 text-[#00d2ff] border-blue-500/40'
                 },
-                { 
-                  label: '安装设备数', 
-                  value: `${currentDeviceSummary.total} 台`, 
+                {
+                  label: '安装设备数',
+                  value: `${currentDeviceSummary.total} 台`,
                   icon: Cpu,
-                  iconBg: 'bg-cyan-500/30 text-[#00d2ff] border-cyan-500/40' 
+                  iconBg: 'bg-cyan-500/30 text-[#00d2ff] border-cyan-500/40'
                 },
-                { 
-                  label: '电子围栏个数及事件数', 
-                  value: `${(YARD_ELECTRONIC_FENCES || []).length} 个 / 12 起`, 
+                {
+                  label: '电子围栏个数及事件数',
+                  value: `${(YARD_ELECTRONIC_FENCES || []).length} 个 / 12 起`,
                   icon: ShieldAlert,
-                  iconBg: 'bg-amber-500/30 text-[#ffb300] border-amber-500/40' 
+                  iconBg: 'bg-amber-500/30 text-[#ffb300] border-amber-500/40'
                 },
-                { 
-                  label: '告警信息数', 
-                  value: `${currentAlarmCount} 起`, 
+                {
+                  label: '告警信息数',
+                  value: `${currentAlarmCount} 起`,
                   icon: Bell,
-                  iconBg: 'bg-red-500/30 text-[#ff1744] border-red-500/40' 
+                  iconBg: 'bg-red-500/30 text-[#ff1744] border-red-500/40'
                 },
               ] : [
-                { 
-                  label: '当前项目阶段信息', 
-                  value: `${currentProject.phase}`, 
+                {
+                  label: '当前项目阶段信息',
+                  value: `${currentProject.phase}`,
                   icon: Clock,
-                  iconBg: 'bg-emerald-500/30 text-[#00e676] border-emerald-500/40' 
+                  iconBg: 'bg-emerald-500/30 text-[#00e676] border-emerald-500/40'
                 },
-                { 
-                  label: '实时在船人数', 
-                  value: `${currentOnDuty + (currentProject.unknownPersonnel || 0)} 人`, 
+                {
+                  label: '实时在船人数',
+                  value: `${currentOnDuty + (currentProject.unknownPersonnel || 0)} 人`,
                   icon: Users,
                   iconBg: 'bg-blue-600/30 text-[#00d2ff] border-blue-500/40',
                   subMetrics: [
@@ -5230,23 +5526,23 @@ export function Dashboard({
                     { label: '无标签', value: `${currentProject.unknownPersonnel || 0}人`, dotColor: 'bg-[#ffb300]', textColor: 'text-[#ffb300]' },
                   ]
                 },
-                { 
-                  label: '安装设备数', 
-                  value: `${currentDeviceSummary.total} 台`, 
+                {
+                  label: '安装设备数',
+                  value: `${currentDeviceSummary.total} 台`,
                   icon: Cpu,
-                  iconBg: 'bg-cyan-500/30 text-[#00d2ff] border-cyan-500/40' 
+                  iconBg: 'bg-cyan-500/30 text-[#00d2ff] border-cyan-500/40'
                 },
-                { 
-                  label: '电子围栏个数及事件数', 
-                  value: `${(PROJECT_ELECTRONIC_FENCES[currentProject.id] || []).length || 3} 个 / ${currentProject.alerts.length} 起`, 
+                {
+                  label: '电子围栏个数及事件数',
+                  value: `${(PROJECT_ELECTRONIC_FENCES[currentProject.id] || []).length || 3} 个 / ${currentProject.alerts.length} 起`,
                   icon: ShieldAlert,
-                  iconBg: 'bg-amber-500/30 text-[#ffb300] border-amber-500/40' 
+                  iconBg: 'bg-amber-500/30 text-[#ffb300] border-amber-500/40'
                 },
-                { 
-                  label: '告警信息数', 
-                  value: `${currentProject.alarmPersonnel} 起`, 
+                {
+                  label: '告警信息数',
+                  value: `${currentProject.alarmPersonnel} 起`,
                   icon: Bell,
-                  iconBg: 'bg-red-500/30 text-[#ff1744] border-red-500/40' 
+                  iconBg: 'bg-red-500/30 text-[#ff1744] border-red-500/40'
                 },
               ]).map((item: {
                 label: string;
@@ -5255,15 +5551,15 @@ export function Dashboard({
                 iconBg: string;
                 subMetrics?: { label: string; value: string; dotColor: string; textColor: string }[];
               }, idx) => (
-                <div key={idx} className="flex flex-col px-3 first:pl-1 last:pr-1 whitespace-nowrap min-w-0">
-                  <div className="flex items-center gap-1.5 text-[11px] text-[#8ab4f8] whitespace-nowrap">
-                    <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${item.iconBg}`}>
-                      <item.icon className="w-2.5 h-2.5" />
+                <div key={idx} className="flex flex-col px-[clamp(6px,0.9vw,18px)] first:pl-1 last:pr-1 whitespace-nowrap min-w-0">
+                  <div className="flex items-center gap-1.5 text-[clamp(10px,0.7vw,13px)] text-[#8ab4f8] whitespace-nowrap">
+                    <div className={`w-[clamp(16px,1.15vw,22px)] h-[clamp(16px,1.15vw,22px)] rounded-full border flex items-center justify-center shrink-0 ${item.iconBg}`}>
+                      <item.icon className="w-[clamp(10px,0.7vw,13px)] h-[clamp(10px,0.7vw,13px)]" />
                     </div>
                     <span className="whitespace-nowrap truncate">{item.label}</span>
                   </div>
 
-                  <div className="text-base font-bold font-mono text-[#e2f1ff] mt-1 tracking-tight whitespace-nowrap truncate">
+                  <div className="text-[clamp(14px,1.1vw,21px)] font-bold font-mono text-[#e2f1ff] mt-[clamp(2px,0.4vh,6px)] tracking-tight whitespace-nowrap truncate">
                     {item.value}
                   </div>
 
@@ -5286,19 +5582,18 @@ export function Dashboard({
 
         </div>
 
-        {/* ===================== 右侧面板 (向右滑入/滑出) ===================== */}
-        <div 
-          className={`w-[330px] flex flex-col gap-2 shrink-0 transition-all duration-500 ease-in-out pointer-events-auto ${
-            isPanelsVisible ? 'translate-x-0 opacity-100' : 'translate-x-[120%] opacity-0 pointer-events-none'
-          }`}
+        {/* ===================== 右侧面板 (向右滑入/滑出，全屏下按视口长宽自适应比例) ===================== */}
+        <div
+          className={`w-[var(--hud-col-w,330px)] h-full min-h-0 flex flex-col gap-[clamp(6px,0.85vh,14px)] shrink-0 transition-all duration-500 ease-in-out pointer-events-auto ${isPanelsVisible ? 'translate-x-0 opacity-100' : 'translate-x-[120%] opacity-0 pointer-events-none'
+            }`}
         >
-          
+
           {/* 右1: 实时告警信息 (支持环境气体与人员违规检测，支持自动平滑轮播与弹窗展开) */}
-          <SciFiPanel 
+          <SciFiPanel
             title={viewScope === 'yard' ? "实时告警信息" : `${currentProject.shipType}实时告警信息`}
             icon={<ShieldAlert className="w-3.5 h-3.5 text-[#ff1744]" />}
             extra={
-              <button 
+              <button
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsAlarmListModalOpen(true);
@@ -5310,7 +5605,7 @@ export function Dashboard({
                 <span>&gt;</span>
               </button>
             }
-            className="h-[200px]"
+            className="flex-[34_34_0%] min-h-[164px]"
           >
             {/* 今日预警统计：改为三种数据统计（今日告警数、已处理数、未处理数） */}
             <div className="text-[11px] mb-1.5 pb-1.5 border-b border-[#1f4a7c]/40 flex items-center justify-between whitespace-nowrap gap-1">
@@ -5334,7 +5629,7 @@ export function Dashboard({
             </div>
 
             {/* 告警自动轮播列表 (未处理告警按严重程度与时间优先固定排在前面，已处理告警排在后面) */}
-            <div 
+            <div
               ref={alertsScrollRef}
               onMouseEnter={() => setIsAlertsHovered(true)}
               onMouseLeave={() => setIsAlertsHovered(false)}
@@ -5344,15 +5639,14 @@ export function Dashboard({
                 const isEnv = alert.category === 'environment';
                 const isResolved = alert.status === 'resolved';
                 return (
-                  <div 
-                    key={alert.id || idx} 
-                    className={`flex items-center text-[11px] py-1 px-2 rounded-xl border transition-colors whitespace-nowrap cursor-pointer group ${
-                      isResolved 
-                        ? 'bg-[#081d3a]/50 hover:bg-[#0b2447] border-[#1a4473]/40 opacity-75' 
-                        : alert.dangerLevel === 'high'
+                  <div
+                    key={alert.id || idx}
+                    className={`flex items-center text-[11px] py-1 px-2 rounded-xl border transition-colors whitespace-nowrap cursor-pointer group ${isResolved
+                      ? 'bg-[#081d3a]/50 hover:bg-[#0b2447] border-[#1a4473]/40 opacity-75'
+                      : alert.dangerLevel === 'high'
                         ? 'bg-[#0b2447]/90 hover:bg-[#0f3466] border-red-500/40 hover:border-red-500 shadow-[0_0_8px_rgba(239,68,68,0.15)]'
                         : 'bg-[#0b2447]/90 hover:bg-[#0f3466] border-amber-500/40 hover:border-amber-500'
-                    }`}
+                      }`}
                     onClick={(e) => {
                       e.stopPropagation();
                       setActiveAlarmModalData({
@@ -5381,22 +5675,20 @@ export function Dashboard({
                     )}
 
                     {/* 状态徽章：未处理 / 已处理 */}
-                    <span className={`text-[9px] px-1 py-0.2 rounded mr-1 font-bold shrink-0 ${
-                      isResolved
-                        ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/40'
-                        : alert.dangerLevel === 'high'
+                    <span className={`text-[9px] px-1 py-0.2 rounded mr-1 font-bold shrink-0 ${isResolved
+                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/40'
+                      : alert.dangerLevel === 'high'
                         ? 'bg-red-950 text-red-300 border border-red-500/50'
                         : 'bg-amber-950 text-amber-300 border border-amber-500/50'
-                    }`}>
+                      }`}>
                       {isResolved ? '已处理' : '未处理'}
                     </span>
 
                     {/* 类别微标签 */}
-                    <span className={`text-[9px] px-1 py-0.2 rounded mr-1 font-medium shrink-0 ${
-                      isEnv 
-                        ? 'bg-cyan-950/70 text-cyan-300 border border-cyan-500/30' 
-                        : 'bg-indigo-950/70 text-indigo-300 border border-indigo-500/30'
-                    }`}>
+                    <span className={`text-[9px] px-1 py-0.2 rounded mr-1 font-medium shrink-0 ${isEnv
+                      ? 'bg-cyan-950/70 text-cyan-300 border border-cyan-500/30'
+                      : 'bg-indigo-950/70 text-indigo-300 border border-indigo-500/30'
+                      }`}>
                       {isEnv ? '环境' : '人员'}
                     </span>
 
@@ -5409,9 +5701,8 @@ export function Dashboard({
                     </span>
 
                     {/* 告警内容 */}
-                    <span className={`flex-1 truncate px-1 whitespace-nowrap font-medium ${
-                      isResolved ? 'text-slate-300' : 'text-[#ffb300] group-hover:text-white'
-                    }`} title={alert.reason}>
+                    <span className={`flex-1 truncate px-1 whitespace-nowrap font-medium ${isResolved ? 'text-slate-300' : 'text-[#ffb300] group-hover:text-white'
+                      }`} title={alert.reason}>
                       {alert.reason}
                     </span>
 
@@ -5426,36 +5717,36 @@ export function Dashboard({
           </SciFiPanel>
 
           {/* 右2: 近7日告警趋势 (右上角“人员与环境事件合计数字眼”已删除) */}
-          <SciFiPanel 
-            title="近7日告警趋势" 
+          <SciFiPanel
+            title="近7日告警趋势"
             icon={<TrendingUp className="w-3.5 h-3.5 text-[#ff1744]" />}
-            className="h-[185px] shrink-0"
+            className="flex-[29_29_0%] min-h-[150px] max-h-[280px] shrink-0"
           >
-            <div className="flex-1 h-full">
+            <div className="flex-1 min-h-[96px] h-full w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={currentAlarmTrendData} margin={{ top: 8, right: 8, left: -22, bottom: 0 }}>
                   <defs>
                     <linearGradient id="colorAlarmTotal" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#ff1744" stopOpacity={0.45}/>
-                      <stop offset="95%" stopColor="#ff1744" stopOpacity={0.0}/>
+                      <stop offset="5%" stopColor="#ff1744" stopOpacity={0.45} />
+                      <stop offset="95%" stopColor="#ff1744" stopOpacity={0.0} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="2 2" stroke="#19426f" vertical={false} />
                   <XAxis dataKey="day" stroke="#8ab4f8" fontSize={9} tickLine={false} axisLine={false} />
                   <YAxis stroke="#8ab4f8" fontSize={9} tickLine={false} axisLine={false} />
-                  <RechartsTooltip 
+                  <RechartsTooltip
                     contentStyle={{ backgroundColor: 'rgba(6, 24, 51, 0.95)', border: '1px solid #ff1744', color: '#e2f1ff', borderRadius: '12px', fontSize: '11px' }}
                     formatter={(value: any, name: any) => [`${value} 起`, name]}
                     labelFormatter={(label: any) => `日期: ${label}`}
                   />
-                  <Area 
-                    type="monotone" 
-                    dataKey="告警总数" 
-                    stroke="#ff1744" 
-                    fillOpacity={1} 
-                    fill="url(#colorAlarmTotal)" 
-                    strokeWidth={2} 
-                    dot={{ r: 3, fill: '#ff1744', stroke: '#ffffff', strokeWidth: 1 }} 
+                  <Area
+                    type="monotone"
+                    dataKey="告警总数"
+                    stroke="#ff1744"
+                    fillOpacity={1}
+                    fill="url(#colorAlarmTotal)"
+                    strokeWidth={2}
+                    dot={{ r: 3, fill: '#ff1744', stroke: '#ffffff', strokeWidth: 1 }}
                     activeDot={{ r: 5, fill: '#ff1744', stroke: '#ffffff', strokeWidth: 2 }}
                   />
                 </AreaChart>
@@ -5464,39 +5755,39 @@ export function Dashboard({
           </SciFiPanel>
 
           {/* 右3: 设备总览 */}
-          <SciFiPanel 
+          <SciFiPanel
             title="设备总览"
             icon={<Cpu className="w-3.5 h-3.5" />}
-            className="flex-1 min-h-[220px]"
+            className="flex-[37_37_0%] min-h-[188px]"
           >
             {/* 上半部4个状态指标 (圆角小徽章) */}
-            <div className="grid grid-cols-4 gap-1.5 pb-2 mb-1.5 border-b border-[#1f4a7c]/50">
+            <div className="grid grid-cols-4 gap-[clamp(4px,0.5vw,10px)] pb-[clamp(6px,0.65vh,10px)] mb-[clamp(4px,0.5vh,8px)] border-b border-[#1f4a7c]/50 shrink-0">
               {[
                 { label: '设备总数', value: currentDeviceSummary.total, color: 'text-[#00d2ff]', bg: 'border-[#00d2ff]/40 bg-[#00d2ff]/10', icon: Server },
                 { label: '在线设备', value: currentDeviceSummary.online, color: 'text-[#00e676]', bg: 'border-[#00e676]/40 bg-[#00e676]/10', icon: Activity },
                 { label: '离线设备', value: currentDeviceSummary.offline, color: 'text-[#8ab4f8]', bg: 'border-[#8ab4f8]/40 bg-[#8ab4f8]/10', icon: Radio },
                 { label: '在线率', value: `${((currentDeviceSummary.online / (currentDeviceSummary.total || 1)) * 100).toFixed(1)}%`, color: 'text-[#00e676]', bg: 'border-[#00e676]/40 bg-[#00e676]/10', icon: CheckCircle2 },
               ].map((stat, idx) => (
-                <div key={idx} className="flex flex-col items-center p-1.5 rounded-xl bg-[#0b2447]/60 border border-[#19426f] whitespace-nowrap min-w-0">
-                  <div className={`w-6 h-6 rounded-full border flex items-center justify-center mb-0.5 shrink-0 ${stat.bg}`}>
-                    <stat.icon className={`w-3 h-3 ${stat.color}`} />
+                <div key={idx} className="flex flex-col items-center p-[clamp(4px,0.5vw,8px)] rounded-xl bg-[#0b2447]/60 border border-[#19426f] whitespace-nowrap min-w-0">
+                  <div className={`w-[clamp(20px,1.45vw,28px)] h-[clamp(20px,1.45vw,28px)] rounded-full border flex items-center justify-center mb-0.5 shrink-0 ${stat.bg}`}>
+                    <stat.icon className={`w-[clamp(10px,0.75vw,14px)] h-[clamp(10px,0.75vw,14px)] ${stat.color}`} />
                   </div>
-                  <div className={`text-sm font-mono font-bold leading-tight whitespace-nowrap ${stat.color}`}>{stat.value}</div>
-                  <div className="text-[9px] text-[#557696] mt-0.5 whitespace-nowrap truncate">{stat.label}</div>
+                  <div className={`text-[clamp(12px,0.92vw,17px)] font-mono font-bold leading-tight whitespace-nowrap ${stat.color}`}>{stat.value}</div>
+                  <div className="text-[clamp(9px,0.62vw,11px)] text-[#557696] mt-0.5 whitespace-nowrap truncate">{stat.label}</div>
                 </div>
               ))}
             </div>
 
             {/* 下半部：设备类型统计环形图 */}
-            <div className="text-[11px] text-[#8ab4f8] mb-0.5 font-medium whitespace-nowrap">设备类型统计</div>
-            <div className="flex-1 flex items-center">
-              <div className="w-[115px] h-full relative shrink-0">
+            <div className="text-[clamp(10px,0.7vw,12px)] text-[#8ab4f8] mb-0.5 font-medium whitespace-nowrap shrink-0">设备类型统计</div>
+            <div className="flex-1 min-h-[100px] flex items-center gap-[clamp(4px,0.5vw,10px)]">
+              <div className="w-[clamp(96px,37%,164px)] h-full min-h-[96px] relative shrink-0">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
                       data={currentDeviceTypes}
-                      innerRadius={26}
-                      outerRadius={40}
+                      innerRadius="54%"
+                      outerRadius="82%"
                       paddingAngle={4}
                       dataKey="value"
                       stroke="none"
@@ -5508,22 +5799,22 @@ export function Dashboard({
                   </PieChart>
                 </ResponsiveContainer>
                 <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none whitespace-nowrap">
-                  <span className="text-base font-bold font-mono text-white leading-none">{currentDeviceSummary.total}</span>
-                  <span className="text-[9px] text-[#8ab4f8] mt-0.5">总设备数</span>
+                  <span className="text-[clamp(14px,1.02vw,20px)] font-bold font-mono text-white leading-none">{currentDeviceSummary.total}</span>
+                  <span className="text-[clamp(9px,0.6vw,11px)] text-[#8ab4f8] mt-0.5">总设备数</span>
                 </div>
               </div>
 
               {/* 图例 */}
-              <div className="flex-1 flex flex-col gap-1.5 justify-center pl-1 min-w-0">
+              <div className="flex-1 flex flex-col gap-[clamp(4px,0.65vh,10px)] justify-center pl-1 min-w-0">
                 {currentDeviceTypes.map((item, index) => (
-                  <div key={index} className="flex items-center justify-between text-[11px] whitespace-nowrap">
-                    <div className="flex items-center gap-1.5 text-[#8ab4f8] whitespace-nowrap">
+                  <div key={index} className="flex items-center justify-between text-[clamp(10px,0.72vw,13px)] whitespace-nowrap">
+                    <div className="flex items-center gap-1.5 text-[#8ab4f8] whitespace-nowrap min-w-0">
                       <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: item.color }}></div>
-                      <span className="whitespace-nowrap">{item.name}</span>
+                      <span className="whitespace-nowrap truncate">{item.name}</span>
                     </div>
                     <div className="flex items-center gap-1.5 font-mono whitespace-nowrap ml-1">
                       <span className="text-[#00d2ff] font-bold">{item.value}<span className="text-[10px] text-[#8ab4f8] font-normal ml-0.5">台</span></span>
-                      <span className="text-[#8ab4f8] text-[10px]">({item.percent}%)</span>
+                      <span className="text-[#8ab4f8] text-[clamp(9px,0.64vw,11px)]">({item.percent}%)</span>
                     </div>
                   </div>
                 ))}
@@ -5546,11 +5837,10 @@ export function Dashboard({
               setIsScreenSwitchOpen(true);
               touchScreenSwitch();
             }}
-            className={`fixed bottom-5 right-0 z-50 flex items-center justify-center pl-2.5 pr-2 py-3 rounded-l-full bg-[#041936]/92 hover:bg-[#082b5c] backdrop-blur-xl border-y border-l border-cyan-400/60 text-cyan-100 hover:text-white shadow-[-6px_4px_24px_rgba(0,0,0,0.75),0_0_16px_rgba(0,210,255,0.28)] transition-all duration-300 ease-out cursor-pointer active:scale-95 group ${
-              isScreenSwitchOpen
-                ? 'translate-x-full opacity-0 pointer-events-none'
-                : 'translate-x-0 opacity-100 pointer-events-auto'
-            }`}
+            className={`fixed bottom-5 right-0 z-50 flex items-center justify-center pl-2.5 pr-2 py-3 rounded-l-full bg-[#041936]/92 hover:bg-[#082b5c] backdrop-blur-xl border-y border-l border-cyan-400/60 text-cyan-100 hover:text-white shadow-[-6px_4px_24px_rgba(0,0,0,0.75),0_0_16px_rgba(0,210,255,0.28)] transition-all duration-300 ease-out cursor-pointer active:scale-95 group ${isScreenSwitchOpen
+              ? 'translate-x-full opacity-0 pointer-events-none'
+              : 'translate-x-0 opacity-100 pointer-events-auto'
+              }`}
             title="点击展开大屏切换"
           >
             <ChevronLeft className="w-4 h-4 text-[#00d2ff] group-hover:-translate-x-0.5 transition-transform" />
@@ -5564,11 +5854,10 @@ export function Dashboard({
             }}
             onMouseDown={touchScreenSwitch}
             onTouchStart={touchScreenSwitch}
-            className={`fixed bottom-5 right-4 z-50 transition-all duration-300 ease-out ${
-              isScreenSwitchOpen
-                ? 'translate-x-0 opacity-100 pointer-events-auto'
-                : 'translate-x-[120%] opacity-0 pointer-events-none'
-            }`}
+            className={`fixed bottom-5 right-4 z-50 transition-all duration-300 ease-out ${isScreenSwitchOpen
+              ? 'translate-x-0 opacity-100 pointer-events-auto'
+              : 'translate-x-[120%] opacity-0 pointer-events-none'
+              }`}
           >
             <div className="flex items-center gap-1.5 bg-[#03152d]/95 backdrop-blur-xl p-1.5 rounded-full border border-cyan-400/65 shadow-[0_12px_36px_rgba(0,0,0,0.88),0_0_24px_rgba(0,210,255,0.35)]">
               <span className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gradient-to-r from-blue-600 to-cyan-500 text-white text-xs font-extrabold tracking-wide shadow-[0_0_14px_rgba(0,210,255,0.55)]">

@@ -39,7 +39,7 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
       setCurrentView(getEffectiveDefaultView(currentUser));
     }
   }, [currentUser, currentView]);
-  const [personnelNavState, setPersonnelNavState] = useState<{ personId?: string; autoPlay?: boolean } | null>(null);
+  const [personnelNavState, setPersonnelNavState] = useState<{ personId?: string; autoPlay?: boolean; fromDashboard?: boolean } | null>(null);
   const [dashboardNavState, setDashboardNavState] = useState<{ projectId?: string; viewScope?: 'yard' | 'project' } | null>(null);
   const [selectedEmpForUserCreation, setSelectedEmpForUserCreation] = useState<string | undefined>(undefined);
   const [targetDeptIdForPersonnel, setTargetDeptIdForPersonnel] = useState<string | undefined>(undefined);
@@ -61,6 +61,7 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
         handleNavigate(e.detail.view, { 
           personId: e.detail.personId, 
           autoPlay: e.detail.autoPlay,
+          fromDashboard: e.detail.fromDashboard,
           projectId: e.detail.projectId,
           viewScope: e.detail.viewScope
         });
@@ -70,13 +71,17 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
     return () => window.removeEventListener('navigate_view', handleCustomNavigate);
   }, []);
 
-  const handleNavigate = (view: ViewType, extra?: { personId?: string; autoPlay?: boolean; projectId?: string; viewScope?: 'yard' | 'project'; filterType?: string }) => {
+  const handleNavigate = (view: ViewType, extra?: { personId?: string; autoPlay?: boolean; fromDashboard?: boolean; projectId?: string; viewScope?: 'yard' | 'project'; filterType?: string }) => {
     if (typeof view !== 'string') return;
     if (view === 'workface_screen' && currentView !== 'workface_screen') {
       setPreviousView(currentView);
     }
     if ((view === 'personnel' || view === 'personnel_track') && extra) {
-      setPersonnelNavState({ personId: extra.personId, autoPlay: extra.autoPlay });
+      setPersonnelNavState({
+        personId: extra.personId,
+        autoPlay: extra.autoPlay,
+        fromDashboard: extra.fromDashboard ?? false,
+      });
     }
     if (view === 'dashboard' && extra) {
       setDashboardNavState({
@@ -90,6 +95,9 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
   const handleSidebarChangeView = (view: ViewType) => {
     if (view === 'workface_screen' && currentView !== 'workface_screen') {
       setPreviousView(currentView);
+    }
+    if (view === 'personnel' || view === 'personnel_track') {
+      setPersonnelNavState((prev) => (prev ? { ...prev, fromDashboard: false } : null));
     }
     setCurrentView(view);
   };
@@ -111,14 +119,16 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
         <PersonnelTracking 
           initialMode="position"
           initialPersonId={personnelNavState?.personId} 
-          initialAutoPlay={false} 
+          initialAutoPlay={false}
+          focusOnlySelected={Boolean(personnelNavState?.fromDashboard)}
         />
       );
       case 'personnel_track': return (
         <PersonnelTracking 
           initialMode="track"
           initialPersonId={personnelNavState?.personId} 
-          initialAutoPlay={personnelNavState?.autoPlay ?? false} 
+          initialAutoPlay={personnelNavState?.autoPlay ?? false}
+          focusOnlySelected={Boolean(personnelNavState?.fromDashboard)}
         />
       );
       case 'personnel_mgmt': return (
