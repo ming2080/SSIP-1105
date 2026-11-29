@@ -1,3 +1,6 @@
+import { INITIAL_PERSONNEL_ITEMS } from './dhrPersonnelData';
+import { getStoredProjects } from './mockProjects';
+
 export interface TrajectoryPoint {
   time: string; // e.g. '08:00:12'
   timestamp?: string; // e.g. '2026-08-29 08:00:12'
@@ -1133,3 +1136,221 @@ export const MOCK_PERSONNEL_LIST: DetailedPersonnel[] = [
     ]
   }
 ];
+
+function mapRoleToHelmet(role: string): DetailedPersonnel['helmetColor'] {
+  if (role.includes('安全')) return 'red';
+  if (role.includes('焊') || role.includes('气割')) return 'yellow';
+  if (role.includes('涂') || role.includes('喷') || role.includes('油漆')) return 'orange';
+  if (role.includes('检') || role.includes('管')) return 'white';
+  return 'blue';
+}
+
+function mapRoleToAvatarBg(role: string): string {
+  if (role.includes('安全')) return 'bg-rose-600';
+  if (role.includes('焊')) return 'bg-amber-600';
+  if (role.includes('涂') || role.includes('油漆')) return 'bg-orange-600';
+  if (role.includes('电')) return 'bg-cyan-600';
+  return 'bg-blue-600';
+}
+
+/**
+ * 实时聚合 人员管理(DHR人员底账) + 定位标签管理(UWB标签状态) + 人员定位轨迹模型
+ * 让人员管理发卡/收卡、状态变更、新增人员及标签低电状态能够直接联动人员定位与轨迹模块
+ */
+export function getLiveTrackingPersonnel(): DetailedPersonnel[] {
+  let dhrList: any[] = INITIAL_PERSONNEL_ITEMS;
+  let tagList: any[] = [];
+  const storedProjects = getStoredProjects();
+  const validProjectIds = new Set(storedProjects.map((p) => p.id));
+  const fallbackProject = storedProjects[0];
+
+  try {
+    const rawDhr = localStorage.getItem('shipyard_personnel_list');
+    if (rawDhr) {
+      const parsed = JSON.parse(rawDhr);
+      if (Array.isArray(parsed) && parsed.length > 0) dhrList = parsed;
+    }
+  } catch {}
+  try {
+    const rawTags = localStorage.getItem('shipyard_tags_v1');
+    if (rawTags) {
+      const parsed = JSON.parse(rawTags);
+      if (Array.isArray(parsed)) tagList = parsed;
+    }
+  } catch {}
+
+  const tagByPersonName = new Map<string, any>();
+  const tagByCode = new Map<string, any>();
+  tagList.forEach((t) => {
+    if (t?.personName) tagByPersonName.set(String(t.personName).trim(), t);
+    if (t?.code) tagByCode.set(String(t.code).trim(), t);
+  });
+
+  const dhrById = new Map<string, any>();
+  const dhrByName = new Map<string, any>();
+  dhrList.forEach((d) => {
+    if (d?.empID) dhrById.set(String(d.empID), d);
+    if (d?.empcode) dhrById.set(String(d.empcode), d);
+    if (d?.name) dhrByName.set(String(d.name).trim(), d);
+  });
+
+  const mergedBase = MOCK_PERSONNEL_LIST.map((base) => {
+    const dhr = dhrById.get(base.id) || dhrByName.get(base.name);
+    const liveTag =
+      (dhr?.tagCode && tagByCode.get(dhr.tagCode)) ||
+      tagByPersonName.get(base.name) ||
+      tagByCode.get(base.locatorId);
+
+    const resolvedLocator =
+      dhr?.tagStatus === 'unbound'
+        ? '未绑卡'
+        : dhr?.tagCode || liveTag?.code || base.locatorId;
+
+    const resolvedBattery =
+      typeof liveTag?.battery === 'number'
+        ? liveTag.battery
+        : typeof dhr?.tagBattery === 'number'
+          ? dhr.tagBattery
+          : base.battery;
+
+    const resolvedStatus: DetailedPersonnel['status'] =
+      dhr?.presenceStatus === 2
+        ? 'inactive'
+        : liveTag?.batteryStatus === 'low' || resolvedBattery <= 20
+          ? 'warning'
+          : base.status;
+
+    const shortDept = dhr?.deptname
+      ? String(dhr.deptname).split('//').slice(-1)[0] || base.department
+      : base.department;
+
+    const mappedProj =
+      (dhr?.projectId && validProjectIds.has(dhr.projectId)
+        ? storedProjects.find((p) => p.id === dhr.projectId)
+        : undefined);
+
+    return {
+      ...base,
+      role: dhr?.gwName || base.role,
+      department: shortDept,
+      phone: dhr?.cellphone || base.phone,
+      locatorId: resolvedLocator,
+      battery: resolvedBattery,
+      status: resolvedStatus,
+      projectId: mappedProj?.id || base.projectId,
+      projectName: mappedProj?.name || base.projectName,
+    };
+  });
+
+  const existingIds = new Set(mergedBase.map((p) => p.id));
+  const existingNames = new Set(mergedBase.map((p) => p.name));
+
+  // 为人员底账中新增且在岗/发卡的人员生成可定位与可追踪节点
+  dhrList.forEach((d, idx) => {
+    if (!d || d.deleted === 1) return;
+    const id = String(d.empID || d.empcode || `EMP-EXT-${idx}`);
+    const name = String(d.name || '').trim();
+    if (!name || existingIds.has(id) || existingNames.has(name)) return;
+    if (d.presenceStatus !== 1 && d.tagStatus !== 'bound') return;
+
+    const role = d.gwName || '现场施工员';
+    const shortDept = String(d.deptname || '船体建造部').split('//').slice(-1)[0];
+    const xPct = 28 + ((idx * 13) % 52);
+    const yPct = 24 + ((idx * 17) % 50);
+    const assignedProj =
+      (d.projectId && validProjectIds.has(d.projectId)
+        ? storedProjects.find((p) => p.id === d.projectId)
+        : storedProjects[idx % Math.max(1, storedProjects.length)]) || fallbackProject;
+    const projectId = assignedProj?.id || 'PRJ-2026-LNG01';
+    const projectName = assignedProj?.name || '17.4万m³ 薄膜型大型LNG船 1号舰';
+
+    mergedBase.push({
+      id,
+      name,
+      gender: d.sex === '2' ? 'female' : 'male',
+      role,
+      department: shortDept,
+      status: d.presenceStatus === 2 ? 'inactive' : 'active',
+      locatorId: d.tagCode || `TAG-DHR-${idx + 1}`,
+      projectId,
+      projectName,
+      shipType: '清洁能源运输',
+      dockingArea: '东南造船厂',
+      helmetColor: mapRoleToHelmet(role),
+      avatarBg: mapRoleToAvatarBg(role),
+      avatarText: name.slice(0, 1),
+      phone: d.cellphone || '138****0000',
+      heartRate: 78 + (idx % 12),
+      battery: typeof d.tagBattery === 'number' ? d.tagBattery : 92,
+      sosState: false,
+      workDuration: '3小时20分',
+      entryTime: '08:00:00',
+      shipyardPos: {
+        x: xPct,
+        y: yPct,
+        areaName: '总组装焊与分段建造区',
+        subArea: `${shortDept} 作业工位`,
+      },
+      vesselPos: {
+        deck: '主甲板 (Main Deck)',
+        section: 'SEC-A201',
+        compartment: `${shortDept} 作业面`,
+        x: 45,
+        y: 48,
+        z: 18,
+      },
+      trajectory: [
+        {
+          time: '08:00:00',
+          timestamp: '2026-08-29 08:00:00',
+          location: '厂区1号安检主门禁',
+          zone: '门禁入口',
+          duration: '4分',
+          status: 'entrance',
+          domain: 'shipyard',
+          shipyardPos: { x: 46, y: 86, areaName: '厂区南门主门禁' },
+          x: 46,
+          y: 86,
+        },
+        {
+          time: '08:30:00',
+          timestamp: '2026-08-29 08:30:00',
+          location: `${shortDept} 车间集结工位`,
+          zone: '厂区通道',
+          duration: '20分',
+          status: 'normal',
+          domain: 'shipyard',
+          shipyardPos: { x: xPct, y: yPct, areaName: '总组装焊与分段建造区' },
+          x: xPct,
+          y: yPct,
+        },
+      ],
+    });
+  });
+
+  return mergedBase;
+}
+
+/**
+ * 统一解析人员ID、姓名、工号或标签编号到定位人员ID
+ */
+export function resolveTrackingPersonId(idOrName?: string, list?: DetailedPersonnel[]): string {
+  const pool = list && list.length > 0 ? list : getLiveTrackingPersonnel();
+  if (!idOrName) return pool[0]?.id || 'EMP-001';
+  const clean = idOrName.trim();
+  const cleanLower = clean.toLowerCase();
+
+  const exactId = pool.find((p) => p.id.toLowerCase() === cleanLower);
+  if (exactId) return exactId.id;
+
+  const exactTag = pool.find((p) => p.locatorId.toLowerCase() === cleanLower);
+  if (exactTag) return exactTag.id;
+
+  const normalizedName = clean.replace(/\s*\([^)]*\)/g, '').trim();
+  const byName = pool.find(
+    (p) => p.name === normalizedName || p.name.includes(normalizedName) || normalizedName.includes(p.name)
+  );
+  if (byName) return byName.id;
+
+  return pool[0]?.id || 'EMP-001';
+}

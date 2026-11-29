@@ -36,6 +36,7 @@ import { ProjectDetailModal } from './ProjectDetailModal';
 import { ProjectConfinedSpaceModal } from './ProjectConfinedSpaceModal';
 import { ProjectCabinConfigModal } from './ProjectCabinConfigModal';
 import { ProjectBoardingPointModal } from './ProjectBoardingPointModal';
+import { getStoredProjects, saveStoredProjects } from '@/src/data/mockProjects';
 
 // 导入 8 款船型的 3D 数字孪生模型高清渲染图作为船模缩略图
 import lngModelBg from '@/src/assets/images/lng_ship_model_1787972569670.jpg';
@@ -205,7 +206,18 @@ const initialMockProjects: CreatedProjectData[] = [
 ];
 
 export function ProjectManagement() {
-  const [projects, setProjects] = useState<CreatedProjectData[]>(initialMockProjects);
+  const [projects, setProjects] = useState<CreatedProjectData[]>(() => {
+    const stored = getStoredProjects();
+    return stored.length > 0 ? stored : initialMockProjects;
+  });
+
+  const persistProjects = (updater: (prev: CreatedProjectData[]) => CreatedProjectData[]) => {
+    setProjects(prev => {
+      const next = updater(prev);
+      saveStoredProjects(next);
+      return next;
+    });
+  };
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
@@ -290,14 +302,14 @@ export function ProjectManagement() {
   const handleSaveProject = (savedData: CreatedProjectData) => {
     if (editingProject) {
       // 编辑已有项目
-      setProjects(prev => prev.map(p => p.id === savedData.id ? savedData : p));
-      setSuccessBanner(`已成功更新项目【${savedData.name}】（编码：${savedData.id}）！`);
+      persistProjects(prev => prev.map(p => p.id === savedData.id ? savedData : p));
+      setSuccessBanner(`已成功更新项目【${savedData.name}】（编码：${savedData.id}），已同步至驾驶舱与各作业模块！`);
       setEditingProject(null);
     } else {
       // 创建新项目
-      setProjects(prev => [savedData, ...prev]);
+      persistProjects(prev => [savedData, ...prev]);
       handleResetSearch();
-      setSuccessBanner(`成功创建工程项目【${savedData.name}】（编码：${savedData.id}），已成功绑定船模！`);
+      setSuccessBanner(`成功创建工程项目【${savedData.name}】（编码：${savedData.id}），已绑定船模并同步全平台！`);
     }
     setTimeout(() => {
       setSuccessBanner(null);
@@ -308,7 +320,7 @@ export function ProjectManagement() {
   const handleDeleteProject = (projectId: string) => {
     const target = projects.find(p => p.id === projectId);
     if (!target) return;
-    setProjects(prev => prev.filter(p => p.id !== projectId));
+    persistProjects(prev => prev.filter(p => p.id !== projectId));
     setDeletingProjectId(null);
     setSuccessBanner(`已成功删除项目【${target.name}】（编码：${target.id}）！`);
     setTimeout(() => {
@@ -1099,7 +1111,7 @@ export function ProjectManagement() {
         shipType={projects.find(p => p.id === versionsProjectId)?.shipType}
         onClose={() => setVersionsProjectId(null)} 
         onProjectStatusChange={(projId, newStatus) => {
-          setProjects(prev => prev.map(p => {
+          persistProjects(prev => prev.map(p => {
             if (p.id === projId) {
               if (newStatus === 'completed') {
                 return {

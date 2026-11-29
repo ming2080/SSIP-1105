@@ -646,6 +646,24 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
                           <button 
                             type="button"
                             onClick={() => {
+                              window.dispatchEvent(new CustomEvent('navigate_view', {
+                                detail: {
+                                  view: 'personnel_track',
+                                  personId: person.name,
+                                  autoPlay: false,
+                                  fromDashboard: false
+                                }
+                              }));
+                            }}
+                            className="text-cyan-600 hover:text-cyan-800 font-medium transition-colors cursor-pointer"
+                            title="跳转到三维定位与轨迹页面查看该人员位置"
+                          >
+                            定位
+                          </button>
+
+                          <button 
+                            type="button"
+                            onClick={() => {
                               setDetailPerson(person);
                               setDetailModalMode('view');
                               setIsDetailModalOpen(true);

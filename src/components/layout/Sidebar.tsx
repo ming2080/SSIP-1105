@@ -175,9 +175,8 @@ export function Sidebar({ currentView, onChangeView, currentUser, onLogout }: Si
   };
 
   // 点击二级子菜单
-  const handleChildClick = (childId: ViewType, e?: React.MouseEvent) => {
+  const handleChildClick = (childId: ViewType) => {
     onChangeView(childId);
-    window.dispatchEvent(new CustomEvent('navigate_view', { detail: { view: childId } }));
   };
 
   return (
@@ -288,7 +287,7 @@ export function Sidebar({ currentView, onChangeView, currentUser, onLogout }: Si
                           <button
                             key={child.id}
                             type="button"
-                            onClick={(e) => handleChildClick(child.id, e)}
+                            onClick={() => handleChildClick(child.id)}
                             title={child.label}
                             className={cn(
                               "w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-xs transition-all duration-150 cursor-pointer text-left",

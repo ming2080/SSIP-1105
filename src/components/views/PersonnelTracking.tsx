@@ -51,9 +51,10 @@ import {
   FolderKanban,
   X
 } from 'lucide-react';
-import { MOCK_PROJECTS } from '@/src/data/mockProjects';
+import { getStoredProjects, resolveCanonicalProjectId } from '@/src/data/mockProjects';
 import { 
-  MOCK_PERSONNEL_LIST, 
+  getLiveTrackingPersonnel,
+  resolveTrackingPersonId,
   DetailedPersonnel, 
   TrajectoryPoint, 
   WORKER_ROLE_OPTIONS, 
@@ -63,7 +64,7 @@ import { TeamTreeSelect } from '@/src/components/common/TeamTreeSelect';
 import { DepartmentNode } from '@/src/data/departmentData';
 import { PersonnelTracking3DScene, TrackingCameraPreset } from './PersonnelTracking3DScene';
 import { RouteMode } from './shipyard3d/shipyardPathfinding';
-import { getVesselFloorOptions, resolveShipKindFromProject } from './shipyard3d/shipyardVessels';
+import { getShipFloorsForProject } from './shipyard3d/shipyardVessels';
 
 interface PersonnelTrackingProps {
   initialPersonId?: string;
@@ -78,8 +79,25 @@ export function PersonnelTracking({
   initialMode = 'position',
   focusOnlySelected: focusOnlySelectedProp = false
 }: PersonnelTrackingProps = {}) {
-  // 选中的人员
-  const [selectedPersonId, setSelectedPersonId] = useState<string>(initialPersonId || 'EMP-001');
+  // 实时联动人员与项目数据源（同步人员管理/定位标签/项目管理更新）
+  const [livePersonnelList, setLivePersonnelList] = useState<DetailedPersonnel[]>(() => getLiveTrackingPersonnel());
+  const [liveProjects, setLiveProjects] = useState(() => getStoredProjects());
+
+  useEffect(() => {
+    const syncPersonnel = () => setLivePersonnelList(getLiveTrackingPersonnel());
+    const syncProjects = () => setLiveProjects(getStoredProjects());
+    window.addEventListener('personnel_updated', syncPersonnel);
+    window.addEventListener('tags_updated', syncPersonnel);
+    window.addEventListener('shipyard_projects_updated', syncProjects);
+    return () => {
+      window.removeEventListener('personnel_updated', syncPersonnel);
+      window.removeEventListener('tags_updated', syncPersonnel);
+      window.removeEventListener('shipyard_projects_updated', syncProjects);
+    };
+  }, []);
+
+  // 选中的人员 (支持ID、姓名或标签编码自动解析)
+  const [selectedPersonId, setSelectedPersonId] = useState<string>(() => resolveTrackingPersonId(initialPersonId));
   // 从驾驶舱跳转时：仅显示点击人员自身，不显示其他人员轨迹与定位
   const [focusOnlySelected, setFocusOnlySelected] = useState<boolean>(focusOnlySelectedProp);
   // 厂区轨迹路径模式：'avoid' 避障沿可行进路线行走 | 'direct' 直接穿越障碍物校验
@@ -110,7 +128,7 @@ export function PersonnelTracking({
   const [mapViewMode, setMapViewMode] = useState<'shipyard' | 'vessel'>('shipyard');
   
   // 当前在项目模型视图中查看的关联项目ID (默认第一个项目)
-  const [activeViewerProjectId, setActiveViewerProjectId] = useState<string>(MOCK_PROJECTS[0].id);
+  const [activeViewerProjectId, setActiveViewerProjectId] = useState<string>(() => getStoredProjects()[0]?.id || 'PRJ-2026-LNG01');
 
   // 造船项目下拉选择器展开状态
   const [isProjectDropdownOpen, setIsProjectDropdownOpen] = useState<boolean>(false);
@@ -147,7 +165,7 @@ export function PersonnelTracking({
   // 响应 initialMode、initialPersonId 与驾驶舱单人聚焦开关
   useEffect(() => {
     if (initialPersonId) {
-      setSelectedPersonId(initialPersonId);
+      setSelectedPersonId(resolveTrackingPersonId(initialPersonId, livePersonnelList));
     }
     setFocusOnlySelected(focusOnlySelectedProp);
     if (focusOnlySelectedProp) {
@@ -183,8 +201,8 @@ export function PersonnelTracking({
 
   // 选中的人员详细信息
   const currentPerson = useMemo(() => {
-    return MOCK_PERSONNEL_LIST.find(p => p.id === selectedPersonId) || MOCK_PERSONNEL_LIST[0];
-  }, [selectedPersonId]);
+    return livePersonnelList.find(p => p.id === selectedPersonId) || livePersonnelList[0];
+  }, [livePersonnelList, selectedPersonId]);
 
   // 当选择新人员时，若该人员有归属项目，同步更新 viewerProjectId
   useEffect(() => {
@@ -195,22 +213,23 @@ export function PersonnelTracking({
 
   // 关联的活跃项目详细信息
   const currentProject = useMemo(() => {
-    return MOCK_PROJECTS.find(p => p.id === activeViewerProjectId) || MOCK_PROJECTS[0];
-  }, [activeViewerProjectId]);
+    const canon = resolveCanonicalProjectId(activeViewerProjectId);
+    return liveProjects.find(p => p.id === activeViewerProjectId || resolveCanonicalProjectId(p.id) === canon) || liveProjects[0];
+  }, [liveProjects, activeViewerProjectId]);
 
   // 各工程项目的关联人员数量统计映射
   const projectPersonnelCountMap = useMemo(() => {
     const map = new Map<string, number>();
-    MOCK_PROJECTS.forEach(proj => {
-      const count = MOCK_PERSONNEL_LIST.filter(p => p.projectId === proj.id).length;
+    liveProjects.forEach(proj => {
+      const count = livePersonnelList.filter(p => p.projectId === proj.id || resolveCanonicalProjectId(p.projectId) === resolveCanonicalProjectId(proj.id)).length;
       map.set(proj.id, count);
     });
     return map;
-  }, []);
+  }, [liveProjects, livePersonnelList]);
 
   // 人员列表过滤（根据搜索关键字、项目关联人员、工种下拉、班组树形结构层级匹配）
   const filteredPersonnel = useMemo(() => {
-    return MOCK_PERSONNEL_LIST.filter(p => {
+    return livePersonnelList.filter(p => {
       const matchKeyword = 
         searchKeyword.trim() === '' ||
         p.name.toLowerCase().includes(searchKeyword.toLowerCase()) ||
@@ -222,7 +241,7 @@ export function PersonnelTracking({
         (p.projectId && p.projectId.toLowerCase().includes(searchKeyword.toLowerCase()));
       
       // 项目关联人员匹配
-      const matchProject = selectedProjectFilter === 'all' || p.projectId === selectedProjectFilter;
+      const matchProject = selectedProjectFilter === 'all' || p.projectId === selectedProjectFilter || resolveCanonicalProjectId(p.projectId) === resolveCanonicalProjectId(selectedProjectFilter);
 
       // 工种匹配
       const matchRole = selectedRoleFilter === 'all' || p.role === selectedRoleFilter;
@@ -251,7 +270,7 @@ export function PersonnelTracking({
 
       return matchKeyword && matchProject && matchRole && matchTeam;
     });
-  }, [searchKeyword, selectedProjectFilter, selectedRoleFilter, selectedTeamFilter, selectedTeamMatchedNames]);
+  }, [livePersonnelList, searchKeyword, selectedProjectFilter, selectedRoleFilter, selectedTeamFilter, selectedTeamMatchedNames]);
 
   // 当筛选变化导致当前选中的人员不再在过滤结果中时，智能切换至当前首位在场人员
   useEffect(() => {
@@ -338,22 +357,6 @@ export function PersonnelTracking({
     });
     setIsPlayingTrajectory(false);
   };
-
-  // 项目船体背景图解析
-  const vesselBgImage = useMemo(() => {
-    switch (activeViewerProjectId) {
-      case 'PRJ-2026-LNG01':
-        return lngShipImg;
-      case 'PRJ-2026-BOX12':
-        return containerShipImg;
-      case 'PRJ-2026-TANK02':
-        return tankerShipImg;
-      case 'PRJ-2026-BULK04':
-        return bulkShipImg;
-      default:
-        return lngShipImg;
-    }
-  }, [activeViewerProjectId]);
 
   // 当前激活的轨迹节点
   const activeTrajectoryPoint: TrajectoryPoint | undefined = useMemo(() => {
@@ -511,370 +514,37 @@ export function PersonnelTracking({
     return (
       <div className={`relative w-full h-full bg-slate-950 overflow-hidden flex items-center justify-center select-none ${fullscreenMode ? 'rounded-2xl border border-slate-700' : ''}`}>
         
-        {/* 背景地图图层 (含缩放变换) */}
-        <div 
-          className="absolute inset-0 transition-transform duration-300 ease-out flex items-center justify-center overflow-hidden"
-          style={{ transform: `scale(${zoomLevel})` }}
-        >
-          {mapViewMode === 'shipyard' ? (
-            /* 模式 A：船厂全景厂区 GIS 真实鸟瞰总图 */
-            <div className="relative w-full h-full">
-              <img 
-                src="/assets/shipyard_wide_bg.jpg" 
-                alt="船厂全景鸟瞰总图" 
-                className="w-full h-full object-cover opacity-85"
-                referrerPolicy="no-referrer"
-              />
-              <div className="absolute inset-0 bg-slate-950/25 backdrop-brightness-95 pointer-events-none"></div>
-              
-              {/* 船厂各主要功能泊位与船台标定区 */}
-              <div 
-                onClick={() => {
-                  setActiveViewerProjectId('PRJ-2026-LNG01');
-                  setMapViewMode('vessel');
-                }}
-                className="absolute top-[35%] left-[26%] bg-blue-950/90 border border-blue-400 text-blue-200 text-[10px] px-2.5 py-1 rounded-md font-bold backdrop-blur-sm shadow-lg cursor-pointer hover:bg-blue-800/90 transition-all flex items-center gap-1 group z-10"
-              >
-                <span>1号造船台 (PRJ-2026-LNG01)</span>
-                <ExternalLink className="w-2.5 h-2.5 text-blue-300 opacity-70 group-hover:opacity-100" />
-              </div>
-
-              <div 
-                onClick={() => {
-                  setActiveViewerProjectId('PRJ-2026-BULK04');
-                  setMapViewMode('vessel');
-                }}
-                className="absolute top-[46%] left-[42%] bg-blue-950/90 border border-blue-400 text-blue-200 text-[10px] px-2.5 py-1 rounded-md font-bold backdrop-blur-sm shadow-lg cursor-pointer hover:bg-blue-800/90 transition-all flex items-center gap-1 group z-10"
-              >
-                <span>2号造船台 (PRJ-2026-BULK04)</span>
-                <ExternalLink className="w-2.5 h-2.5 text-blue-300 opacity-70 group-hover:opacity-100" />
-              </div>
-
-              <div 
-                onClick={() => {
-                  setActiveViewerProjectId('PRJ-2026-BOX12');
-                  setMapViewMode('vessel');
-                }}
-                className="absolute top-[24%] left-[68%] bg-blue-950/90 border border-blue-400 text-blue-200 text-[10px] px-2.5 py-1 rounded-md font-bold backdrop-blur-sm shadow-lg cursor-pointer hover:bg-blue-800/90 transition-all flex items-center gap-1 group z-10"
-              >
-                <span>1号码头·舾装 (PRJ-2026-BOX12)</span>
-                <ExternalLink className="w-2.5 h-2.5 text-blue-300 opacity-70 group-hover:opacity-100" />
-              </div>
-
-              <div 
-                onClick={() => {
-                  setActiveViewerProjectId('PRJ-2026-TANK02');
-                  setMapViewMode('vessel');
-                }}
-                className="absolute top-[58%] left-[76%] bg-blue-950/90 border border-blue-400 text-blue-200 text-[10px] px-2.5 py-1 rounded-md font-bold backdrop-blur-sm shadow-lg cursor-pointer hover:bg-blue-800/90 transition-all flex items-center gap-1 group z-10"
-              >
-                <span>3号码头·水下舾装 (PRJ-2026-TANK02)</span>
-                <ExternalLink className="w-2.5 h-2.5 text-blue-300 opacity-70 group-hover:opacity-100" />
-              </div>
-
-              {/* 电子围栏区域覆盖 */}
-              {showFences && (
-                <>
-                  {/* 1号船台高空吊装警戒区 */}
-                  <div className="absolute top-[32%] left-[28%] w-[16%] h-[20%] border-2 border-dashed border-rose-500/80 bg-rose-500/15 rounded-xl flex items-start p-1.5 pointer-events-none animate-pulse">
-                    <span className="text-[9px] font-bold text-rose-300 bg-rose-950/80 px-1 py-0.2 rounded">
-                      ⚠️ 1号龙门吊起重警戒区
-                    </span>
-                  </div>
-                  {/* 3号码头受限空间 */}
-                  <div className="absolute top-[56%] left-[72%] w-[18%] h-[22%] border-2 border-dashed border-amber-500/80 bg-amber-500/15 rounded-xl flex items-start p-1.5 pointer-events-none">
-                    <span className="text-[9px] font-bold text-amber-300 bg-amber-950/80 px-1 py-0.2 rounded">
-                      ⚠️ 密闭舱气体监测区
-                    </span>
-                  </div>
-                </>
-              )}
-
-              {/* 定位基站锚点 (已将原UWB基站全面更名为通用定位基站) */}
-              {showBasestations && (
-                <>
-                  <div className="absolute top-[28%] left-[25%] flex items-center gap-1 text-[9px] font-mono text-cyan-300 pointer-events-none z-10">
-                    <div className="w-2.5 h-2.5 rounded-full bg-cyan-400 ring-4 ring-cyan-400/30 animate-ping"></div>
-                    <span className="bg-slate-950/80 px-1 rounded border border-cyan-500/40">定位基站 BS-01 (1号船台)</span>
-                  </div>
-                  <div className="absolute top-[42%] left-[38%] flex items-center gap-1 text-[9px] font-mono text-cyan-300 pointer-events-none z-10">
-                    <div className="w-2.5 h-2.5 rounded-full bg-cyan-400 ring-4 ring-cyan-400/30"></div>
-                    <span className="bg-slate-950/80 px-1 rounded border border-cyan-500/40">定位基站 BS-02 (2号船台)</span>
-                  </div>
-                  <div className="absolute top-[20%] left-[70%] flex items-center gap-1 text-[9px] font-mono text-cyan-300 pointer-events-none z-10">
-                    <div className="w-2.5 h-2.5 rounded-full bg-cyan-400 ring-4 ring-cyan-400/30"></div>
-                    <span className="bg-slate-950/80 px-1 rounded border border-cyan-500/40">定位基站 BS-03 (1号码头)</span>
-                  </div>
-                  <div className="absolute top-[62%] left-[80%] flex items-center gap-1 text-[9px] font-mono text-cyan-300 pointer-events-none z-10">
-                    <div className="w-2.5 h-2.5 rounded-full bg-cyan-400 ring-4 ring-cyan-400/30"></div>
-                    <span className="bg-slate-950/80 px-1 rounded border border-cyan-500/40">定位基站 BS-04 (3号码头)</span>
-                  </div>
-                </>
-              )}
-
-              {/* 厂区全景轨迹连线 SVG (动态绘制当前选中人员在厂区及跨域点位移动轨迹) */}
-              {showTrajectoryPath && filteredTrajectory.length > 0 && (
-                <svg className="absolute inset-0 w-full h-full pointer-events-none z-15">
-                  <defs>
-                    <linearGradient id="shipyardPathGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.4" />
-                      <stop offset="100%" stopColor="#0284c7" stopOpacity="1" />
-                    </linearGradient>
-                  </defs>
-
-                  {/* 绘制厂区线段 */}
-                  {filteredTrajectory.slice(0, currentStepIndex + 1).map((pt, idx, arr) => {
-                    if (idx === 0) return null;
-                    const prevPt = arr[idx - 1];
-                    const x1 = prevPt.shipyardPos?.x ?? prevPt.x;
-                    const y1 = prevPt.shipyardPos?.y ?? prevPt.y;
-                    const x2 = pt.shipyardPos?.x ?? pt.x;
-                    const y2 = pt.shipyardPos?.y ?? pt.y;
-
-                    return (
-                      <line
-                        key={`line-${idx}`}
-                        x1={`${x1}%`}
-                        y1={`${y1}%`}
-                        x2={`${x2}%`}
-                        y2={`${y2}%`}
-                        stroke={pt.isCrossDomain ? '#f59e0b' : '#38bdf8'}
-                        strokeWidth={pt.isCrossDomain ? '3.5' : '2.5'}
-                        strokeDasharray={pt.isCrossDomain ? '4 2' : '6 3'}
-                        className="animate-[dash_1.5s_linear_infinite]"
-                      />
-                    );
-                  })}
-
-                  {/* 绘制厂区节点 */}
-                  {filteredTrajectory.slice(0, currentStepIndex + 1).map((pt, idx) => {
-                    const isLatest = idx === currentStepIndex;
-                    const x = pt.shipyardPos?.x ?? pt.x;
-                    const y = pt.shipyardPos?.y ?? pt.y;
-
-                    return (
-                      <g key={`pt-${idx}`}>
-                        <circle
-                          cx={`${x}%`}
-                          cy={`${y}%`}
-                          r={isLatest ? 8 : (pt.isCrossDomain ? 6 : 4)}
-                          fill={isLatest ? '#38bdf8' : (pt.isCrossDomain ? '#f59e0b' : '#64748b')}
-                          stroke="#ffffff"
-                          strokeWidth="2"
-                          className={isLatest ? 'animate-pulse' : ''}
-                        />
-                        {/* 跨域登船点特殊光环 */}
-                        {pt.isCrossDomain && (
-                          <circle
-                            cx={`${x}%`}
-                            cy={`${y}%`}
-                            r={12}
-                            fill="none"
-                            stroke="#f59e0b"
-                            strokeWidth="1.5"
-                            strokeDasharray="3 2"
-                            className="animate-spin"
-                          />
-                        )}
-                        <text
-                          x={`${x}%`}
-                          y={`${y - 3.5}%`}
-                          textAnchor="middle"
-                          fill={pt.isCrossDomain ? '#fde68a' : '#bae6fd'}
-                          fontSize="10"
-                          fontFamily="monospace"
-                          fontWeight="bold"
-                          className="drop-shadow-md"
-                        >
-                          {pt.time} {pt.isCrossDomain ? '⚡[跨域登船]' : `(${pt.zone})`}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </svg>
-              )}
-
-              {/* 厂区所有在岗人员点位渲染 */}
-              {showWorkerAvatars && MOCK_PERSONNEL_LIST.map(person => {
-                if (person.status === 'inactive') return null;
-                const isSelected = selectedPersonId === person.id;
-
-                return (
-                  <div
-                    key={person.id}
-                    onClick={() => {
-                      setSelectedPersonId(person.id);
-                    }}
-                    className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer transition-all z-20 group ${
-                      isSelected ? 'scale-125 z-30' : 'hover:scale-115'
-                    }`}
-                    style={{ left: `${person.shipyardPos.x}%`, top: `${person.shipyardPos.y}%` }}
-                  >
-                    {/* 选中高亮光环 */}
-                    {isSelected && (
-                      <div className="absolute -inset-2 rounded-full bg-blue-400/40 animate-ping pointer-events-none"></div>
-                    )}
-
-                    {/* 圆形人员头像标点 */}
-                    <div className={`w-8 h-8 rounded-full ${person.avatarBg} text-white text-xs font-bold flex items-center justify-center shadow-lg border-2 ${
-                      isSelected ? 'border-yellow-300 ring-4 ring-blue-500/60' : 'border-white ring-2 ring-black/40'
-                    }`}>
-                      {person.avatarText}
-                    </div>
-
-                    {/* 悬停/选中状态的人员气泡 */}
-                    <div className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2 bg-slate-950/95 text-white border border-slate-700 px-2.5 py-1.5 rounded-xl shadow-xl whitespace-nowrap pointer-events-none transition-all z-40 ${
-                      isSelected ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0'
-                    }`}>
-                      <div className="flex items-center gap-1.5 font-bold text-xs">
-                        <span>{person.name}</span>
-                        <span className="text-[10px] text-blue-300">({person.role})</span>
-                      </div>
-                      <div className="text-[10px] text-slate-400 font-mono">
-                        {person.shipyardPos.areaName}
-                      </div>
-                      <div className="w-2 h-2 bg-slate-950 border-r border-b border-slate-700 rotate-45 absolute top-full left-1/2 -translate-x-1/2 -translate-y-1"></div>
-                    </div>
-                  </div>
-                );
-              })}
-
-            </div>
-          ) : (
-            /* 模式 B：工程项目区域 3D/船舶结构模型图（可自由下拉切换不同船舶项目） */
-            <div className="relative w-full h-full flex items-center justify-center p-6">
-              
-              {/* 船模背景插图与容器 */}
-              <div className="relative w-[92%] max-w-5xl h-[80%] rounded-2xl overflow-hidden border border-blue-500/30 bg-slate-950/90 shadow-2xl flex items-center justify-center p-4">
-                <img 
-                  src={vesselBgImage} 
-                  alt={`${currentProject.name} 结构模型图`} 
-                  className="w-full h-full object-contain opacity-75 filter drop-shadow-[0_0_25px_rgba(59,130,246,0.35)]"
-                  referrerPolicy="no-referrer"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-slate-950/40 pointer-events-none"></div>
-
-                {/* 船体舱段标定文字与项目关联信息 */}
-                <div className="absolute top-4 left-6 flex items-center gap-2 bg-blue-950/90 border border-blue-700 px-3 py-1.5 rounded-lg shadow-lg">
-                  <Ship className="w-3.5 h-3.5 text-blue-400" />
-                  <div className="text-xs font-mono font-bold text-blue-200">
-                    <span>{currentProject.name}</span>
-                    <span className="text-blue-400 ml-1.5">[{currentProject.shipCode}]</span>
-                  </div>
-                </div>
-
-                <div className="absolute top-4 right-6 text-xs font-mono text-slate-300 bg-slate-900/90 px-3 py-1.5 rounded-lg border border-slate-800 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                  <span>泊位: {currentProject.dockLocation}</span>
-                </div>
-
-                {/* 船体结构方位标注 */}
-                <div className="absolute bottom-3 left-8 text-[11px] font-mono text-slate-400 flex items-center gap-1">
-                  <span>◄ 艏部 (Bow Section)</span>
-                </div>
-                <div className="absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] font-mono text-slate-400">
-                  ▲ 货舱/绝热/装配中段 (Cargo Hold & Deck)
-                </div>
-                <div className="absolute bottom-3 right-8 text-[11px] font-mono text-slate-400">
-                  艉部机舱与生活区 (Stern) ►
-                </div>
-
-                {/* 船舶模型内部轨迹连线 SVG */}
-                {showTrajectoryPath && filteredTrajectory.length > 0 && (
-                  <svg className="absolute inset-0 w-full h-full pointer-events-none z-15">
-                    <defs>
-                      <linearGradient id="vesselPathGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.4" />
-                        <stop offset="100%" stopColor="#3b82f6" stopOpacity="1" />
-                      </linearGradient>
-                    </defs>
-
-                    {/* 绘制船舶内部线段 */}
-                    {filteredTrajectory.slice(0, currentStepIndex + 1).map((pt, idx, arr) => {
-                      if (idx === 0) return null;
-                      const prevPt = arr[idx - 1];
-                      const x1 = prevPt.vesselPos?.x ?? prevPt.x;
-                      const y1 = prevPt.vesselPos?.y ?? prevPt.y;
-                      const x2 = pt.vesselPos?.x ?? pt.x;
-                      const y2 = pt.vesselPos?.y ?? pt.y;
-
-                      return (
-                        <line
-                          key={`vessel-line-${idx}`}
-                          x1={`${x1}%`}
-                          y1={`${y1}%`}
-                          x2={`${x2}%`}
-                          y2={`${y2}%`}
-                          stroke={pt.isCrossDomain ? '#f59e0b' : '#3b82f6'}
-                          strokeWidth="2.5"
-                          strokeDasharray={pt.isCrossDomain ? '4 2' : '6 3'}
-                          className="animate-[dash_1.5s_linear_infinite]"
-                        />
-                      );
-                    })}
-
-                    {/* 绘制船舶模型节点 */}
-                    {filteredTrajectory.slice(0, currentStepIndex + 1).map((pt, idx) => {
-                      const isLatest = idx === currentStepIndex;
-                      const x = pt.vesselPos?.x ?? pt.x;
-                      const y = pt.vesselPos?.y ?? pt.y;
-
-                      return (
-                        <g key={`vessel-pt-${idx}`}>
-                          <circle
-                            cx={`${x}%`}
-                            cy={`${y}%`}
-                            r={isLatest ? 7 : (pt.isCrossDomain ? 6 : 4)}
-                            fill={isLatest ? '#3b82f6' : (pt.isCrossDomain ? '#f59e0b' : '#94a3b8')}
-                            stroke="#ffffff"
-                            strokeWidth="2"
-                            className={isLatest ? 'animate-pulse' : ''}
-                          />
-                          <text
-                            x={`${x}%`}
-                            y={`${y - 3.5}%`}
-                            textAnchor="middle"
-                            fill={pt.isCrossDomain ? '#fde68a' : '#93c5fd'}
-                            fontSize="10"
-                            fontFamily="monospace"
-                            fontWeight="bold"
-                          >
-                            {pt.time} {pt.isCrossDomain ? '⚡[跨入船模]' : `(${pt.vesselPos?.deck || pt.zone})`}
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </svg>
-                )}
-
-                {/* 船舶模型中当前人员当前点位的高亮标头 */}
-                {activeTrajectoryPoint && (
-                  <div
-                    className="absolute -translate-x-1/2 -translate-y-1/2 z-25 transition-all duration-300"
-                    style={{ 
-                      left: `${activeTrajectoryPoint.vesselPos?.x ?? activeTrajectoryPoint.x}%`, 
-                      top: `${activeTrajectoryPoint.vesselPos?.y ?? activeTrajectoryPoint.y}%` 
-                    }}
-                  >
-                    <div className="relative">
-                      <div className="w-10 h-10 rounded-full bg-blue-600 text-white font-bold text-sm flex items-center justify-center shadow-2xl ring-4 ring-yellow-400 border-2 border-white">
-                        {currentPerson.avatarText}
-                      </div>
-                      <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1.5 bg-blue-900/95 text-white px-2.5 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap shadow-lg border border-blue-500">
-                        {currentPerson.name} · {activeTrajectoryPoint.vesselPos?.compartment || activeTrajectoryPoint.location}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-              </div>
-
-            </div>
-          )}
+        {/* 三维厂区/船体实时定位与轨迹场景 */}
+        <div className="absolute inset-0">
+          <PersonnelTracking3DScene
+            mapViewMode={mapViewMode}
+            projectId={activeViewerProjectId}
+            selectedFloor={selectedFloor}
+            personnelList={livePersonnelList}
+            selectedPersonId={selectedPersonId}
+            onSelectPerson={(id) => {
+              setSelectedPersonId(id);
+              setIsPlayingTrajectory(false);
+            }}
+            focusOnlySelected={focusOnlySelected}
+            showFences={showFences}
+            showBasestations={showBasestations}
+            showTrajectoryPath={showTrajectoryPath}
+            showWorkerAvatars={showWorkerAvatars}
+            routeMode={routeMode}
+            filteredTrajectory={filteredTrajectory}
+            currentStepIndex={currentStepIndex}
+            isPlayingTrajectory={isPlayingTrajectory}
+            playbackSpeed={playbackSpeed}
+            cameraPreset={cameraPreset}
+            presetVersion={presetVersion}
+            onRouteStatsChange={setRouteStats}
+          />
         </div>
 
         {/* ===================== 顶部一体化悬浮控制栏 (需求 1 & 需求 2) ===================== */}
-        <div className="absolute top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2.5 pointer-events-none">
+        <div className="absolute top-3 left-3 right-3 z-30 flex flex-col gap-2 pointer-events-none">
+          <div className="flex flex-wrap items-center justify-between gap-2">
           
           {/* 左侧：驾驶舱风格视图切换胶囊 + 造船项目专属选择器 (需求 1) */}
           <div className="flex items-center gap-2 pointer-events-auto flex-wrap">
@@ -900,8 +570,8 @@ export function PersonnelTracking({
                 onClick={() => {
                   setMapViewMode('vessel');
                   // 只有当选择造船项目时才显示项目选择，默认切换为第一个项目
-                  if (!activeViewerProjectId) {
-                    setActiveViewerProjectId(MOCK_PROJECTS[0].id);
+                  if (!activeViewerProjectId && liveProjects[0]) {
+                    setActiveViewerProjectId(liveProjects[0].id);
                   }
                 }}
                 className={`px-3.5 py-1 text-xs font-bold tracking-wider transition-all duration-300 rounded-full flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
@@ -941,10 +611,10 @@ export function PersonnelTracking({
                   >
                     <div className="text-[10px] font-bold text-[#8ab4f8] px-2.5 py-1 border-b border-blue-900/60 mb-1 flex items-center justify-between">
                       <span>选择在建造船项目</span>
-                      <span className="font-mono text-cyan-400">共 {MOCK_PROJECTS.length} 个项目</span>
+                      <span className="font-mono text-cyan-400">共 {liveProjects.length} 个项目</span>
                     </div>
                     <div className="space-y-1 max-h-64 overflow-y-auto pr-1">
-                      {MOCK_PROJECTS.map(proj => {
+                      {liveProjects.map(proj => {
                         const isCurrentActive = proj.id === activeViewerProjectId;
                         return (
                           <div
@@ -1116,25 +786,86 @@ export function PersonnelTracking({
               </button>
             </div>
 
-            {/* 地图缩放控制 */}
-            <div className="flex items-center bg-slate-900/90 border border-slate-700/80 rounded-xl overflow-hidden shadow-lg backdrop-blur-md">
-              <button 
-                onClick={() => setZoomLevel(prev => Math.max(0.9, prev - 0.1))} 
-                className="p-1.5 hover:bg-slate-800 text-slate-300"
-                title="缩小"
-              >
-                <ZoomOut className="w-3.5 h-3.5" />
-              </button>
-              <span className="px-1.5 text-[10px] font-mono text-slate-300 border-x border-slate-800">
-                {Math.round(zoomLevel * 100)}%
-              </span>
-              <button 
-                onClick={() => setZoomLevel(prev => Math.min(1.4, prev + 0.1))} 
-                className="p-1.5 hover:bg-slate-800 text-slate-300"
-                title="放大"
-              >
-                <ZoomIn className="w-3.5 h-3.5" />
-              </button>
+            {/* 轨迹行进模式切换：避障路线 vs 直接穿越 */}
+            {mapViewMode === 'shipyard' && (
+              <div className="flex items-center gap-0.5 bg-slate-900/90 border border-slate-700/80 p-0.5 rounded-xl text-[11px] text-slate-300 shadow-lg backdrop-blur-md">
+                <button
+                  onClick={() => setRouteMode('avoid')}
+                  className={`px-2 py-0.8 rounded-lg font-medium transition-colors flex items-center gap-1 cursor-pointer ${
+                    routeMode === 'avoid'
+                      ? 'bg-emerald-600 text-white font-bold shadow-2xs'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="沿厂区道路网自动避开建筑物与船坞障碍"
+                >
+                  <Navigation className="w-3 h-3" />
+                  <span>避障路线</span>
+                </button>
+                <button
+                  onClick={() => setRouteMode('direct')}
+                  className={`px-2 py-0.8 rounded-lg font-medium transition-colors flex items-center gap-1 cursor-pointer ${
+                    routeMode === 'direct'
+                      ? 'bg-amber-600 text-white font-bold shadow-2xs'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="直线穿越并检测穿越的建筑物障碍物"
+                >
+                  <GitCommit className="w-3 h-3" />
+                  <span>直线穿越</span>
+                </button>
+              </div>
+            )}
+
+            {/* 船舶模型楼层切换 (仅在造船项目模式下显示) */}
+            {mapViewMode === 'vessel' && (
+              <div className="hidden lg:flex items-center gap-0.5 bg-slate-900/90 border border-slate-700/80 p-0.5 rounded-xl text-[11px] text-slate-300 shadow-lg backdrop-blur-md">
+                <button
+                  onClick={() => setSelectedFloor('all')}
+                  className={`px-2 py-0.8 rounded-lg font-medium transition-colors cursor-pointer ${
+                    selectedFloor === 'all' ? 'bg-cyan-600 text-white font-bold' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  全层
+                </button>
+                {getShipFloorsForProject(activeViewerProjectId).map((floorOpt) => (
+                  <button
+                    key={floorOpt.floor}
+                    onClick={() => setSelectedFloor(floorOpt.floor)}
+                    className={`px-2 py-0.8 rounded-lg font-medium transition-colors cursor-pointer ${
+                      selectedFloor === floorOpt.floor ? 'bg-cyan-600 text-white font-bold' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                    title={floorOpt.label}
+                  >
+                    {floorOpt.floor}F
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* 3D 视角预设切换 */}
+            <div className="flex items-center gap-0.5 bg-slate-900/90 border border-slate-700/80 p-0.5 rounded-xl text-[11px] text-slate-300 shadow-lg backdrop-blur-md">
+              {[
+                { id: 'overview' as TrackingCameraPreset, label: '全景' },
+                { id: 'follow' as TrackingCameraPreset, label: '跟随' },
+                { id: 'top' as TrackingCameraPreset, label: '俯视' },
+                { id: 'gate' as TrackingCameraPreset, label: '大门' },
+              ].map((preset) => (
+                <button
+                  key={preset.id}
+                  onClick={() => {
+                    setCameraPreset(preset.id);
+                    setPresetVersion((v) => v + 1);
+                  }}
+                  className={`px-2 py-0.8 rounded-lg font-medium transition-colors cursor-pointer ${
+                    cameraPreset === preset.id
+                      ? 'bg-blue-600 text-white font-bold shadow-2xs'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title={`切换至${preset.label}3D视角`}
+                >
+                  {preset.label}
+                </button>
+              ))}
             </div>
 
             {/* 网页全屏按钮 */}
@@ -1165,6 +896,23 @@ export function PersonnelTracking({
             </button>
 
           </div>
+          </div>
+
+          {/* 驾驶舱单人聚焦提示条（自动置于顶部控制栏下方，避免遮挡） */}
+          {focusOnlySelected && (
+            <div className="pointer-events-auto self-start flex items-center gap-2 bg-[#071d3d]/94 border border-cyan-400/75 text-cyan-100 px-3 py-1.5 rounded-xl text-xs shadow-lg backdrop-blur-md">
+              <UserCheck className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span>
+                单人聚焦模式：仅显示 <strong className="text-white">{currentPerson.name}</strong> 的轨迹与定位
+              </span>
+              <button
+                onClick={() => setFocusOnlySelected(false)}
+                className="ml-1 px-2 py-0.5 rounded-md bg-cyan-500/25 hover:bg-cyan-500/40 text-cyan-100 border border-cyan-400/50 text-[11px] font-medium transition-colors cursor-pointer"
+              >
+                显示全部人员
+              </button>
+            </div>
+          )}
 
         </div>
 
@@ -1195,17 +943,29 @@ export function PersonnelTracking({
         )}
 
         {/* 地图居中底部当前视角状态胶囊 */}
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 bg-slate-900/85 border border-slate-700/80 rounded-full px-3.5 py-1 text-xs text-slate-300 backdrop-blur-md flex items-center gap-2 shadow-lg">
+        <div
+          className={`absolute bottom-3 -translate-x-1/2 z-20 bg-slate-900/85 border border-slate-700/80 rounded-full px-3.5 py-1 text-xs text-slate-300 backdrop-blur-md flex items-center gap-2 shadow-lg flex-wrap justify-center max-w-[92%] transition-all ${
+            isTimelinePanelOpen ? 'left-1/2 lg:left-[calc(50%-11.5rem)]' : 'left-1/2'
+          }`}
+        >
           <span className="text-slate-400">当前视图:</span>
           {mapViewMode === 'shipyard' ? (
             <span className="text-amber-300 font-bold flex items-center gap-1">
               <Building2 className="w-3.5 h-3.5" />
-              <span>船厂厂区全景地图 (地面与车间)</span>
+              <span>三维船厂厂区全景 (道路网/车间/码头)</span>
             </span>
           ) : (
             <span className="text-cyan-300 font-bold flex items-center gap-1">
               <Ship className="w-3.5 h-3.5" />
-              <span>工程项目模型 ({activeViewerProjectId} · {currentProject.name})</span>
+              <span>三维工程项目模型 ({activeViewerProjectId} · {currentProject.name})</span>
+            </span>
+          )}
+          {mapViewMode === 'shipyard' && showTrajectoryPath && routeStats.distanceM > 0 && (
+            <span className="text-[10px] font-mono bg-blue-950/90 text-blue-200 border border-blue-700/60 px-2 py-0.2 rounded-full">
+              {routeMode === 'avoid' ? '避障路径' : '直线路径'} {routeStats.distanceM}m
+              {routeMode === 'direct' && routeStats.crossings.length > 0 && (
+                <span className="text-amber-300 ml-1">· 穿越 {routeStats.crossings.length} 处障碍</span>
+              )}
             </span>
           )}
           {autoSwitchView && (
@@ -1217,7 +977,7 @@ export function PersonnelTracking({
 
         {/* ===================== 右侧嵌入式时间轴与轨迹回放控制面板 (需求 3) ===================== */}
         {isTimelinePanelOpen && (
-          <div className="absolute top-14 bottom-3 right-3 w-84 sm:w-92 z-30 bg-[#061833]/92 border border-[#00d2ff]/40 rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.85),0_0_24px_rgba(0,210,255,0.25)] backdrop-blur-xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-right duration-200">
+          <div className="absolute top-22 bottom-3 right-3 w-84 sm:w-92 z-30 bg-[#061833]/92 border border-[#00d2ff]/40 rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.85),0_0_24px_rgba(0,210,255,0.25)] backdrop-blur-xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-right duration-200">
             
             {/* 面板顶部：标题、人员信息与收起按钮 */}
             <div className="p-3 border-b border-blue-900/60 bg-blue-950/40 flex items-center justify-between shrink-0">
@@ -1592,8 +1352,8 @@ export function PersonnelTracking({
                     : 'bg-white border-slate-200 text-slate-700 font-medium focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20'
                 }`}
               >
-                <option value="all">全部造船工程项目 ({MOCK_PROJECTS.length} 个项目 / 全厂人员)</option>
-                {MOCK_PROJECTS.map(proj => {
+                <option value="all">全部造船工程项目 ({liveProjects.length} 个项目 / 全厂人员)</option>
+                {liveProjects.map(proj => {
                   const count = projectPersonnelCountMap.get(proj.id) || 0;
                   return (
                     <option key={proj.id} value={proj.id}>
@@ -1654,7 +1414,7 @@ export function PersonnelTracking({
                   setSelectedTeamNode(node);
                   setSelectedTeamMatchedNames(matchedNames);
                 }}
-                personnelList={MOCK_PERSONNEL_LIST}
+                personnelList={livePersonnelList}
                 placeholder="全部人员班组 (全厂架构)"
               />
             </div>

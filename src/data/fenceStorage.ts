@@ -277,3 +277,46 @@ export function saveStoredFences(fences: FenceData[]): void {
     console.error('Failed to save fences', e);
   }
 }
+
+/**
+ * 将电子围栏 2D 百分比坐标字符串 ("x1,y1 x2,y2 ...") 转换为 3D 厂区或船体空间坐标点集
+ */
+export function fencePointsToWorld3D(pointsStr: string, mode: 'yard' | 'vessel' = 'yard'): [number, number][] {
+  const parsed = (pointsStr || '')
+    .trim()
+    .split(/\s+/)
+    .map((pair) => {
+      const [xs, ys] = pair.split(',');
+      const x = Number(xs);
+      const y = Number(ys);
+      return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+    })
+    .filter((pt): pt is { x: number; y: number } => pt !== null);
+
+  if (parsed.length < 3) {
+    return mode === 'yard'
+      ? [
+          [-28, -18],
+          [12, -18],
+          [12, 14],
+          [-28, 14],
+        ]
+      : [
+          [-10, -4],
+          [10, -4],
+          [10, 4],
+          [-10, 4],
+        ];
+  }
+
+  return parsed.map(({ x, y }) => {
+    if (mode === 'yard') {
+      const wx = ((x - 50) / 50) * 145;
+      const wz = ((y - 50) / 50) * 90;
+      return [Number(wx.toFixed(1)), Number(wz.toFixed(1))];
+    }
+    const vx = ((x - 50) / 40) * 16;
+    const vz = ((y - 50) / 40) * 5;
+    return [Number(vx.toFixed(1)), Number(vz.toFixed(1))];
+  });
+}

@@ -953,3 +953,34 @@ export const INITIAL_ALARM_RULES: AlarmRuleItem[] = [
     ]
   }
 ];
+
+const ALARM_RULES_STORAGE_KEY = 'shipyard_alarm_rules_v1';
+
+export function getStoredAlarmRules(): AlarmRuleItem[] {
+  try {
+    const raw = localStorage.getItem(ALARM_RULES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    }
+  } catch (e) {
+    console.warn('Failed to parse stored alarm rules', e);
+  }
+  try {
+    localStorage.setItem(ALARM_RULES_STORAGE_KEY, JSON.stringify(INITIAL_ALARM_RULES));
+  } catch {
+    // ignore
+  }
+  return INITIAL_ALARM_RULES;
+}
+
+export function saveStoredAlarmRules(rules: AlarmRuleItem[]): void {
+  try {
+    localStorage.setItem(ALARM_RULES_STORAGE_KEY, JSON.stringify(rules));
+    window.dispatchEvent(new CustomEvent('alarm_rules_updated', { detail: { rules } }));
+  } catch (e) {
+    console.error('Failed to save alarm rules', e);
+  }
+}

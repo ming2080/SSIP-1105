@@ -14,7 +14,7 @@ import {
   Clock,
   Filter
 } from 'lucide-react';
-import { INITIAL_ALARM_RULES, AlarmRuleItem, ALARM_POLICY_TYPES, ALARM_AREA_TYPES } from '@/src/data/alarmData';
+import { INITIAL_ALARM_RULES, AlarmRuleItem, ALARM_POLICY_TYPES, ALARM_AREA_TYPES, getStoredAlarmRules, saveStoredAlarmRules } from '@/src/data/alarmData';
 import { AlarmFormModal } from './AlarmFormModal';
 import { AlarmDetailModal } from './AlarmDetailModal';
 import { AlarmLiveAndHistoryView } from './alarm/AlarmLiveAndHistoryView';
@@ -32,7 +32,25 @@ export function AlarmConfig({ initialTab }: AlarmConfigProps) {
       setActiveTab(initialTab);
     }
   }, [initialTab]);
-  const [rules, setRules] = useState<AlarmRuleItem[]>(INITIAL_ALARM_RULES);
+  const [rules, setRules] = useState<AlarmRuleItem[]>(() => getStoredAlarmRules());
+
+  useEffect(() => {
+    const handleRulesUpdate = (e: any) => {
+      if (e.detail?.rules) {
+        setRules(e.detail.rules);
+      }
+    };
+    window.addEventListener('alarm_rules_updated', handleRulesUpdate);
+    return () => window.removeEventListener('alarm_rules_updated', handleRulesUpdate);
+  }, []);
+
+  const persistRules = (updater: (prev: AlarmRuleItem[]) => AlarmRuleItem[]) => {
+    setRules(prev => {
+      const next = updater(prev);
+      saveStoredAlarmRules(next);
+      return next;
+    });
+  };
   
   // 模态框状态
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -75,12 +93,12 @@ export function AlarmConfig({ initialTab }: AlarmConfigProps) {
   const handleFormSubmit = (rule: AlarmRuleItem, isEdit: boolean) => {
     if (isEdit) {
       // 编辑：更新列表中对应的项
-      setRules(prev => prev.map(r => r.id === rule.id ? rule : r));
+      persistRules(prev => prev.map(r => r.id === rule.id ? rule : r));
       setLatestCreatedId(rule.id);
       setSuccessToast(`已成功将告警配置「${rule.name}」更新至最新版本 ${rule.currentVersion}！`);
     } else {
       // 新建：置顶插入
-      setRules(prev => [rule, ...prev]);
+      persistRules(prev => [rule, ...prev]);
       setLatestCreatedId(rule.id);
       setSuccessToast(`成功创建告警配置：「${rule.name}」并发布初始版本 ${rule.currentVersion}！`);
     }
@@ -111,7 +129,7 @@ export function AlarmConfig({ initialTab }: AlarmConfigProps) {
   // 删除规则
   const handleDeleteRule = (id: number, name: string) => {
     if (window.confirm(`确定要删除告警配置「${name}」及其所有历史版本记录吗？`)) {
-      setRules(prev => prev.filter(r => r.id !== id));
+      persistRules(prev => prev.filter(r => r.id !== id));
       setSuccessToast(`已删除告警配置「${name}」`);
       setTimeout(() => setSuccessToast(null), 3000);
     }

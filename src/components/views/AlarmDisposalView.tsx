@@ -1,17 +1,30 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { AlarmLiveAndHistoryView } from './alarm/AlarmLiveAndHistoryView';
 import { AlarmDetailModal } from './AlarmDetailModal';
-import { INITIAL_ALARM_RULES, AlarmRuleItem } from '@/src/data/alarmData';
+import { AlarmRuleItem, getStoredAlarmRules } from '@/src/data/alarmData';
 import { ViewType } from '@/src/types';
 
 interface AlarmDisposalViewProps {
   onNavigate?: (view: ViewType) => void;
+  initialFilterType?: string;
 }
 
-export function AlarmDisposalView({ onNavigate }: AlarmDisposalViewProps) {
-  const [rules] = useState<AlarmRuleItem[]>(INITIAL_ALARM_RULES);
+export function AlarmDisposalView({ onNavigate, initialFilterType }: AlarmDisposalViewProps) {
+  const [rules, setRules] = useState<AlarmRuleItem[]>(() => getStoredAlarmRules());
   const [detailRule, setDetailRule] = useState<AlarmRuleItem | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+
+  useEffect(() => {
+    const handleRulesUpdate = (e: any) => {
+      if (e.detail?.rules) {
+        setRules(e.detail.rules);
+      } else {
+        setRules(getStoredAlarmRules());
+      }
+    };
+    window.addEventListener('alarm_rules_updated', handleRulesUpdate);
+    return () => window.removeEventListener('alarm_rules_updated', handleRulesUpdate);
+  }, []);
 
   // 查看策略快照弹窗
   const handleViewRulePolicy = (policyName: string, versionId?: string) => {
@@ -36,6 +49,7 @@ export function AlarmDisposalView({ onNavigate }: AlarmDisposalViewProps) {
       <div className="flex-1 min-h-0 bg-white border border-slate-200 shadow-xs rounded-xl overflow-hidden flex flex-col">
         <AlarmLiveAndHistoryView
           rules={rules}
+          initialFilterType={initialFilterType}
           onViewRulePolicy={handleViewRulePolicy}
           onNavigateToAnalytics={() => handleNavigateView('alarm_analysis')}
         />

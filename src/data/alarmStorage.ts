@@ -1,7 +1,9 @@
 import { AlarmEventRecord, SmsNotificationRecord, AlarmReleaseReceipt, AlarmAttachment } from '@/src/types/alarmRecord';
-import { INITIAL_ALARM_RECORDS } from './alarmRecordData';
+import {
+  getStoredAlarmRecords as getSharedAlarmRecords,
+  saveStoredAlarmRecords as saveSharedAlarmRecords,
+} from './alarmRecordData';
 
-const ALARM_STORAGE_KEY = 'shipyard_alarm_records';
 const SMS_STORAGE_KEY = 'shipyard_sms_records';
 const RECEIPTS_STORAGE_KEY = 'shipyard_alarm_receipts';
 
@@ -46,34 +48,11 @@ const INITIAL_SMS_RECORDS: SmsNotificationRecord[] = [
 ];
 
 export function getStoredAlarmRecords(): AlarmEventRecord[] {
-  try {
-    const raw = localStorage.getItem(ALARM_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
-    }
-  } catch (e) {
-    console.warn('Failed to parse stored alarm records, falling back to initial data', e);
-  }
-  // 初次加载存入 localStorage
-  try {
-    localStorage.setItem(ALARM_STORAGE_KEY, JSON.stringify(INITIAL_ALARM_RECORDS));
-  } catch {
-    // ignore
-  }
-  return INITIAL_ALARM_RECORDS;
+  return getSharedAlarmRecords();
 }
 
 export function saveAlarmRecords(records: AlarmEventRecord[]): void {
-  try {
-    localStorage.setItem(ALARM_STORAGE_KEY, JSON.stringify(records));
-    // 派发自定义全局事件，使得在同一个 tab 内其他组件也能瞬时感知
-    window.dispatchEvent(new CustomEvent('shipyard_alarm_updated', { detail: { records } }));
-  } catch (e) {
-    console.error('Failed to save alarm records', e);
-  }
+  saveSharedAlarmRecords(records);
 }
 
 export function getAlarmRecordById(id: string): AlarmEventRecord | undefined {
@@ -310,13 +289,17 @@ export function subscribeAlarmChanges(callback: (records: AlarmEventRecord[]) =>
   const handler = () => {
     callback(getStoredAlarmRecords());
   };
-  window.addEventListener('shipyard_alarm_updated', handler);
-  window.addEventListener('storage', (e) => {
-    if (e.key === ALARM_STORAGE_KEY) {
+  const storageHandler = (e: StorageEvent) => {
+    if (e.key === 'shipyard_alarm_records_v1' || e.key === 'shipyard_alarm_records') {
       handler();
     }
-  });
+  };
+  window.addEventListener('shipyard_alarm_updated', handler);
+  window.addEventListener('alarm_records_updated', handler);
+  window.addEventListener('storage', storageHandler);
   return () => {
     window.removeEventListener('shipyard_alarm_updated', handler);
+    window.removeEventListener('alarm_records_updated', handler);
+    window.removeEventListener('storage', storageHandler);
   };
 }

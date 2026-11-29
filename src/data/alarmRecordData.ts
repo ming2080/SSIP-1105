@@ -211,23 +211,43 @@ export const INITIAL_ALARM_RECORDS: AlarmEventRecord[] = [
 ];
 
 const ALARM_STORAGE_KEY = 'shipyard_alarm_records_v1';
+const LEGACY_ALARM_STORAGE_KEY = 'shipyard_alarm_records';
 
 export function getStoredAlarmRecords(): AlarmEventRecord[] {
   try {
     const saved = localStorage.getItem(ALARM_STORAGE_KEY);
     if (saved) {
-      return JSON.parse(saved);
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    }
+    const legacy = localStorage.getItem(LEGACY_ALARM_STORAGE_KEY);
+    if (legacy) {
+      const parsedLegacy = JSON.parse(legacy);
+      if (Array.isArray(parsedLegacy) && parsedLegacy.length > 0) {
+        localStorage.setItem(ALARM_STORAGE_KEY, JSON.stringify(parsedLegacy));
+        return parsedLegacy;
+      }
     }
   } catch (e) {
     console.error('Failed to load alarm records from localStorage', e);
+  }
+  try {
+    localStorage.setItem(ALARM_STORAGE_KEY, JSON.stringify(INITIAL_ALARM_RECORDS));
+  } catch {
+    // ignore
   }
   return INITIAL_ALARM_RECORDS;
 }
 
 export function saveStoredAlarmRecords(records: AlarmEventRecord[]): void {
   try {
-    localStorage.setItem(ALARM_STORAGE_KEY, JSON.stringify(records));
+    const serialized = JSON.stringify(records);
+    localStorage.setItem(ALARM_STORAGE_KEY, serialized);
+    localStorage.setItem(LEGACY_ALARM_STORAGE_KEY, serialized);
     window.dispatchEvent(new CustomEvent('alarm_records_updated', { detail: { records } }));
+    window.dispatchEvent(new CustomEvent('shipyard_alarm_updated', { detail: { records } }));
   } catch (e) {
     console.error('Failed to save alarm records to localStorage', e);
   }

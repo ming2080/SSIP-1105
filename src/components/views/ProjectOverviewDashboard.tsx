@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   Ship, 
   Calendar, 
@@ -49,6 +49,7 @@ import {
   ShipbuildingMilestone, 
   YARD_PROJECT_OVERVIEW_KPIS 
 } from '@/src/data/projectOverviewData';
+import { getStoredProjects, resolveCanonicalProjectId } from '@/src/data/mockProjects';
 
 // 导入 3D 船模渲染图
 import lngModelBg from '@/src/assets/images/lng_ship_model_1787972569670.jpg';
@@ -73,9 +74,100 @@ interface ProjectOverviewDashboardProps {
   onNavigate?: (view: ViewType, extra?: any) => void;
 }
 
+function buildSyncedOverviewProjects(): ActiveShipbuildingProject[] {
+  const stored = getStoredProjects();
+  const baseById = new Map<string, ActiveShipbuildingProject>();
+  ACTIVE_SHIPBUILDING_PROJECTS.forEach((p) => {
+    baseById.set(resolveCanonicalProjectId(p.id), p);
+  });
+
+  const merged: ActiveShipbuildingProject[] = [];
+  const usedIds = new Set<string>();
+
+  stored.forEach((proj) => {
+    const canonId = resolveCanonicalProjectId(proj.id);
+    const base = baseById.get(canonId);
+    usedIds.add(canonId);
+    if (base) {
+      merged.push({
+        ...base,
+        name: proj.name || base.name,
+        shipCode: proj.shipCode || base.shipCode,
+        status: proj.status === 'temporary_departure' ? 'suspended' : proj.status,
+        statusLabel: proj.phase || base.statusLabel,
+        overallProgress: typeof proj.progress === 'number' ? proj.progress : base.overallProgress,
+        dockingArea: proj.dockingArea || base.dockingArea,
+        manager: proj.manager || base.manager,
+        metrics: {
+          ...base.metrics,
+          workersOnSite: typeof proj.personnel === 'number' ? Math.max(proj.personnel, base.metrics.workersOnSite) : base.metrics.workersOnSite,
+        },
+      });
+    } else {
+      merged.push({
+        id: proj.id,
+        shipCode: proj.shipCode || proj.id,
+        name: proj.name,
+        shipType: proj.shipType || '特种船舶',
+        shipCategory: 'LNG/清洁能源',
+        status: proj.status === 'temporary_departure' ? 'suspended' : proj.status,
+        statusLabel: proj.phase || '在建施工',
+        overallProgress: proj.progress || 10,
+        plannedProgress: proj.progress || 10,
+        healthStatus: 'normal',
+        startDate: proj.startDate || '2026-06-01',
+        deliveryDate: proj.endDate || '2027-12-30',
+        remainingDays: 240,
+        dockingArea: proj.dockingArea || '1号船台',
+        berthType: (proj.dockingArea || '').includes('码头') ? '舾装码头' : '平船台',
+        manager: proj.manager || '现场项目负责人',
+        chiefEngineer: '技术总工',
+        classificationSociety: 'CCS',
+        owner: '在建船东项目组',
+        description: proj.description || `${proj.name} 实时在建管控工程。`,
+        parameters: {
+          loa: proj.parameters?.loa || '220.0',
+          beam: proj.parameters?.beam || '36.0',
+          depth: proj.parameters?.depth || '20.0',
+          draft: proj.parameters?.draft || '12.0',
+          displacement: proj.parameters?.displacement || '80,000 吨',
+          speed: proj.parameters?.speed || '16.0 节',
+          power: proj.parameters?.power || '双燃料主机',
+        },
+        metrics: {
+          workersOnSite: proj.personnel || 12,
+          specialOperationWorkers: Math.max(2, Math.floor((proj.personnel || 12) * 0.4)),
+          activeSensors: 16,
+          safetyConsecutiveDays: 120,
+          unresolvedRisks: 0,
+        },
+        disciplines: ACTIVE_SHIPBUILDING_PROJECTS[0].disciplines,
+        milestones: ACTIVE_SHIPBUILDING_PROJECTS[0].milestones,
+      });
+    }
+  });
+
+  ACTIVE_SHIPBUILDING_PROJECTS.forEach((base) => {
+    const canon = resolveCanonicalProjectId(base.id);
+    if (!usedIds.has(canon)) {
+      merged.push(base);
+    }
+  });
+
+  return merged;
+}
+
 export function ProjectOverviewDashboard({ onNavigate }: ProjectOverviewDashboardProps) {
-  // 状态管理
-  const [projectsList] = useState<ActiveShipbuildingProject[]>(ACTIVE_SHIPBUILDING_PROJECTS);
+  // 状态管理 (与船舶项目管理持久化存储实时联动)
+  const [projectsList, setProjectsList] = useState<ActiveShipbuildingProject[]>(() => buildSyncedOverviewProjects());
+
+  useEffect(() => {
+    const handleProjectsUpdate = () => {
+      setProjectsList(buildSyncedOverviewProjects());
+    };
+    window.addEventListener('shipyard_projects_updated', handleProjectsUpdate);
+    return () => window.removeEventListener('shipyard_projects_updated', handleProjectsUpdate);
+  }, []);
   const [searchKeyword, setSearchKeyword] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedBerth, setSelectedBerth] = useState<string>('ALL');

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   ShieldAlert, 
   TrendingUp, 
@@ -63,6 +63,8 @@ import {
   TeamEfficiencyRank,
   getFilteredAlarmAnalytics 
 } from '@/src/data/alarmAnalyticsData';
+import { getStoredAlarmRecords } from '@/src/data/alarmRecordData';
+import { getStoredAlarmRules } from '@/src/data/alarmData';
 
 interface AlarmAnalyticsDashboardProps {
   onNavigateToRules?: () => void;
@@ -86,10 +88,34 @@ export function AlarmAnalyticsDashboard({
   const [policySearchKeyword, setPolicySearchKeyword] = useState('');
   const [activeChartTab, setActiveChartTab] = useState<'bar' | 'pie'>('bar');
 
+  // 实时同步告警记录与策略规则变更
+  const [liveSyncVersion, setLiveSyncVersion] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setLiveSyncVersion(v => v + 1);
+    window.addEventListener('alarm_records_updated', bump);
+    window.addEventListener('shipyard_alarm_updated', bump);
+    window.addEventListener('alarm_rules_updated', bump);
+    return () => {
+      window.removeEventListener('alarm_records_updated', bump);
+      window.removeEventListener('shipyard_alarm_updated', bump);
+      window.removeEventListener('alarm_rules_updated', bump);
+    };
+  }, []);
+
+  const liveAlarmSummary = useMemo(() => {
+    const liveRecords = getStoredAlarmRecords();
+    const liveRules = getStoredAlarmRules();
+    const pending = liveRecords.filter(r => r.processStatus !== 'closed' && r.processStatus !== 'false_alarm').length;
+    const closed = liveRecords.length - pending;
+    const activeRules = liveRules.filter(r => r.status === '启用').length;
+    return { total: liveRecords.length, pending, closed, activeRules };
+  }, [liveSyncVersion]);
+
   // 计算筛选后的分析数据
   const analyticsData = useMemo(() => {
     return getFilteredAlarmAnalytics(timeRange, zoneScope, levelFilter);
-  }, [timeRange, zoneScope, levelFilter]);
+  }, [timeRange, zoneScope, levelFilter, liveSyncVersion]);
 
   // 策略表格搜索过滤
   const filteredPolicyList = useMemo(() => {
@@ -216,6 +242,17 @@ export function AlarmAnalyticsDashboard({
 
         {/* 右侧操作群 */}
         <div className="flex items-center gap-2 ml-auto">
+          {/* 实时联动状态提示 */}
+          {onNavigateToRecords && (
+            <button
+              onClick={() => onNavigateToRecords('pending')}
+              className="hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+              title="点击前往告警处置查看当前实时待办"
+            >
+              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+              <span>实时待处置: <strong className="font-mono">{liveAlarmSummary.pending}</strong> / 已闭环 <strong className="font-mono">{liveAlarmSummary.closed}</strong> · 启用策略 {liveAlarmSummary.activeRules}</span>
+            </button>
+          )}
           {/* 刷新按钮 */}
           <button
             onClick={handleRefresh}

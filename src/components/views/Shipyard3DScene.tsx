@@ -25,9 +25,9 @@ import {
   build3DFencesGroup,
   build3DWorkersGroup,
   Device3DSpec,
+  getLiveYard3DFences,
   getProject3DFences,
   Worker3DSpec,
-  YARD_3D_FENCES,
 } from './shipyard3d/shipyardOverlays3d';
 import {
   AlertTriangle,
@@ -831,6 +831,14 @@ export function Shipyard3DScene({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewScope, projectId]);
 
+  const [fenceSyncVersion, setFenceSyncVersion] = useState(0);
+
+  useEffect(() => {
+    const syncFences = () => setFenceSyncVersion((v) => v + 1);
+    window.addEventListener('shipyard_fences_updated', syncFences);
+    return () => window.removeEventListener('shipyard_fences_updated', syncFences);
+  }, []);
+
   // 3. Rebuild 3D Fences, IoT Devices, and 3D Worker meshes when layer toggles or project changes
   useEffect(() => {
     const scene = sceneRef.current;
@@ -848,7 +856,7 @@ export function Shipyard3DScene({
     const overlayGroup = new THREE.Group();
 
     if (showFenceLayer) {
-      const specs = viewScope === 'yard' ? YARD_3D_FENCES : getProject3DFences(projectId);
+      const specs = viewScope === 'yard' ? getLiveYard3DFences() : getProject3DFences(projectId);
       const { group, pulseMaterials } = build3DFencesGroup(specs);
       overlayGroup.add(group);
       fencePulseMatsRef.current = pulseMaterials;
@@ -868,7 +876,7 @@ export function Shipyard3DScene({
 
     scene.add(overlayGroup);
     overlayGroupRef.current = overlayGroup;
-  }, [viewScope, projectId, showFenceLayer, showDeviceLayer, showPersonnelLayer, deviceSpecs3d, workerSpecs3d]);
+  }, [viewScope, projectId, showFenceLayer, showDeviceLayer, showPersonnelLayer, deviceSpecs3d, workerSpecs3d, fenceSyncVersion]);
 
   // 4. Floor & layer highlighting in project mode
   useEffect(() => {

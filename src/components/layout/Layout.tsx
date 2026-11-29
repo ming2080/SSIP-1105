@@ -41,6 +41,7 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
   }, [currentUser, currentView]);
   const [personnelNavState, setPersonnelNavState] = useState<{ personId?: string; autoPlay?: boolean; fromDashboard?: boolean } | null>(null);
   const [dashboardNavState, setDashboardNavState] = useState<{ projectId?: string; viewScope?: 'yard' | 'project' } | null>(null);
+  const [alarmNavState, setAlarmNavState] = useState<{ filterType?: string } | null>(null);
   const [selectedEmpForUserCreation, setSelectedEmpForUserCreation] = useState<string | undefined>(undefined);
   const [targetDeptIdForPersonnel, setTargetDeptIdForPersonnel] = useState<string | undefined>(undefined);
   
@@ -63,7 +64,8 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
           autoPlay: e.detail.autoPlay,
           fromDashboard: e.detail.fromDashboard,
           projectId: e.detail.projectId,
-          viewScope: e.detail.viewScope
+          viewScope: e.detail.viewScope,
+          filterType: e.detail.filterType
         });
       }
     };
@@ -89,6 +91,9 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
         viewScope: extra.viewScope || (extra.projectId ? 'project' : undefined)
       });
     }
+    if (view === 'alarm_records') {
+      setAlarmNavState(extra?.filterType ? { filterType: extra.filterType } : null);
+    }
     setCurrentView(view);
   };
 
@@ -98,6 +103,9 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
     }
     if (view === 'personnel' || view === 'personnel_track') {
       setPersonnelNavState((prev) => (prev ? { ...prev, fromDashboard: false } : null));
+    }
+    if (view === 'alarm_records') {
+      setAlarmNavState(null);
     }
     setCurrentView(view);
   };
@@ -169,7 +177,7 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
         />
       );
       case 'alarms': return <AlarmConfig initialTab="rules" />;
-      case 'alarm_records': return <AlarmDisposalView onNavigate={handleNavigate} />;
+      case 'alarm_records': return <AlarmDisposalView onNavigate={handleNavigate} initialFilterType={alarmNavState?.filterType} />;
       case 'devices': return <DeviceManagement />;
       case 'workface_screen': return (
         <WorkfaceScreenView 

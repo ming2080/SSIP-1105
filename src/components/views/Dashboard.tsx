@@ -66,6 +66,9 @@ import { ViewType } from '@/src/types';
 import { getStoredSystemUsers } from '@/src/data/userManagementData';
 import { Shipyard3DScene, YardCameraPreset } from './Shipyard3DScene';
 import { getShipFloorsForProject } from './shipyard3d/shipyardVessels';
+import { getStoredAlarmRecords, saveStoredAlarmRecords } from '@/src/data/alarmRecordData';
+import { getStoredFences } from '@/src/data/fenceStorage';
+import { getStoredProjects, getEquivalentProjectIds, resolveCanonicalProjectId } from '@/src/data/mockProjects';
 
 // 设备细分类型定义 (对应设备管理列表4分类: 主基站、气体探测器、声光报警器、摄像头)
 export type DeviceCategoryType = 'all' | 'main_station' | 'gas_detector' | 'alarm' | 'camera';
@@ -2393,7 +2396,7 @@ const PROJECT_SPATIAL_DEVICES: Record<string, SpatialDevice[]> = {
 
 interface DashboardProps {
   onExit?: () => void;
-  onNavigate?: (view: ViewType, extra?: { personId?: string; autoPlay?: boolean; fromDashboard?: boolean; projectId?: string; viewScope?: 'yard' | 'project' }) => void;
+  onNavigate?: (view: ViewType, extra?: { personId?: string; autoPlay?: boolean; fromDashboard?: boolean; projectId?: string; viewScope?: 'yard' | 'project'; filterType?: string }) => void;
   initialProjectId?: string;
   initialViewScope?: 'yard' | 'project';
   exhibitionMode?: boolean;
@@ -2541,6 +2544,22 @@ export function Dashboard({
     setScreenSwitchLastInteractAt(Date.now());
   };
 
+  const [liveSyncTick, setLiveSyncTick] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setLiveSyncTick(t => t + 1);
+    window.addEventListener('alarm_records_updated', bump);
+    window.addEventListener('shipyard_alarm_updated', bump);
+    window.addEventListener('shipyard_fences_updated', bump);
+    window.addEventListener('shipyard_projects_updated', bump);
+    return () => {
+      window.removeEventListener('alarm_records_updated', bump);
+      window.removeEventListener('shipyard_alarm_updated', bump);
+      window.removeEventListener('shipyard_fences_updated', bump);
+      window.removeEventListener('shipyard_projects_updated', bump);
+    };
+  }, []);
+
   // 展厅右下角双屏切换栏：无操作 10 秒后自动滑回右下角收起
   useEffect(() => {
     if (!exhibitionMode || !isScreenSwitchOpen) return;
@@ -2616,7 +2635,24 @@ export function Dashboard({
   };
 
   // 获取当前选中的造船项目配置
-  const currentProject = projectListConfig.find(p => p.id === selectedProjectId) || projectListConfig[0];
+  const currentProject = useMemo(() => {
+    const equivIds = new Set(getEquivalentProjectIds(selectedProjectId));
+    const base =
+      projectListConfig.find(p => p.id === selectedProjectId || equivIds.has(p.id)) ||
+      projectListConfig[0];
+    const storedProj = getStoredProjects().find(
+      sp => sp.id === base.id || equivIds.has(sp.id) || resolveCanonicalProjectId(sp.id) === resolveCanonicalProjectId(base.id)
+    );
+    if (!storedProj) return base;
+    return {
+      ...base,
+      name: storedProj.name || base.name,
+      phase: storedProj.phase || base.phase,
+      progress: typeof storedProj.progress === 'number' ? storedProj.progress : base.progress,
+      manager: storedProj.manager || base.manager,
+      dockingArea: storedProj.dockingArea || base.dockingArea,
+    };
+  }, [selectedProjectId, liveSyncTick]);
 
   // 展厅展示模式：无操作超过 5 分钟自动回到厂区首页并复位所有弹窗状态
   useEffect(() => {
@@ -2898,7 +2934,26 @@ export function Dashboard({
   const currentAlarmTrendData = viewScope === 'yard'
     ? yardAlarmTrendData
     : (projectAlarmTrendMap[currentProject.id] || yardAlarmTrendData);
-  const currentAlerts = viewScope === 'yard' ? yardAlerts : currentProject.alerts;
+  const currentAlerts = useMemo(() => {
+    if (viewScope !== 'yard') return currentProject.alerts;
+    const storedRecords = getStoredAlarmRecords();
+    const mappedStored: ActiveAlarmData[] = storedRecords.slice(0, 8).map((rec) => ({
+      id: rec.id,
+      time: (rec.triggerTime || '').slice(11, 16) || '09:00',
+      name: rec.targetPerson || rec.deviceName || rec.areaName,
+      role: rec.personDept || rec.policyType,
+      category: rec.policyType.includes('气') || rec.policyType.includes('烟') ? 'environment' : 'person',
+      categoryLabel: rec.policyType,
+      reason: rec.conditionDesc || rec.policyName,
+      location: rec.areaName,
+      dangerLevel: rec.currentLevel === '高' ? 'high' : rec.currentLevel === '中' ? 'medium' : 'low',
+      deviceLinked: rec.deviceName || rec.deviceCode || '智慧安全感知平台',
+      projectName: rec.projectName || '东南造船厂区全域',
+      status: rec.processStatus === 'closed' || rec.processStatus === 'false_alarm' ? 'resolved' : 'pending',
+    }));
+    const seenIds = new Set(mappedStored.map((a) => a.id));
+    return [...mappedStored, ...yardAlerts.filter((y) => !seenIds.has(y.id))];
+  }, [viewScope, currentProject.alerts, liveSyncTick]);
   const currentDeviceSummary = viewScope === 'yard' ? { total: 512, online: 485, offline: 27, fault: 8 } : currentProject.deviceSummary;
 
   // 动态获取当前设备类型统计 (包含台数与占比)
@@ -2925,7 +2980,9 @@ export function Dashboard({
   const currentTotal = viewScope === 'yard' ? 1284 : currentProject.totalPersonnel;
   const currentOnDuty = viewScope === 'yard' ? 1248 : currentProject.onDutyPersonnel;
   const currentOffDuty = viewScope === 'yard' ? 36 : currentProject.offDutyPersonnel;
-  const currentAlarmCount = viewScope === 'yard' ? 8 : currentProject.alarmPersonnel;
+  const currentAlarmCount = viewScope === 'yard'
+    ? currentAlerts.filter(a => a.status !== 'resolved').length
+    : currentProject.alarmPersonnel;
 
   // 实时告警信息三种数据统计：今日告警数、已处理数、未处理数
   const todayAlertCount = currentAlerts.length;
@@ -2988,10 +3045,30 @@ export function Dashboard({
         ? `${viewScope === 'yard' ? 'w' : 'pm'}-${selectedWorkerDetail.top}_${selectedWorkerDetail.left}`
         : null;
 
-  // 动态获取当前电子围栏
-  const currentFences = viewScope === 'yard'
-    ? YARD_ELECTRONIC_FENCES
-    : (PROJECT_ELECTRONIC_FENCES[currentProject.id] || []);
+  // 动态获取当前电子围栏 (同步电子围栏管理存储中的启用状态与最新限员/违章数据)
+  const currentFences = useMemo(() => {
+    const stored = getStoredFences();
+    const storedById = new Map(stored.map(f => [f.id, f]));
+    const baseList = viewScope === 'yard'
+      ? YARD_ELECTRONIC_FENCES
+      : (PROJECT_ELECTRONIC_FENCES[currentProject.id] || []);
+
+    return baseList
+      .filter((f) => {
+        const match = storedById.get(f.id);
+        return !match || match.status === 'active';
+      })
+      .map((f) => {
+        const match = storedById.get(f.id);
+        if (!match) return f;
+        return {
+          ...f,
+          name: match.name || f.name,
+          dangerLevel: match.dangerLevel || f.dangerLevel,
+          todayViolations: typeof match.todayViolations === 'number' ? match.todayViolations : f.todayViolations,
+        };
+      });
+  }, [viewScope, currentProject.id, liveSyncTick]);
 
   const isFullscreenLayout = isBrowserFullscreen || exhibitionMode;
 
@@ -3819,7 +3896,18 @@ export function Dashboard({
 
                 <button
                   onClick={() => {
-                    setAlarmNoticeToast(`告警【${activeAlarmModalData.reason}】已确认处置并归档解除。`);
+                    const stored = getStoredAlarmRecords();
+                    const matched = stored.some(r => r.id === activeAlarmModalData.id);
+                    if (matched) {
+                      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
+                      const updated = stored.map(r =>
+                        r.id === activeAlarmModalData.id
+                          ? { ...r, processStatus: 'closed' as const, isRealtime: false, handler: '驾驶舱值班指挥员', correctiveActions: '已在三维驾驶舱确认处置并归档解除', closedTime: r.closedTime || nowStr }
+                          : r
+                      );
+                      saveStoredAlarmRecords(updated);
+                    }
+                    setAlarmNoticeToast(`告警【${activeAlarmModalData.reason}】已确认处置并同步归档。`);
                     setActiveAlarmModalData(null);
                     setTimeout(() => setAlarmNoticeToast(null), 3500);
                   }}
@@ -3828,6 +3916,92 @@ export function Dashboard({
                   <CheckCircle2 className="w-4 h-4" />
                   <span>确认并清除告警</span>
                 </button>
+
+                {!exhibitionMode && onNavigate && (
+                  <button
+                    onClick={() => {
+                      const stored = getStoredAlarmRecords();
+                      const cleanName = activeAlarmModalData.name || '';
+                      const matchedRec = stored.find(
+                        (r) =>
+                          r.id === activeAlarmModalData.id ||
+                          r.targetPerson === cleanName ||
+                          r.deviceName === cleanName ||
+                          r.deviceCode === cleanName ||
+                          r.policyName === activeAlarmModalData.reason
+                      );
+                      const targetFilterId = matchedRec ? matchedRec.id : activeAlarmModalData.id;
+                      if (!matchedRec) {
+                        const now = new Date();
+                        const dateStr = now.toISOString().slice(0, 10);
+                        const triggerTime = `${dateStr} ${activeAlarmModalData.time || '10:00'}:00`;
+                        const mappedLevel = (activeAlarmModalData.dangerLevel === 'high' ? '高' : activeAlarmModalData.dangerLevel === 'medium' ? '中' : '低') as '高' | '中' | '低';
+                        const syncedRecord = {
+                          id: activeAlarmModalData.id,
+                          policyId: 9001,
+                          policyName: activeAlarmModalData.reason,
+                          policyType: activeAlarmModalData.categoryLabel || (activeAlarmModalData.category === 'environment' ? '气体告警' : '人员违规'),
+                          policyVersion: 'V1',
+                          projectName: activeAlarmModalData.projectName || (viewScope === 'yard' ? '厂区范围内' : currentProject.name),
+                          projectType: viewScope === 'yard' ? ('none' as const) : ('shipbuilding' as const),
+                          areaType: '作业面',
+                          areaName: activeAlarmModalData.location,
+                          areaConditions: [{ type: '作业面', relation: '包含', target: activeAlarmModalData.location }],
+                          targetPerson: activeAlarmModalData.category === 'person' ? cleanName : '-',
+                          personId: activeAlarmModalData.workerId || 'DASH-SYS',
+                          personRole: activeAlarmModalData.role || '现场作业人员',
+                          personDept: activeAlarmModalData.role || '现场作业组',
+                          personConditions: [{ scope: '全部人员', relation: '属于', target: '全厂人员' }],
+                          deviceName: activeAlarmModalData.deviceLinked || cleanName,
+                          deviceCode: activeAlarmModalData.category === 'environment' ? cleanName : undefined,
+                          deviceType: activeAlarmModalData.category === 'environment' ? '在线物联网传感探头' : '智能安全定位终端',
+                          conditionDesc: activeAlarmModalData.gasReading || activeAlarmModalData.reason,
+                          currentValue: activeAlarmModalData.gasReading || '超限告警',
+                          thresholdValue: '安全基准上限',
+                          initialLevel: mappedLevel,
+                          currentLevel: mappedLevel,
+                          currentNotifyTarget: '车间安全主任-林峰',
+                          upgradeStatus: 'normal' as const,
+                          upgradeCountdownSeconds: 300,
+                          upgradePlans: [
+                            { level: mappedLevel, target: '当班安全员', countdown: '5分钟', status: 'active' as const, triggeredAt: triggerTime },
+                          ],
+                          notifyWays: ['声光报警通知', '发送短信通知'],
+                          soundLightStatus: 'active' as const,
+                          smsNoticeCount: 1,
+                          repeatInterval: '重复告警' as const,
+                          effectivePeriod: '永久' as const,
+                          triggerTime,
+                          durationStr: '刚刚触发',
+                          processStatus: activeAlarmModalData.status === 'resolved' ? ('closed' as const) : ('pending' as const),
+                          isRealtime: activeAlarmModalData.status !== 'resolved',
+                          handler: activeAlarmModalData.status === 'resolved' ? '驾驶舱已归档' : '待安全员接单签收',
+                          workflowLogs: [
+                            {
+                              id: 'step-dash-1',
+                              stepName: '驾驶舱实时监测同步',
+                              operator: '智慧船厂三维监控平台',
+                              role: '自动监测联动',
+                              department: '安全监测中心',
+                              time: triggerTime,
+                              action: activeAlarmModalData.reason,
+                              comment: activeAlarmModalData.gasReading || '由三维驾驶舱同步至告警处置台账',
+                              status: 'completed' as const,
+                            },
+                          ],
+                        };
+                        saveStoredAlarmRecords([syncedRecord, ...stored]);
+                      }
+                      setActiveAlarmModalData(null);
+                      onNavigate('alarm_records', { filterType: targetFilterId || 'pending' });
+                    }}
+                    className="px-3 py-2 rounded-xl bg-blue-600/30 hover:bg-blue-600/50 border border-blue-400 text-xs font-bold text-blue-200 transition-all cursor-pointer flex items-center justify-center gap-1 shrink-0"
+                    title="跳转到告警处置台账查看完整工单详情"
+                  >
+                    <span>处置详情</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
 
             </div>
@@ -3867,13 +4041,27 @@ export function Dashboard({
                   </div>
                 </div>
 
-                <button
-                  onClick={() => setIsAlarmListModalOpen(false)}
-                  className="text-slate-400 hover:text-white p-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-                  title="关闭弹窗"
-                >
-                  <X className="w-6 h-6" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  {!exhibitionMode && onNavigate && (
+                    <button
+                      onClick={() => {
+                        setIsAlarmListModalOpen(false);
+                        onNavigate('alarm_records', { filterType: 'pending' });
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-blue-600/30 hover:bg-blue-600/50 border border-blue-400 text-xs font-bold text-blue-100 transition-all cursor-pointer flex items-center gap-1.5"
+                    >
+                      <span>前往告警处置中心</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setIsAlarmListModalOpen(false)}
+                    className="text-slate-400 hover:text-white p-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                    title="关闭弹窗"
+                  >
+                    <X className="w-6 h-6" />
+                  </button>
+                </div>
               </div>
 
               {/* 2. 统计卡片条 */}

@@ -20,9 +20,9 @@ import {
   build3DFencesGroup,
   build3DWorkersGroup,
   Device3DSpec,
+  getLiveYard3DFences,
   getProject3DFences,
   Worker3DSpec,
-  YARD_3D_FENCES,
 } from './shipyard3d/shipyardOverlays3d';
 import {
   mapPersonnelPointToYard3D,
@@ -591,6 +591,14 @@ export function PersonnelTracking3DScene({
     cameraTweenRef.current.active = true;
   }, [mapViewMode, cameraPreset, presetVersion]);
 
+  const [fenceSyncVersion, setFenceSyncVersion] = useState(0);
+
+  useEffect(() => {
+    const handleFenceSync = () => setFenceSyncVersion((v) => v + 1);
+    window.addEventListener('shipyard_fences_updated', handleFenceSync);
+    return () => window.removeEventListener('shipyard_fences_updated', handleFenceSync);
+  }, []);
+
   // 4. Rebuild Fences, Basestations & Workers 3D Beacons
   useEffect(() => {
     const scene = sceneRef.current;
@@ -607,7 +615,7 @@ export function PersonnelTracking3DScene({
     const grp = new THREE.Group();
 
     if (showFences) {
-      const fences = mapViewMode === 'shipyard' ? YARD_3D_FENCES : getProject3DFences(projectId);
+      const fences = mapViewMode === 'shipyard' ? getLiveYard3DFences() : getProject3DFences(projectId);
       const { group: fg, pulseMaterials } = build3DFencesGroup(fences);
       grp.add(fg);
       fencePulseMatsRef.current = pulseMaterials;
@@ -638,7 +646,7 @@ export function PersonnelTracking3DScene({
 
     scene.add(grp);
     overlayGroupRef.current = grp;
-  }, [mapViewMode, projectId, showFences, showBasestations, showWorkerAvatars, workerPins, showTrajectoryPath]);
+  }, [mapViewMode, projectId, showFences, showBasestations, showWorkerAvatars, workerPins, showTrajectoryPath, fenceSyncVersion]);
 
   // 5. Rebuild 3D Trajectory Ribbon, Waypoint Pillars, Obstacle Crossings & Animated Walker
   useEffect(() => {

@@ -243,11 +243,19 @@ export function OvertimeManagement({ onChangeView }: OvertimeManagementProps) {
         <div className="flex items-center gap-2.5">
           {onChangeView && (
             <button
-              onClick={() => onChangeView('alarms')}
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('navigate_view', {
+                  detail: {
+                    view: 'alarm_records',
+                    filterType: stats.absentAlertCount > 0 ? '安全员' : 'pending'
+                  }
+                }));
+              }}
               className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+              title="查看并处置加班安全员脱岗同步告警记录"
             >
               <BellRing className="w-3.5 h-3.5 text-rose-500" />
-              <span>进入告警中心</span>
+              <span>前往告警处置</span>
             </button>
           )}
 
@@ -267,7 +275,14 @@ export function OvertimeManagement({ onChangeView }: OvertimeManagementProps) {
       {activeTab === 'daily_report' ? (
         <OvertimeDailyReportView 
           onNavigateToTracking={(personName) => {
-            if (onChangeView) onChangeView('personnel');
+            window.dispatchEvent(new CustomEvent('navigate_view', {
+              detail: {
+                view: 'personnel_track',
+                personId: personName,
+                autoPlay: true,
+                fromDashboard: false
+              }
+            }));
           }} 
         />
       ) : activeTab === 'monthly_report' ? (

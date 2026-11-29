@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { getStoredFences, fencePointsToWorld3D } from '@/src/data/fenceStorage';
+import { getEquivalentProjectIds, resolveCanonicalProjectId } from '@/src/data/mockProjects';
 
 export interface Spatial3DAnchor {
   id: string;
@@ -98,18 +100,72 @@ export const YARD_3D_FENCES: Fence3DSpec[] = [
 ];
 
 /**
- * Project-mode 3D electronic fences placed directly on the inspected vessel deck.
+ * Live yard 3D electronic fences synchronized with fenceStorage (active toggle + custom created fences).
+ */
+export function getLiveYard3DFences(): Fence3DSpec[] {
+  const storedYard = getStoredFences().filter(
+    (f) => f.scopeType === 'yard' || !f.projectId || f.projectId === 'yard'
+  );
+  if (storedYard.length === 0) return YARD_3D_FENCES;
+
+  const canonicalById = new Map(YARD_3D_FENCES.map((f) => [f.id, f]));
+  const result: Fence3DSpec[] = [];
+
+  storedYard.forEach((f) => {
+    if (f.status !== 'active') return;
+    const base = canonicalById.get(f.id);
+    if (base) {
+      result.push({
+        ...base,
+        color: f.color || base.color,
+      });
+    } else {
+      result.push({
+        id: f.id,
+        color: f.color || '#06b6d4',
+        yBase: 0.65,
+        height: 5.5,
+        points: fencePointsToWorld3D(f.points, 'yard'),
+      });
+    }
+  });
+
+  return result;
+}
+
+/**
+ * Project-mode 3D electronic fences placed directly on the inspected vessel deck,
+ * synchronized with fenceStorage.
  */
 export function getProject3DFences(projectId: string): Fence3DSpec[] {
+  const equivIds = new Set(getEquivalentProjectIds(projectId));
+  const canonId = resolveCanonicalProjectId(projectId);
   const colorMap: Record<string, [string, string]> = {
     'PRJ-2026-LNG01': ['#06b6d4', '#ef4444'],
+    'PRJ-2026-BOX12': ['#f59e0b', '#00e5ff'],
     'PRJ-2026-CTN02': ['#f59e0b', '#00e5ff'],
+    'PRJ-2026-TANK02': ['#ef4444', '#f59e0b'],
     'PRJ-2026-VLCC03': ['#ef4444', '#f59e0b'],
     'PRJ-2026-BULK04': ['#f59e0b', '#10b981'],
     'PRJ-2026-PCTC05': ['#f59e0b', '#06b6d4'],
     'PRJ-2026-WIND06': ['#a855f7', '#00e5ff'],
   };
-  const [c1, c2] = colorMap[projectId] || ['#06b6d4', '#ef4444'];
+  const [c1, c2] = colorMap[canonId] || colorMap[projectId] || ['#06b6d4', '#ef4444'];
+
+  const storedProjectFences = getStoredFences().filter(
+    (f) => f.scopeType === 'project' && f.status === 'active' && f.projectId && equivIds.has(f.projectId)
+  );
+
+  if (storedProjectFences.length > 0) {
+    return storedProjectFences.map((f, idx) => ({
+      id: f.id,
+      color: f.color || (idx % 2 === 0 ? c1 : c2),
+      yBase: f.modelLevel === 'bottom' ? 2.2 : f.modelLevel === 'engine' ? 2.8 : 4.5,
+      height: 4.0,
+      points: fencePointsToWorld3D(f.points, 'vessel'),
+    }));
+  }
+
   return [
     {
       id: `${projectId}-FENCE-1`,

@@ -46,7 +46,7 @@ import {
   SOUTHEAST_SHIPYARD_ZONES,
   WorkfaceBelongingType
 } from '@/src/data/workfaceData';
-import { MOCK_PROJECTS } from '@/src/data/mockProjects';
+import { getStoredProjects } from '@/src/data/mockProjects';
 import { MODEL_LAYER_OPTIONS } from '@/src/components/views/DeviceManagement';
 import { WorkfaceFormModal } from './WorkfaceFormModal';
 import { WorkfaceDetailModal } from './WorkfaceDetailModal';
@@ -75,6 +75,18 @@ export const getNormalizedStatus = (status: string): '允许作业' | '禁止进
 export function WorkfaceManagement({ onNavigateToTracking, onNavigateToMonitor, onNavigateToScreen }: WorkfaceManagementProps) {
   // 数据列表
   const [workfaces, setWorkfaces] = useState<WorkfaceRecord[]>(() => getStoredWorkfaces());
+  const [liveProjects, setLiveProjects] = useState(() => getStoredProjects());
+
+  React.useEffect(() => {
+    const syncWorkfaces = () => setWorkfaces(getStoredWorkfaces());
+    const syncProjects = () => setLiveProjects(getStoredProjects());
+    window.addEventListener('workfaces_updated', syncWorkfaces);
+    window.addEventListener('shipyard_projects_updated', syncProjects);
+    return () => {
+      window.removeEventListener('workfaces_updated', syncWorkfaces);
+      window.removeEventListener('shipyard_projects_updated', syncProjects);
+    };
+  }, []);
   
   // 选中的作业面 (批量操作)
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -511,7 +523,7 @@ export function WorkfaceManagement({ onNavigateToTracking, onNavigateToMonitor, 
                   className="px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-500"
                 >
                   <option value="ALL">全部关联船模</option>
-                  {MOCK_PROJECTS.map(p => (
+                  {liveProjects.map(p => (
                     <option key={p.id} value={p.id}>{p.name}</option>
                   ))}
                 </select>

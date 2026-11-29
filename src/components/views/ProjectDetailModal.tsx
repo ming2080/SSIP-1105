@@ -150,13 +150,27 @@ export function ProjectDetailModal({
     });
   }, [selectedPerson, startTimeFilter, endTimeFilter]);
 
-  // 跳转至人员定位页面播放轨迹
+  // 跳转至人员轨迹页面播放轨迹
   const handlePlayTrajectoryInPage = (personId: string) => {
     window.dispatchEvent(new CustomEvent('navigate_view', {
       detail: {
-        view: 'personnel',
+        view: 'personnel_track',
         personId: personId,
-        autoPlay: true
+        autoPlay: true,
+        fromDashboard: false
+      }
+    }));
+    onClose();
+  };
+
+  // 跳转至三维驾驶舱查看该项目数字孪生
+  const handleOpenProjectInDashboard = () => {
+    if (!project?.id) return;
+    window.dispatchEvent(new CustomEvent('navigate_view', {
+      detail: {
+        view: 'dashboard',
+        projectId: project.id,
+        viewScope: 'project'
       }
     }));
     onClose();
@@ -271,6 +285,14 @@ export function ProjectDetailModal({
           </div>
           
           <div className="flex items-center gap-2">
+            <button
+              onClick={handleOpenProjectInDashboard}
+              className="text-xs font-semibold text-cyan-700 bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 px-3 py-1.5 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
+              title="切换至驾驶舱并定位到该项目三维船体视角"
+            >
+              <Compass className="w-3.5 h-3.5" />
+              3D 孪生驾驶舱
+            </button>
             <button 
               onClick={() => {
                 onClose();

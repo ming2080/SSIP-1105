@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   ShieldAlert, 
   Plus, 
@@ -30,6 +30,8 @@ import {
 } from 'lucide-react';
 import { CreateFenceModal, FenceData, FENCE_MODEL_LAYER_OPTIONS } from './CreateFenceModal';
 import { getStoredFences, saveStoredFences } from '@/src/data/fenceStorage';
+import { getStoredProjects, getEquivalentProjectIds } from '@/src/data/mockProjects';
+import { getProjectShipThumbnail } from './ProjectManagement';
 
 // 导入船模背景图
 import lngModelBg from '@/src/assets/images/lng_ship_model_1787972569670.jpg';
@@ -48,15 +50,27 @@ interface ProjectConfig {
   bgImage: string;
 }
 
-const PROJECTS_CONFIG: ProjectConfig[] = [
-  { id: 'yard', name: '东南造船厂 (厂区全景)', code: 'YARD-01', shipType: '厂区全貌', phase: '全区通览', progress: 100, bgImage: '/assets/shipyard_wide_bg.jpg' },
-  { id: 'PRJ-2026-LNG01', name: '17.4万m³ 薄膜型大型LNG船', code: 'HULL-LNG-174', shipType: 'LNG船', phase: '合拢焊接', progress: 45, bgImage: lngModelBg },
-  { id: 'PRJ-2026-CTN02', name: '24000TEU 超大型集装箱船', code: 'HULL-CTN-240', shipType: '集装箱船', phase: '系泊试验', progress: 85, bgImage: containerModelBg },
-  { id: 'PRJ-2026-VLCC03', name: '30万吨级 超大型原油船(VLCC)', code: 'HULL-VLCC-300', shipType: '原油船', phase: '密闭涂装', progress: 60, bgImage: tankerModelBg },
-  { id: 'PRJ-2026-BULK04', name: '8.2万吨 卡姆萨尔型散货船', code: 'HULL-BULK-082', shipType: '散货船', phase: '分段搭载', progress: 30, bgImage: bulkModelBg },
-];
+const YARD_PROJECT_ITEM: ProjectConfig = {
+  id: 'yard',
+  name: '东南造船厂 (厂区全景)',
+  code: 'YARD-01',
+  shipType: '厂区全貌',
+  phase: '全区通览',
+  progress: 100,
+  bgImage: '/assets/shipyard_wide_bg.jpg',
+};
 
-const SHIP_PROJECTS = PROJECTS_CONFIG.filter(p => p.id !== 'yard');
+function buildLiveShipProjects(): ProjectConfig[] {
+  return getStoredProjects().map((p) => ({
+    id: p.id,
+    name: p.name,
+    code: p.shipCode || p.id,
+    shipType: p.shipType || '船舶工程',
+    phase: p.phase || '建造中',
+    progress: p.progress ?? 0,
+    bgImage: getProjectShipThumbnail(p),
+  }));
+}
 
 // 实时越界告警流水模拟数据
 interface ViolationAlert {
@@ -104,10 +118,11 @@ const INITIAL_ALERTS: ViolationAlert[] = [
 ];
 
 export function ElectronicFence() {
+  const [shipProjects, setShipProjects] = useState<ProjectConfig[]>(() => buildLiveShipProjects());
   // 当前视图模式 ('yard' 厂区全景 vs 'project' 造船项目)
   const [mapViewMode, setMapViewMode] = useState<'yard' | 'project'>('yard');
   // 当前选中的造船项目ID (默认第一个造船项目)
-  const [selectedProjectId, setSelectedProjectId] = useState<string>(SHIP_PROJECTS[0].id);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(() => buildLiveShipProjects()[0]?.id || 'PRJ-2026-LNG01');
   const [isProjectDropdownOpen, setIsProjectDropdownOpen] = useState(false);
   
   // 🎯 造船项目二级分层选择状态 ('all' | 'deck' | 'middle' | 'bottom' | 'engine' | 'bridge')
@@ -115,6 +130,25 @@ export function ElectronicFence() {
   const [isLayerDropdownOpen, setIsLayerDropdownOpen] = useState(false);
 
   const [fences, setFences] = useState<FenceData[]>(() => getStoredFences());
+
+  useEffect(() => {
+    const syncFences = (e: any) => {
+      if (e.detail?.fences) {
+        setFences(e.detail.fences);
+      } else {
+        setFences(getStoredFences());
+      }
+    };
+    const syncProjects = () => {
+      setShipProjects(buildLiveShipProjects());
+    };
+    window.addEventListener('shipyard_fences_updated', syncFences);
+    window.addEventListener('shipyard_projects_updated', syncProjects);
+    return () => {
+      window.removeEventListener('shipyard_fences_updated', syncFences);
+      window.removeEventListener('shipyard_projects_updated', syncProjects);
+    };
+  }, []);
   const [selectedFenceId, setSelectedFenceId] = useState<string | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [searchKeyword, setSearchKeyword] = useState('');
@@ -129,16 +163,19 @@ export function ElectronicFence() {
   const [tempDrawingConfig, setTempDrawingConfig] = useState<Partial<FenceData> | null>(null);
 
   // 获取当前生效项目/全景配置
-  const currentProject = mapViewMode === 'yard' 
-    ? (PROJECTS_CONFIG.find(p => p.id === 'yard') || PROJECTS_CONFIG[0])
-    : (PROJECTS_CONFIG.find(p => p.id === selectedProjectId) || SHIP_PROJECTS[0]);
+  const currentProject = useMemo(() => {
+    if (mapViewMode === 'yard') return YARD_PROJECT_ITEM;
+    const equivIds = new Set(getEquivalentProjectIds(selectedProjectId));
+    return shipProjects.find(p => equivIds.has(p.id)) || shipProjects[0] || YARD_PROJECT_ITEM;
+  }, [mapViewMode, selectedProjectId, shipProjects]);
 
   // 当前视图对应的围栏列表 (如果在厂区视图则展示所有厂区围栏，如果在项目视图则展示该造船项目及其分层专属围栏)
   const currentViewFences = fences.filter(f => {
     if (mapViewMode === 'yard') {
       return f.scopeType === 'yard' || !f.projectId || f.projectId === 'yard';
     }
-    const matchesProject = f.projectId === currentProject.id || (f.scopeType === 'project' && f.projectId === currentProject.id);
+    const equivIds = new Set(getEquivalentProjectIds(currentProject.id));
+    const matchesProject = !!(f.projectId && equivIds.has(f.projectId));
     const matchesLayer = selectedModelLevel === 'all' || !f.modelLevel || f.modelLevel === selectedModelLevel;
     return matchesProject && matchesLayer;
   });
@@ -537,8 +574,8 @@ export function ElectronicFence() {
                 onClick={() => {
                   setMapViewMode('project');
                   // 只有当选择造船项目时才显示项目选择，默认切换为第一个项目
-                  if (!selectedProjectId || selectedProjectId === 'yard') {
-                    setSelectedProjectId(SHIP_PROJECTS[0].id);
+                  if ((!selectedProjectId || selectedProjectId === 'yard') && shipProjects[0]) {
+                    setSelectedProjectId(shipProjects[0].id);
                   }
                   setSelectedFenceId(null);
                 }}
@@ -583,10 +620,10 @@ export function ElectronicFence() {
                     >
                       <div className="text-[10px] font-bold text-[#8ab4f8] px-2.5 py-1 border-b border-blue-900/60 mb-1 flex items-center justify-between">
                         <span>选择在建造船项目模型</span>
-                        <span className="font-mono text-cyan-400">共 {SHIP_PROJECTS.length} 个项目</span>
+                        <span className="font-mono text-cyan-400">共 {shipProjects.length} 个项目</span>
                       </div>
                       <div className="space-y-1 max-h-64 overflow-y-auto pr-1">
-                        {SHIP_PROJECTS.map((proj) => {
+                        {shipProjects.map((proj) => {
                           const isCurrentActive = proj.id === currentProject.id;
                           return (
                             <div

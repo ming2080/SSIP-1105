@@ -72,22 +72,29 @@ export function getProjectAssociation(record: AlarmEventRecord): {
 interface AlarmLiveAndHistoryViewProps {
   onViewRulePolicy?: (policyName: string, versionId: string) => void;
   rules?: AlarmRuleItem[];
+  initialFilterType?: string;
   onNavigateToAnalytics?: () => void;
 }
 
-export function AlarmLiveAndHistoryView({ onViewRulePolicy }: AlarmLiveAndHistoryViewProps) {
+export function AlarmLiveAndHistoryView({ onViewRulePolicy, initialFilterType }: AlarmLiveAndHistoryViewProps) {
   // 数据集状态
   const [records, setRecords] = useState<AlarmEventRecord[]>(() => getStoredAlarmRecords());
 
-  // 监听广播联动更新
+  // 监听广播联动更新 (PC处置、移动端H5处置、加班告警同步均统一接收)
   useEffect(() => {
     const handleAlarmUpdate = (e: any) => {
       if (e.detail?.records) {
         setRecords(e.detail.records);
+      } else {
+        setRecords(getStoredAlarmRecords());
       }
     };
     window.addEventListener('alarm_records_updated', handleAlarmUpdate);
-    return () => window.removeEventListener('alarm_records_updated', handleAlarmUpdate);
+    window.addEventListener('shipyard_alarm_updated', handleAlarmUpdate);
+    return () => {
+      window.removeEventListener('alarm_records_updated', handleAlarmUpdate);
+      window.removeEventListener('shipyard_alarm_updated', handleAlarmUpdate);
+    };
   }, []);
 
   // 弹窗状态
@@ -104,6 +111,19 @@ export function AlarmLiveAndHistoryView({ onViewRulePolicy }: AlarmLiveAndHistor
   const [filterProjectAssoc, setFilterProjectAssoc] = useState<'' | 'shipbuilding' | 'none'>('');
   const [filterDeviceType, setFilterDeviceType] = useState('');
   const [filterDept, setFilterDept] = useState('');
+
+  // 接收来自告警分析/驾驶舱/加班管理的联动筛选参数
+  useEffect(() => {
+    if (!initialFilterType) return;
+    if (initialFilterType === 'pending' || initialFilterType === 'closed' || initialFilterType === 'all') {
+      setActiveStatusTab(initialFilterType);
+      setSearchKeyword('');
+    } else if (initialFilterType === 'person' || initialFilterType === 'environment') {
+      setFilterCategory(initialFilterType);
+    } else {
+      setSearchKeyword(initialFilterType);
+    }
+  }, [initialFilterType]);
 
   // 动态提取全部设备类型 (按环境检测及设备类型聚合)
   const deviceTypeList = useMemo(() => {
@@ -173,9 +193,11 @@ export function AlarmLiveAndHistoryView({ onViewRulePolicy }: AlarmLiveAndHistor
     // 关联项目判定
     const projAssoc = getProjectAssociation(record);
 
-    // 关键词搜索 (支持策略名、人员、所属班组、设备名、设备编号、设备类型、项目名、发生区域)
+    // 关键词搜索 (支持记录ID、策略名、策略类型、人员、所属班组、设备名、设备编号、设备类型、项目名、发生区域)
     const matchesKeyword = !searchKeyword.trim() || 
+      record.id.toLowerCase().includes(searchKeyword.toLowerCase()) ||
       record.policyName.toLowerCase().includes(searchKeyword.toLowerCase()) ||
+      record.policyType.toLowerCase().includes(searchKeyword.toLowerCase()) ||
       projAssoc.label.toLowerCase().includes(searchKeyword.toLowerCase()) ||
       projAssoc.projectName.toLowerCase().includes(searchKeyword.toLowerCase()) ||
       (record.targetPerson && record.targetPerson.toLowerCase().includes(searchKeyword.toLowerCase())) ||
@@ -220,7 +242,7 @@ export function AlarmLiveAndHistoryView({ onViewRulePolicy }: AlarmLiveAndHistor
     setActiveStatusTab('all');
   };
 
-  // 提交简单处理
+  // 提交简单处理 (同步持久化并广播至移动端H5/告警分析/驾驶舱/加班联动)
   const handleProcessSubmit = (
     recordId: string, 
     newStatus: 'closed' | 'false_alarm' | 'pending', 
@@ -229,20 +251,24 @@ export function AlarmLiveAndHistoryView({ onViewRulePolicy }: AlarmLiveAndHistor
     attachments?: AlarmAttachment[]
   ) => {
     const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
-    setRecords(prev => prev.map(rec => {
-      if (rec.id === recordId) {
-        return {
-          ...rec,
-          processStatus: newStatus,
-          isRealtime: newStatus === 'pending',
-          handler: handler,
-          correctiveActions: notes,
-          closedTime: newStatus === 'closed' ? (rec.closedTime || nowStr) : rec.closedTime,
-          attachments: attachments || rec.attachments
-        };
-      }
-      return rec;
-    }));
+    setRecords(prev => {
+      const updated = prev.map(rec => {
+        if (rec.id === recordId) {
+          return {
+            ...rec,
+            processStatus: newStatus,
+            isRealtime: newStatus === 'pending',
+            handler: handler,
+            correctiveActions: notes,
+            closedTime: newStatus === 'closed' || newStatus === 'false_alarm' ? (rec.closedTime || nowStr) : rec.closedTime,
+            attachments: attachments || rec.attachments
+          };
+        }
+        return rec;
+      });
+      saveStoredAlarmRecords(updated);
+      return updated;
+    });
 
     // 若当前正在查看详情弹窗，同步更新详情对象
     setSelectedRecordForDetail(prev => {

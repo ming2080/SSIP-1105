@@ -217,7 +217,7 @@ export interface CreatedProjectData {
   name: string;
   shipType: string;
   shipCode: string;
-  status: 'planning' | 'in_progress' | 'completed' | 'suspended';
+  status: 'planning' | 'in_progress' | 'completed' | 'suspended' | 'temporary_departure';
   progress: number;
   startDate: string;
   endDate: string;

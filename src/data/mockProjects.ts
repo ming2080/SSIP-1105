@@ -142,3 +142,55 @@ export const MOCK_PROJECTS: CreatedProjectData[] = [
     }
   }
 ];
+
+const PROJECTS_STORAGE_KEY = 'shipyard_projects_v1';
+
+const PROJECT_ID_ALIAS_MAP: Record<string, string> = {
+  'PRJ-2026-CTN02': 'PRJ-2026-BOX12',
+  'PRJ-2026-BOX02': 'PRJ-2026-BOX12',
+  'PRJ-2026-VLCC03': 'PRJ-2026-TANK02',
+  'PRJ-2026-TANK03': 'PRJ-2026-TANK02',
+};
+
+export function resolveCanonicalProjectId(projectId?: string): string {
+  if (!projectId) return '';
+  return PROJECT_ID_ALIAS_MAP[projectId] || projectId;
+}
+
+export function getEquivalentProjectIds(projectId?: string): string[] {
+  if (!projectId) return [];
+  const canonical = resolveCanonicalProjectId(projectId);
+  const aliases = Object.entries(PROJECT_ID_ALIAS_MAP)
+    .filter(([, target]) => target === canonical)
+    .map(([alias]) => alias);
+  return Array.from(new Set([projectId, canonical, ...aliases]));
+}
+
+export function getStoredProjects(): CreatedProjectData[] {
+  try {
+    const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    }
+  } catch (e) {
+    console.warn('Failed to parse stored projects', e);
+  }
+  try {
+    localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(MOCK_PROJECTS));
+  } catch {
+    // ignore
+  }
+  return MOCK_PROJECTS;
+}
+
+export function saveStoredProjects(projects: CreatedProjectData[]): void {
+  try {
+    localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
+    window.dispatchEvent(new CustomEvent('shipyard_projects_updated', { detail: { projects } }));
+  } catch (e) {
+    console.error('Failed to save stored projects', e);
+  }
+}
