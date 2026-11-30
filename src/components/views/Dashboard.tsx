@@ -2405,6 +2405,7 @@ interface DashboardProps {
   onExhibitionSwitchWorkface?: () => void;
   currentUser?: { username: string; role: string; name: string };
   onExhibitionLogout?: () => void;
+  onLogout?: () => void;
 }
 
 export function Dashboard({
@@ -2416,7 +2417,8 @@ export function Dashboard({
   resetHomeSignal = 0,
   onExhibitionSwitchWorkface,
   currentUser,
-  onExhibitionLogout
+  onExhibitionLogout,
+  onLogout
 }: DashboardProps) {
   // 核心视图切换状态：'yard' (厂区) | 'project' (造船项目)
   const [viewScope, setViewScope] = useState<'yard' | 'project'>(initialViewScope || (initialProjectId ? 'project' : 'yard'));
@@ -2540,6 +2542,10 @@ export function Dashboard({
   const [exitAuthError, setExitAuthError] = useState<string | null>(null);
   const exhibitionUserMenuRef = useRef<HTMLDivElement>(null);
 
+  // 普通模式（非展厅大屏）：右上角账号下拉注销菜单状态
+  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
   const [isScreenSwitchOpen, setIsScreenSwitchOpen] = useState(false);
   const [screenSwitchLastInteractAt, setScreenSwitchLastInteractAt] = useState<number>(0);
 
@@ -2601,6 +2607,44 @@ export function Dashboard({
       window.removeEventListener('keydown', handleEsc);
     };
   }, [exhibitionMode, isExitAuthOpen]);
+
+  // 普通模式：点击外部或按 ESC 关闭右上角账号下拉菜单
+  useEffect(() => {
+    if (exhibitionMode || !isUserMenuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setIsUserMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsUserMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [exhibitionMode, isUserMenuOpen]);
+
+  // 普通模式：注销退出登录至登录页
+  const handleNormalLogout = () => {
+    setIsUserMenuOpen(false);
+    try {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => { });
+      }
+    } catch {
+      // ignore
+    }
+    if (onLogout) {
+      onLogout();
+    } else {
+      window.dispatchEvent(new CustomEvent('app_logout'));
+    }
+  };
 
   // 展厅展示模式：验证当前登录账号密码后退出至登录页
   const handleVerifyAndLogout = (e?: React.FormEvent) => {
@@ -4884,12 +4928,65 @@ export function Dashboard({
                 {isPanelsVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
               </button>
 
-              {/* 管理员标识 */}
-              <div className="flex items-center gap-1.5 text-xs text-[#e2f1ff] border border-[#1f4a7c] bg-[#0b2447]/70 px-2.5 py-1 rounded-full whitespace-nowrap shrink-0">
-                <div className="w-4 h-4 rounded-full bg-[#103a68] flex items-center justify-center border border-[#00d2ff] shrink-0">
-                  <User className="w-2.5 h-2.5 text-[#00d2ff]" />
-                </div>
-                <span className="tracking-wide whitespace-nowrap font-medium">管理员</span>
+              {/* 管理员账号与注销菜单 */}
+              <div className="relative shrink-0" ref={userMenuRef}>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsProjectDropdownOpen(false);
+                    setIsFloorDropdownOpen(false);
+                    setIsUserMenuOpen(prev => !prev);
+                  }}
+                  className={`flex items-center gap-1.5 text-xs text-[#e2f1ff] border px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 cursor-pointer transition-all active:scale-95 ${isUserMenuOpen
+                    ? 'border-[#00d2ff] bg-[#103a68] shadow-[0_0_14px_rgba(0,210,255,0.45)]'
+                    : 'border-[#1f4a7c] bg-[#0b2447]/70 hover:border-[#00d2ff]/80 hover:bg-[#0f3466]/90'
+                    }`}
+                  title="点击查看当前账号或注销退出"
+                >
+                  <div className="w-4 h-4 rounded-full bg-[#103a68] flex items-center justify-center border border-[#00d2ff] shrink-0">
+                    <User className="w-2.5 h-2.5 text-[#00d2ff]" />
+                  </div>
+                  <span className="tracking-wide whitespace-nowrap font-medium">
+                    {currentUser?.name?.split(' ')[0] || currentUser?.username || '管理员'}
+                  </span>
+                  <ChevronDown
+                    className={`w-3 h-3 text-[#00d2ff]/80 transition-transform duration-200 ${isUserMenuOpen ? 'rotate-180' : ''
+                      }`}
+                  />
+                </button>
+
+                {isUserMenuOpen && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute right-0 top-full mt-2 w-56 z-50 bg-[#061833]/96 backdrop-blur-xl border border-[#00d2ff]/70 rounded-2xl shadow-[0_14px_36px_rgba(0,0,0,0.88),0_0_24px_rgba(0,210,255,0.28)] p-2.5 text-left animate-fadeIn"
+                  >
+                    <div className="px-2.5 py-2 rounded-xl bg-[#0b2447]/80 border border-[#1f4a7c]/70 mb-2">
+                      <div className="flex items-center gap-2">
+                        <div className="w-7 h-7 rounded-lg bg-[#0d3b6f] border border-[#00d2ff]/55 flex items-center justify-center shrink-0">
+                          <User className="w-3.5 h-3.5 text-[#00d2ff]" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">
+                            {currentUser?.name || currentUser?.username || '系统管理员'}
+                          </div>
+                          <div className="text-[10px] text-[#8ab4f8] truncate font-mono">
+                            {currentUser?.username || 'admin'} · {currentUser?.role || '系统管理员'}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleNormalLogout}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-gradient-to-r from-rose-600 to-red-500 hover:from-rose-500 hover:to-red-400 rounded-xl shadow-[0_0_12px_rgba(239,68,68,0.4)] transition-all cursor-pointer active:scale-95"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>注销退出登录</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </>
           )}

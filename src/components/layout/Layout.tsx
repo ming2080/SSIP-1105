@@ -121,6 +121,8 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
           onNavigate={handleNavigate} 
           initialProjectId={dashboardNavState?.projectId}
           initialViewScope={dashboardNavState?.viewScope}
+          currentUser={currentUser}
+          onLogout={onLogout}
         />
       );
       case 'project_overview': return <ProjectOverviewDashboard onNavigate={handleNavigate} />;
@@ -229,7 +231,7 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
           onNavigate={handleNavigate}
         />
       );
-      default: return <Dashboard />;
+      default: return <Dashboard currentUser={currentUser} onLogout={onLogout} />;
     }
   };
 
