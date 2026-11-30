@@ -55,15 +55,6 @@ export const MENU_PERMISSION_GROUPS: MenuPermissionGroup[] = [
     ]
   },
   {
-    groupId: 'job_group',
-    groupLabel: '作业管理',
-    items: [
-      { id: 'job_permits', label: '作业票管理' },
-      { id: 'gas_detection', label: '气体检测管理' },
-      { id: 'job_approval', label: '作业票审批' }
-    ]
-  },
-  {
     groupId: 'inspection',
     groupLabel: '定位巡检',
     items: [
@@ -86,6 +77,15 @@ export const MENU_PERMISSION_GROUPS: MenuPermissionGroup[] = [
     items: [
       { id: 'tags', label: '定位标签' },
       { id: 'devices', label: '物联设备' }
+    ]
+  },
+  {
+    groupId: 'job_group',
+    groupLabel: '作业管理',
+    items: [
+      { id: 'job_permits', label: '作业票管理' },
+      { id: 'gas_detection', label: '气体检测管理' },
+      { id: 'job_approval', label: '作业票审批' }
     ]
   },
   {

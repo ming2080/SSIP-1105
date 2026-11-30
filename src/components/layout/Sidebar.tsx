@@ -77,16 +77,6 @@ const MENU_STRUCTURE: MenuItem[] = [
     ] 
   },
   { 
-    id: 'job_group', 
-    label: '作业管理', 
-    icon: HardHat, 
-    children: [
-      { id: 'job_permits', label: '作业票管理', icon: FileCheck2 },
-      { id: 'gas_detection', label: '气体检测管理', icon: Activity },
-      { id: 'job_approval', label: '作业票审批', icon: FileSignature },
-    ] 
-  },
-  { 
     id: 'inspection', 
     label: '定位巡检', 
     icon: Radar, 
@@ -112,6 +102,16 @@ const MENU_STRUCTURE: MenuItem[] = [
     children: [
       { id: 'tags', label: '定位标签', icon: Radio },
       { id: 'devices', label: '物联设备', icon: ServerCrash },
+    ] 
+  },
+  { 
+    id: 'job_group', 
+    label: '作业管理', 
+    icon: HardHat, 
+    children: [
+      { id: 'job_permits', label: '作业票管理', icon: FileCheck2 },
+      { id: 'gas_detection', label: '气体检测管理', icon: Activity },
+      { id: 'job_approval', label: '作业票审批', icon: FileSignature },
     ] 
   },
   { 
