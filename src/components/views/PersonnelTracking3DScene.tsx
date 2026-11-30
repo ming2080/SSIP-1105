@@ -9,6 +9,12 @@ import {
   buildFullShipyardYard,
   buildProjectInspectionDock,
 } from './shipyard3d/shipyardEnvironment';
+import { disposeObjectTree } from './shipyard3d/shipyardMaterials';
+import {
+  getQualityConfig,
+  Shipyard3DQuality,
+  useShipyard3DQuality,
+} from './shipyard3d/shipyardQuality';
 import {
   applyShipFloorAndLayerHighlight,
   LayeredShipHandle,
@@ -55,6 +61,7 @@ interface PersonnelTracking3DSceneProps {
   playbackSpeed: number;
   cameraPreset?: TrackingCameraPreset;
   presetVersion?: number;
+  qualityMode?: Shipyard3DQuality;
   onRouteStatsChange?: (stats: { distanceM: number; crossings: string[] }) => void;
 }
 
@@ -100,25 +107,6 @@ function mapVesselPointTo3D(pt: TrajectoryPoint | undefined, fallback: DetailedP
   return [x, y, z];
 }
 
-function disposeObjectTree(root: THREE.Object3D) {
-  root.traverse((obj) => {
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments || obj instanceof THREE.Line) {
-      obj.geometry?.dispose();
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      mats.forEach((m) => {
-        if (!m) return;
-        const anyMat = m as unknown as Record<string, unknown>;
-        if (anyMat.map instanceof THREE.Texture) anyMat.map.dispose();
-        if (anyMat.normalMap instanceof THREE.Texture) anyMat.normalMap.dispose();
-        m.dispose();
-      });
-    } else if (obj instanceof THREE.Sprite) {
-      obj.material.map?.dispose();
-      obj.material.dispose();
-    }
-  });
-}
-
 export function PersonnelTracking3DScene({
   mapViewMode,
   projectId,
@@ -140,10 +128,19 @@ export function PersonnelTracking3DScene({
   playbackSpeed,
   cameraPreset = 'overview',
   presetVersion = 0,
+  qualityMode: qualityModeProp,
   onRouteStatsChange,
 }: PersonnelTracking3DSceneProps) {
+  const [storedQuality] = useShipyard3DQuality();
+  const qualityMode = qualityModeProp ?? storedQuality;
+
   const containerRef = useRef<HTMLDivElement>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const containerSizeRef = useRef<{ width: number; height: number }>({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 720,
+  });
+  const pinRenderCacheRef = useRef<Map<string, string>>(new Map());
 
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -328,14 +325,20 @@ export function PersonnelTracking3DScene({
   playbackStateRef.current.speed = playbackSpeed;
   playbackStateRef.current.showTrajectory = showTrajectoryPath;
 
-  // 1. Initialize WebGLRenderer, Skybox, Sea & Lighting
+  // 1. Initialize WebGLRenderer, Skybox, Sea & Lighting (re-runs on qualityMode switch)
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
+    const quality = getQualityConfig(qualityMode);
+
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
+      renderer = new THREE.WebGLRenderer({
+        antialias: quality.antialias,
+        powerPreference: qualityMode === 'low' ? 'default' : 'high-performance',
+        alpha: false,
+      });
     } catch (err) {
       setWebglError(err instanceof Error ? err.message : 'WebGL 初始化失败');
       return;
@@ -343,9 +346,11 @@ export function PersonnelTracking3DScene({
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    containerSizeRef.current = { width, height };
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = quality.shadows;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
@@ -382,9 +387,9 @@ export function PersonnelTracking3DScene({
     scene.add(new THREE.AmbientLight(0xe2e8f0, 0.35));
     const sunLight = new THREE.DirectionalLight(0xfff8eb, 2.35);
     sunLight.position.set(-115, 150, -85);
-    sunLight.castShadow = true;
-    sunLight.shadow.mapSize.width = 2048;
-    sunLight.shadow.mapSize.height = 2048;
+    sunLight.castShadow = quality.shadows;
+    sunLight.shadow.mapSize.width = quality.shadowMapSize;
+    sunLight.shadow.mapSize.height = quality.shadowMapSize;
     sunLight.shadow.camera.near = 25;
     sunLight.shadow.camera.far = 440;
     const d = 165;
@@ -399,31 +404,48 @@ export function PersonnelTracking3DScene({
     fillLight.position.set(110, 65, 95);
     scene.add(fillLight);
 
-    const { water, waterNormals, skyMat, cloudGroup } = buildDaytimeSkyAndWater(scene);
+    const { waterNormals, skyMat, cloudGroup } = buildDaytimeSkyAndWater(scene, qualityMode);
 
     const updateSize = () => {
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
+      containerSizeRef.current = { width: w, height: h };
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      pinRenderCacheRef.current.clear();
     };
     const resizeObserver = new ResizeObserver(updateSize);
     resizeObserver.observe(container);
     window.addEventListener('resize', updateSize);
 
     let animId = 0;
+    let isDisposed = false;
     const startMs = performance.now();
+    let lastRenderMs = 0;
+    const minFrameIntervalMs = quality.targetFps < 60 ? 1000 / quality.targetFps : 0;
     const tmpVec = new THREE.Vector3();
+    const selectedLivePosVec = new THREE.Vector3();
 
-    const animate = () => {
+    const animate = (nowMs: number) => {
+      if (isDisposed) return;
       animId = requestAnimationFrame(animate);
-      const t = (performance.now() - startMs) * 0.001;
+      if (document.hidden) return;
+      if (minFrameIntervalMs > 0 && nowMs - lastRenderMs < minFrameIntervalMs) {
+        return;
+      }
+      lastRenderMs = nowMs;
+
+      const t = (nowMs - startMs) * 0.001;
 
       skyMat.uniforms.uTime.value = t;
-      cloudGroup.rotation.y = t * 0.004;
-      waterNormals.offset.x = (t * 0.015) % 1;
-      waterNormals.offset.y = (t * 0.01) % 1;
+      if (cloudGroup.children.length > 0) {
+        cloudGroup.rotation.y = t * 0.004;
+      }
+      if (waterNormals) {
+        waterNormals.offset.x = (t * 0.015) % 1;
+        waterNormals.offset.y = (t * 0.01) % 1;
+      }
 
       cranesRef.current.forEach((c) => {
         if (c.type === 'goliath' && c.trolley) c.trolley.position.z = c.basePos + Math.sin(t * c.speed + c.phase) * c.range;
@@ -444,23 +466,21 @@ export function PersonnelTracking3DScene({
       devicePulseRingsRef.current.forEach((ring, i) => {
         ring.scale.setScalar(0.88 + 0.18 * Math.sin(t * 2.4 + i));
       });
-      labelSpritesRef.current.forEach((sp) => {
-        sp.visible = showLabelsRef.current;
-      });
 
       // Smooth animated walking position along latest resolved trajectory segment
       const walkerObj = walkerAvatarRef.current;
       const routeState = activeRouteRef.current;
       const pb = playbackStateRef.current;
-      let selectedLivePos: THREE.Vector3 | null = null;
+      let hasSelectedLivePos = false;
       if (walkerObj && pb.showTrajectory && routeState.latestSegPoints.length >= 1) {
         const segDurMs = 1500 / Math.max(1, pb.speed);
-        const elapsed = performance.now() - pb.stepStartMs;
+        const elapsed = nowMs - pb.stepStartMs;
         const prog = pb.isPlaying ? Math.min(1, elapsed / segDurMs) : 1;
         const sampled = samplePolyline(routeState.latestSegPoints, prog);
         walkerObj.position.set(sampled.pos[0], sampled.pos[1], sampled.pos[2]);
         walkerObj.rotation.y = sampled.yaw;
-        selectedLivePos = new THREE.Vector3(sampled.pos[0], sampled.pos[1] + 3.4, sampled.pos[2]);
+        selectedLivePosVec.set(sampled.pos[0], sampled.pos[1] + 3.4, sampled.pos[2]);
+        hasSelectedLivePos = true;
       }
 
       if (cameraTweenRef.current.active) {
@@ -474,24 +494,30 @@ export function PersonnelTracking3DScene({
       controls.update();
       renderer.render(scene, camera);
 
-      const cw = container.clientWidth || window.innerWidth;
-      const ch = container.clientHeight || window.innerHeight;
+      const { width: cw, height: ch } = containerSizeRef.current;
 
       workerPinsRef.current.forEach((pin) => {
         const el = pinElsRef.current.get(pin.key);
         if (!el) return;
-        const pos = pin.isSelected && selectedLivePos ? selectedLivePos : pin.worldPos;
+        const pos = pin.isSelected && hasSelectedLivePos ? selectedLivePosVec : pin.worldPos;
         tmpVec.copy(pos).project(camera);
         if (tmpVec.z > 1 || tmpVec.z < -1) {
-          el.style.opacity = '0';
-          el.style.pointerEvents = 'none';
+          if (pinRenderCacheRef.current.get(pin.key) !== 'hidden') {
+            el.style.opacity = '0';
+            el.style.pointerEvents = 'none';
+            pinRenderCacheRef.current.set(pin.key, 'hidden');
+          }
           return;
         }
-        const sx = (tmpVec.x * 0.5 + 0.5) * cw;
-        const sy = (-tmpVec.y * 0.5 + 0.5) * ch;
-        el.style.opacity = '1';
-        el.style.pointerEvents = 'auto';
-        el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        const sx = ((tmpVec.x * 0.5 + 0.5) * cw).toFixed(1);
+        const sy = ((-tmpVec.y * 0.5 + 0.5) * ch).toFixed(1);
+        const cacheVal = `${sx},${sy}`;
+        if (pinRenderCacheRef.current.get(pin.key) !== cacheVal) {
+          el.style.opacity = '1';
+          el.style.pointerEvents = 'auto';
+          el.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%)`;
+          pinRenderCacheRef.current.set(pin.key, cacheVal);
+        }
       });
 
       crossingMarkersRef.current.forEach((cm) => {
@@ -499,19 +525,27 @@ export function PersonnelTracking3DScene({
         if (!el) return;
         tmpVec.copy(cm.worldPos).project(camera);
         if (tmpVec.z > 1 || tmpVec.z < -1) {
-          el.style.opacity = '0';
+          if (pinRenderCacheRef.current.get(cm.key) !== 'hidden') {
+            el.style.opacity = '0';
+            pinRenderCacheRef.current.set(cm.key, 'hidden');
+          }
           return;
         }
-        const sx = (tmpVec.x * 0.5 + 0.5) * cw;
-        const sy = (-tmpVec.y * 0.5 + 0.5) * ch;
-        el.style.opacity = '1';
-        el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        const sx = ((tmpVec.x * 0.5 + 0.5) * cw).toFixed(1);
+        const sy = ((-tmpVec.y * 0.5 + 0.5) * ch).toFixed(1);
+        const cacheVal = `${sx},${sy}`;
+        if (pinRenderCacheRef.current.get(cm.key) !== cacheVal) {
+          el.style.opacity = '1';
+          el.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%)`;
+          pinRenderCacheRef.current.set(cm.key, cacheVal);
+        }
       });
     };
 
-    animate();
+    animId = requestAnimationFrame(animate);
 
     return () => {
+      isDisposed = true;
       cancelAnimationFrame(animId);
       resizeObserver.disconnect();
       window.removeEventListener('resize', updateSize);
@@ -522,8 +556,9 @@ export function PersonnelTracking3DScene({
       sceneRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
+      pinRenderCacheRef.current.clear();
     };
-  }, []);
+  }, [qualityMode]);
 
   // 2. Rebuild Shipyard vs Vessel 3D Model
   useEffect(() => {
@@ -542,21 +577,30 @@ export function PersonnelTracking3DScene({
     labelSpritesRef.current = [];
 
     if (mapViewMode === 'shipyard') {
-      const built = buildFullShipyardYard(scene);
+      const built = buildFullShipyardYard(scene, qualityMode);
       activeGroupRef.current = built.yardGroup;
       cranesRef.current = built.cranes;
       vehiclesRef.current = built.vehicles;
       radarSpinnersRef.current = built.radarSpinners;
       labelSpritesRef.current = built.labelSprites;
+      built.labelSprites.forEach((sp) => {
+        sp.visible = showLabelsRef.current;
+      });
     } else {
       const kind = resolveShipKindFromProject(projectId);
-      const built = buildProjectInspectionDock(scene, kind);
+      const built = buildProjectInspectionDock(scene, kind, qualityMode);
       activeGroupRef.current = built.projectGroup;
       shipHandleRef.current = built.shipHandle;
       radarSpinnersRef.current = built.shipHandle.radarSpinners;
       applyShipFloorAndLayerHighlight(built.shipHandle, selectedModelLevel, selectedFloor);
     }
-  }, [mapViewMode, projectId]);
+  }, [mapViewMode, projectId, qualityMode]);
+
+  useEffect(() => {
+    labelSpritesRef.current.forEach((sp) => {
+      sp.visible = showLabels;
+    });
+  }, [showLabels]);
 
   useEffect(() => {
     if (mapViewMode === 'vessel' && shipHandleRef.current) {
@@ -611,6 +655,7 @@ export function PersonnelTracking3DScene({
     }
     fencePulseMatsRef.current = [];
     devicePulseRingsRef.current = [];
+    pinRenderCacheRef.current.clear();
 
     const grp = new THREE.Group();
 
@@ -640,13 +685,13 @@ export function PersonnelTracking3DScene({
           payload: pin.person,
         }));
       if (specs.length > 0) {
-        grp.add(build3DWorkersGroup(specs));
+        grp.add(build3DWorkersGroup(specs, false));
       }
     }
 
     scene.add(grp);
     overlayGroupRef.current = grp;
-  }, [mapViewMode, projectId, showFences, showBasestations, showWorkerAvatars, workerPins, showTrajectoryPath, fenceSyncVersion]);
+  }, [mapViewMode, projectId, qualityMode, showFences, showBasestations, showWorkerAvatars, workerPins, showTrajectoryPath, fenceSyncVersion]);
 
   // 5. Rebuild 3D Trajectory Ribbon, Waypoint Pillars, Obstacle Crossings & Animated Walker
   useEffect(() => {
@@ -683,7 +728,7 @@ export function PersonnelTracking3DScene({
         accentColor: '#38bdf8',
         payload: selectedPerson,
       };
-      const builtW = build3DWorkersGroup([spec]);
+      const builtW = build3DWorkersGroup([spec], false);
       const avatarNode = builtW.children[0] as THREE.Group;
       avatarNode.scale.setScalar(1.32);
       avatarNode.position.set(lastPt[0], lastPt[1], lastPt[2]);
@@ -695,8 +740,8 @@ export function PersonnelTracking3DScene({
     if (showTrajectoryPath && resolvedRoute.fullPoints.length >= 2) {
       const curvePts = resolvedRoute.fullPoints.map(([x, y, z]) => new THREE.Vector3(x, y + 0.65, z));
       const curve = new THREE.CatmullRomCurve3(curvePts, false, 'catmullrom', 0.12);
-      const segments = Math.max(24, curvePts.length * 10);
-      const tubeGeo = new THREE.TubeGeometry(curve, segments, 0.42, 8, false);
+      const segments = Math.max(20, curvePts.length * (qualityMode === 'low' ? 6 : 10));
+      const tubeGeo = new THREE.TubeGeometry(curve, segments, 0.42, 6, false);
       const pathColor = routeMode === 'direct' ? 0xf59e0b : 0x00e5ff;
       const tubeMat = new THREE.MeshBasicMaterial({
         color: pathColor,
@@ -706,7 +751,7 @@ export function PersonnelTracking3DScene({
       tGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
 
       // Ground shadow/glow rail under path
-      const railGeo = new THREE.TubeGeometry(curve, segments, 0.72, 6, false);
+      const railGeo = new THREE.TubeGeometry(curve, segments, 0.72, 5, false);
       const railMat = new THREE.MeshBasicMaterial({
         color: routeMode === 'direct' ? 0xef4444 : 0x0284c7,
         transparent: true,
@@ -720,14 +765,14 @@ export function PersonnelTracking3DScene({
         const pillarH = isCurrent ? 3.2 : 1.9;
         const col = isCurrent ? 0x38bdf8 : routeMode === 'direct' ? 0xfbbf24 : 0x10b981;
         const pillar = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.22, 0.28, pillarH, 10),
+          new THREE.CylinderGeometry(0.22, 0.28, pillarH, 8),
           new THREE.MeshBasicMaterial({ color: col })
         );
         pillar.position.set(wx, wy + pillarH / 2, wz);
         tGroup.add(pillar);
 
         const cap = new THREE.Mesh(
-          new THREE.SphereGeometry(isCurrent ? 0.55 : 0.36, 12, 10),
+          new THREE.SphereGeometry(isCurrent ? 0.55 : 0.36, 8, 8),
           new THREE.MeshBasicMaterial({ color: 0xffffff })
         );
         cap.position.set(wx, wy + pillarH + 0.2, wz);
@@ -750,7 +795,7 @@ export function PersonnelTracking3DScene({
 
     scene.add(tGroup);
     trajectoryGroupRef.current = tGroup;
-  }, [mapViewMode, showTrajectoryPath, showWorkerAvatars, selectedPerson, resolvedRoute, routeMode]);
+  }, [mapViewMode, qualityMode, showTrajectoryPath, showWorkerAvatars, selectedPerson, resolvedRoute, routeMode]);
 
   if (webglError) {
     return (

@@ -1,7 +1,38 @@
 import * as THREE from 'three';
-import { createContainerTexture } from './shipyardMaterials';
+import { createContainerTexture, markSharedResource } from './shipyardMaterials';
 
 export type ShipModelLevelId = 'all' | 'deck' | 'middle' | 'bottom' | 'engine' | 'bridge';
+
+export interface BuildShipModelOptions {
+  includeInterior?: boolean;
+  shadows?: boolean;
+  lowDetail?: boolean;
+}
+
+const sharedVesselMatCache = new Map<string, THREE.MeshStandardMaterial>();
+const sharedHullGeoCache = new Map<string, THREE.BufferGeometry>();
+
+function getSharedVesselMat(
+  color: number,
+  roughness = 0.45,
+  metalness = 0.35,
+  emissive = 0x000000
+): THREE.MeshStandardMaterial {
+  const key = `${color}_${roughness}_${metalness}_${emissive}`;
+  const existing = sharedVesselMatCache.get(key);
+  if (existing) return existing;
+  const mat = markSharedResource(
+    new THREE.MeshStandardMaterial({
+      color,
+      roughness,
+      metalness,
+      emissive,
+      emissiveIntensity: emissive ? 0.35 : 0,
+    })
+  );
+  sharedVesselMatCache.set(key, mat);
+  return mat;
+}
 
 export type ShipHullKind =
   | 'tanker18500'
@@ -83,32 +114,41 @@ function createHullExtrusion(
   length: number,
   beam: number,
   height: number,
-  material: THREE.Material
+  material: THREE.Material,
+  shadows = true,
+  lowDetail = false
 ): THREE.Mesh {
-  const halfL = length / 2;
-  const halfB = beam / 2;
-  const shape = new THREE.Shape();
+  const curveSegments = lowDetail ? 8 : 11;
+  const key = `${length.toFixed(2)}_${beam.toFixed(2)}_${height.toFixed(2)}_${curveSegments}`;
+  let geo = sharedHullGeoCache.get(key);
+  if (!geo) {
+    const halfL = length / 2;
+    const halfB = beam / 2;
+    const shape = new THREE.Shape();
 
-  shape.moveTo(-halfL, -halfB * 0.7);
-  shape.quadraticCurveTo(-halfL - length * 0.035, 0, -halfL, halfB * 0.7);
-  shape.lineTo(halfL * 0.56, halfB);
-  shape.quadraticCurveTo(halfL * 0.88, halfB * 0.64, halfL, 0);
-  shape.quadraticCurveTo(halfL * 0.88, -halfB * 0.64, halfL * 0.56, -halfB);
-  shape.closePath();
+    shape.moveTo(-halfL, -halfB * 0.7);
+    shape.quadraticCurveTo(-halfL - length * 0.035, 0, -halfL, halfB * 0.7);
+    shape.lineTo(halfL * 0.56, halfB);
+    shape.quadraticCurveTo(halfL * 0.88, halfB * 0.64, halfL, 0);
+    shape.quadraticCurveTo(halfL * 0.88, -halfB * 0.64, halfL * 0.56, -halfB);
+    shape.closePath();
 
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: height,
-    bevelEnabled: true,
-    bevelThickness: Math.min(0.28, height * 0.12),
-    bevelSize: Math.min(0.26, beam * 0.045),
-    bevelSegments: 2,
-    curveSegments: 16,
-  });
-  geo.rotateX(-Math.PI / 2);
+    geo = new THREE.ExtrudeGeometry(shape, {
+      depth: height,
+      bevelEnabled: !lowDetail,
+      bevelThickness: Math.min(0.28, height * 0.12),
+      bevelSize: Math.min(0.26, beam * 0.045),
+      bevelSegments: 1,
+      curveSegments,
+    });
+    geo.rotateX(-Math.PI / 2);
+    markSharedResource(geo);
+    sharedHullGeoCache.set(key, geo);
+  }
 
   const mesh = new THREE.Mesh(geo, material);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  mesh.castShadow = shadows;
+  mesh.receiveShadow = shadows;
   return mesh;
 }
 
@@ -306,55 +346,67 @@ function addDeckSafetyAndFittings(
   deckGroup: THREE.Group,
   length: number,
   beam: number,
-  deckY: number
+  deckY: number,
+  matFn: (c: number, r?: number, m?: number) => THREE.MeshStandardMaterial = makeMat,
+  includeFineDetails = true
 ) {
-  const railMat = makeMat(0xf8fafc, 0.4, 0.3);
-  const winchMat = makeMat(0x1e293b, 0.5, 0.6);
-  const yellowMat = makeMat(0xeab308, 0.45);
+  const railMat = matFn(0xf8fafc, 0.4, 0.3);
+  const winchMat = matFn(0x1e293b, 0.5, 0.6);
+  const yellowMat = matFn(0xeab308, 0.45);
 
   // Port & Starboard deck stanchion guardrails
+  const topRailGeo = new THREE.BoxGeometry(length * 0.74, 0.08, 0.08);
+  const postGeo = new THREE.BoxGeometry(0.08, 0.6, 0.08);
+  const postStep = includeFineDetails ? 3.5 : 7.0;
   [-beam * 0.46, beam * 0.46].forEach((rz) => {
-    const topRail = new THREE.Mesh(new THREE.BoxGeometry(length * 0.74, 0.08, 0.08), railMat);
+    const topRail = new THREE.Mesh(topRailGeo, railMat);
     topRail.position.set(0, deckY + 0.6, rz);
     deckGroup.add(topRail);
 
-    for (let sx = -length * 0.35; sx <= length * 0.35; sx += 3.5) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.6, 0.08), railMat);
+    for (let sx = -length * 0.35; sx <= length * 0.35; sx += postStep) {
+      const post = new THREE.Mesh(postGeo, railMat);
       post.position.set(sx, deckY + 0.3, rz);
       deckGroup.add(post);
     }
   });
 
   // Bow windlass & stern mooring winches + twin bollards
+  const winchGeo = new THREE.BoxGeometry(1.5, 0.7, 1.15);
+  const bollardGeo = new THREE.CylinderGeometry(0.16, 0.18, 0.5, 6);
   [length * 0.38, -length * 0.42].forEach((wx) => {
     [-1.4, 1.4].forEach((wz) => {
-      const winch = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.7, 1.15), winchMat);
+      const winch = new THREE.Mesh(winchGeo, winchMat);
       winch.position.set(wx, deckY + 0.45, wz);
       deckGroup.add(winch);
 
-      const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.5, 8), yellowMat);
-      bollard.position.set(wx + (wx > 0 ? 1.4 : -1.2), deckY + 0.35, wz * 1.6);
-      deckGroup.add(bollard);
+      if (includeFineDetails) {
+        const bollard = new THREE.Mesh(bollardGeo, yellowMat);
+        bollard.position.set(wx + (wx > 0 ? 1.4 : -1.2), deckY + 0.35, wz * 1.6);
+        deckGroup.add(bollard);
+      }
     });
   });
 
-  // Bow anchors + visible anchor chain links running from windlasses to hawsepipes
-  const chainMat = makeMat(0x475569, 0.5, 0.78);
+  // Bow anchors + visible anchor chain links (chains only in close-up inspection mode)
+  const anchorGeo = new THREE.BoxGeometry(0.95, 1.15, 0.25);
   [-beam * 0.32, beam * 0.32].forEach((az, ai) => {
-    const anchor = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 0.25), winchMat);
+    const anchor = new THREE.Mesh(anchorGeo, winchMat);
     anchor.position.set(length * 0.43, deckY - 0.8, az);
     deckGroup.add(anchor);
 
-    const wz = ai === 0 ? -1.4 : 1.4;
-    const hawsepipe = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.45, 8), winchMat);
-    hawsepipe.position.set(length * 0.425, deckY + 0.18, wz * 0.92);
-    deckGroup.add(hawsepipe);
+    if (includeFineDetails) {
+      const chainMat = matFn(0x475569, 0.5, 0.78);
+      const wz = ai === 0 ? -1.4 : 1.4;
+      const hawsepipe = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.45, 6), winchMat);
+      hawsepipe.position.set(length * 0.425, deckY + 0.18, wz * 0.92);
+      deckGroup.add(hawsepipe);
 
-    for (let li = 0; li < 6; li++) {
-      const link = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.04, 6, 10), chainMat);
-      link.position.set(length * 0.39 + li * 0.26, deckY + 0.24, wz * (0.98 - li * 0.01));
-      link.rotation.y = li % 2 === 0 ? 0 : Math.PI / 2;
-      deckGroup.add(link);
+      for (let li = 0; li < 6; li++) {
+        const link = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.04, 5, 8), chainMat);
+        link.position.set(length * 0.39 + li * 0.26, deckY + 0.24, wz * (0.98 - li * 0.01));
+        link.rotation.y = li % 2 === 0 ? 0 : Math.PI / 2;
+        deckGroup.add(link);
+      }
     }
   });
 }
@@ -369,18 +421,40 @@ function populateSuperstructureFloorDetails(
   aftX: number,
   w: number,
   tY: number,
-  d: number
+  d: number,
+  includeInterior = true,
+  matFn: (c: number, r?: number, m?: number) => THREE.MeshStandardMaterial = makeMat
 ) {
+  if (!includeInterior) {
+    if (floor === 5) {
+      const boatMat = matFn(0xea580c, 0.4);
+      const boatGeo = new THREE.BoxGeometry(2.5, 0.85, 0.95);
+      [-d * 0.56, d * 0.56].forEach((lz) => {
+        const boat = new THREE.Mesh(boatGeo, boatMat);
+        boat.position.set(aftX - 0.8, tY + 0.1, lz);
+        fg.add(boat);
+      });
+    } else if (floor === 8) {
+      const win = new THREE.Mesh(
+        new THREE.BoxGeometry(w + 0.12, 0.52, d + 0.12),
+        getSharedVesselMat(0x0284c7, 0.2, 0.6)
+      );
+      win.position.set(aftX + 0.75, tY + 0.16, 0);
+      fg.add(win);
+    }
+    return;
+  }
+
   const floorDeck = new THREE.Mesh(
     new THREE.BoxGeometry(w * 0.94, 0.14, d * 0.94),
-    makeMat(0x475569, 0.65)
+    matFn(0x475569, 0.65)
   );
   floorDeck.position.set(aftX + (floor - 5) * 0.25, tY - 0.62, 0);
   fg.add(floorDeck);
 
   const cx = aftX + (floor - 5) * 0.25;
-  const partMat = makeMat(0xcbd5e1, 0.5);
-  const woodMat = makeMat(0xa16207, 0.6);
+  const partMat = matFn(0xcbd5e1, 0.5);
+  const woodMat = matFn(0xa16207, 0.6);
   const screenMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
 
   if (floor === 5) {
@@ -390,12 +464,12 @@ function populateSuperstructureFloorDetails(
       table.position.set(cx + 0.8, tY - 0.32, m * 1.6);
       fg.add(table);
     }
-    const galleyCounter = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.55, d * 0.6), makeMat(0xe2e8f0, 0.3, 0.6));
+    const galleyCounter = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.55, d * 0.6), matFn(0xe2e8f0, 0.3, 0.6));
     galleyCounter.position.set(cx - 1.6, tY - 0.28, 0);
     fg.add(galleyCounter);
 
     [-d * 0.56, d * 0.56].forEach((lz) => {
-      const boat = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.85, 0.95), makeMat(0xea580c, 0.4));
+      const boat = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.85, 0.95), matFn(0xea580c, 0.4));
       boat.position.set(aftX - 0.8, tY + 0.1, lz);
       fg.add(boat);
     });
@@ -406,7 +480,7 @@ function populateSuperstructureFloorDetails(
       wall.position.set(cx, tY - 0.18, cz);
       fg.add(wall);
       for (let b = -1; b <= 1; b++) {
-        const bunk = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.38, 0.8), makeMat(0x2563eb, 0.5));
+        const bunk = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.38, 0.8), matFn(0x2563eb, 0.5));
         bunk.position.set(cx + b * 1.7, tY - 0.35, cz * 1.45);
         fg.add(bunk);
       }
@@ -434,7 +508,7 @@ function populateSuperstructureFloorDetails(
     navConsole.position.set(aftX + 1.45, tY - 0.08, 0);
     fg.add(navConsole);
 
-    const helmStand = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 0.85, 10), makeMat(0x1e293b));
+    const helmStand = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 0.85, 10), matFn(0x1e293b));
     helmStand.position.set(aftX + 0.75, tY - 0.1, 0);
     fg.add(helmStand);
 
@@ -444,7 +518,7 @@ function populateSuperstructureFloorDetails(
 
     // Bridge wing pelorus compass repeaters
     [-d * 0.45, d * 0.45].forEach((wz) => {
-      const pelorus = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.85, 8), makeMat(0xf8fafc));
+      const pelorus = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.85, 8), matFn(0xf8fafc));
       pelorus.position.set(aftX + 0.8, tY + 0.1, wz);
       fg.add(pelorus);
     });
@@ -453,8 +527,11 @@ function populateSuperstructureFloorDetails(
 
 export function buildDetailedShipModel(
   kind: ShipHullKind,
-  scale = 1
+  scale = 1,
+  options: BuildShipModelOptions = {}
 ): LayeredShipHandle {
+  const { includeInterior = true, shadows = true, lowDetail = false } = options;
+  const matFn = includeInterior ? makeMat : getSharedVesselMat;
   const root = new THREE.Group();
   root.scale.setScalar(scale);
 
@@ -474,42 +551,44 @@ export function buildDetailedShipModel(
     const beam = 8.6;
 
     const f1 = addFloor(1, 'bottom');
-    f1.add(createHullExtrusion(length * 0.94, beam * 0.88, 1.3, makeMat(0x881337, 0.55)));
+    f1.add(createHullExtrusion(length * 0.94, beam * 0.88, 1.3, matFn(0x881337, 0.55), shadows, lowDetail));
     const f2 = addFloor(2, 'engine');
-    const hullLow = createHullExtrusion(length * 0.97, beam * 0.94, 1.35, makeMat(0x1f6b43, 0.45));
+    const hullLow = createHullExtrusion(length * 0.97, beam * 0.94, 1.35, matFn(0x1f6b43, 0.45), shadows, lowDetail);
     hullLow.position.y = 1.3;
     f2.add(hullLow);
 
     const f3 = addFloor(3, 'middle');
-    const hullMid = createHullExtrusion(length, beam, 1.35, makeMat(0x237a4b, 0.45));
+    const hullMid = createHullExtrusion(length, beam, 1.35, matFn(0x237a4b, 0.45), shadows, lowDetail);
     hullMid.position.y = 2.65;
     f3.add(hullMid);
 
-    populateInternalEngineAndBottom(f1, f2, f3, length, beam, 4.5);
+    if (includeInterior) {
+      populateInternalEngineAndBottom(f1, f2, f3, length, beam, 4.5);
+    }
 
     const f4 = addFloor(4, 'deck');
-    const mainDeck = createHullExtrusion(length * 0.99, beam * 0.98, 0.4, makeMat(0x525b66, 0.72, 0.2));
+    const mainDeck = createHullExtrusion(length * 0.99, beam * 0.98, 0.4, matFn(0x525b66, 0.72, 0.2), shadows, lowDetail);
     mainDeck.position.y = 4.0;
     f4.add(mainDeck);
 
     const timberDeck = new THREE.Mesh(
       new THREE.BoxGeometry(19.5, 0.12, beam * 0.84),
-      makeMat(0x8c6d46, 0.8, 0.05)
+      matFn(0x8c6d46, 0.8, 0.05)
     );
     timberDeck.position.set(-5.8, 4.25, 0);
     f4.add(timberDeck);
 
     [-beam * 0.45, beam * 0.45].forEach((rz) => {
-      const bulwark = new THREE.Mesh(new THREE.BoxGeometry(21, 1.15, 0.34), makeMat(0x1f6b43, 0.45));
+      const bulwark = new THREE.Mesh(new THREE.BoxGeometry(21, 1.15, 0.34), matFn(0x1f6b43, 0.45));
       bulwark.position.set(-6.0, 4.85, rz);
-      bulwark.castShadow = true;
+      bulwark.castShadow = shadows;
       f4.add(bulwark);
     });
-    addDeckSafetyAndFittings(f4, length, beam, 4.2);
+    addDeckSafetyAndFittings(f4, length, beam, 4.2, matFn, includeInterior);
 
     if (kind === 'wind') {
-      const legMat = makeMat(0xe07e26, 0.4, 0.55);
-      const darkMat = makeMat(0x1e293b, 0.5, 0.6);
+      const legMat = matFn(0xe07e26, 0.4, 0.55);
+      const darkMat = matFn(0x1e293b, 0.5, 0.6);
       [
         [-11, -3.5],
         [-11, 3.5],
@@ -518,14 +597,14 @@ export function buildDetailedShipModel(
       ].forEach(([lx, lz]) => {
         const leg = new THREE.Mesh(new THREE.BoxGeometry(1.5, 15.5, 1.5), legMat);
         leg.position.set(lx, 11.2, lz);
-        leg.castShadow = true;
+        leg.castShadow = shadows;
         f4.add(leg);
         const jackhouse = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.2, 2.5), darkMat);
         jackhouse.position.set(lx, 5.2, lz);
         f4.add(jackhouse);
       });
 
-      const cranePedestal = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.7, 3.6, 12), makeMat(0x0284c7, 0.4));
+      const cranePedestal = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.7, 3.6, 10), matFn(0x0284c7, 0.4));
       cranePedestal.position.set(-3.5, 5.8, -2.1);
       f4.add(cranePedestal);
       const craneBoom = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.85, 0.85), legMat);
@@ -533,40 +612,40 @@ export function buildDetailedShipModel(
       craneBoom.rotation.z = 0.42;
       f4.add(craneBoom);
 
-      const helideck = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, 0.28, 16), makeMat(0x334155, 0.6));
+      const helideck = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, 0.28, 12), matFn(0x334155, 0.6));
       helideck.position.set(15.2, 9.6, 0);
       f4.add(helideck);
     }
 
-    const whiteMat = makeMat(0xf8fafc, 0.34, 0.15);
+    const whiteMat = matFn(0xf8fafc, 0.34, 0.15);
     const f5 = addFloor(5, 'bridge');
-    const house1 = new THREE.Mesh(new THREE.BoxGeometry(8.5, 2.0, beam * 0.84), whiteMat.clone());
+    const house1 = new THREE.Mesh(new THREE.BoxGeometry(8.5, 2.0, beam * 0.84), includeInterior ? whiteMat.clone() : whiteMat);
     house1.position.set(9.2, 5.4, 0);
-    house1.castShadow = true;
+    house1.castShadow = shadows;
     house1.userData.isShellEnclosure = true;
     f5.add(house1);
-    populateSuperstructureFloorDetails(f5, 5, 9.2, 8.5, 5.4, beam * 0.84);
+    populateSuperstructureFloorDetails(f5, 5, 9.2, 8.5, 5.4, beam * 0.84, includeInterior, matFn);
 
     const f6 = addFloor(6, 'bridge');
-    const house2 = new THREE.Mesh(new THREE.BoxGeometry(6.5, 1.75, beam * 0.82), whiteMat.clone());
+    const house2 = new THREE.Mesh(new THREE.BoxGeometry(6.5, 1.75, beam * 0.82), includeInterior ? whiteMat.clone() : whiteMat);
     house2.position.set(9.6, 7.25, 0);
-    house2.castShadow = true;
+    house2.castShadow = shadows;
     house2.userData.isShellEnclosure = true;
     f6.add(house2);
-    populateSuperstructureFloorDetails(f6, 8, 9.0, 6.5, 7.25, beam * 0.82);
+    populateSuperstructureFloorDetails(f6, 8, 9.0, 6.5, 7.25, beam * 0.82, includeInterior, matFn);
 
     const f7 = addFloor(7, 'bridge');
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.25, 3.2, 8), makeMat(0xcbd5e1));
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.25, 3.2, 6), matFn(0xcbd5e1));
     mast.position.set(9.8, 9.7, 0);
     f7.add(mast);
 
-    const radarBar = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.18, 2.1), makeMat(0xf8fafc));
+    const radarBar = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.18, 2.1), whiteMat);
     radarBar.position.set(9.8, 11.2, 0);
     f7.add(radarBar);
     radarSpinners.push(radarBar);
 
     [-1.9, 1.9].forEach((fz) => {
-      const funnel = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.55, 2.4, 10), makeMat(0x1f6b43));
+      const funnel = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.55, 2.4, 8), matFn(0x1f6b43));
       funnel.position.set(5.6, 7.4, fz);
       f7.add(funnel);
     });
@@ -578,37 +657,38 @@ export function buildDetailedShipModel(
     const length = 26;
     const beam = 6.8;
     const f1 = addFloor(1, 'deck');
-    f1.add(createHullExtrusion(length * 0.96, beam * 0.9, 1.0, makeMat(0x334155, 0.55)));
-    const upper = createHullExtrusion(length, beam, 1.6, makeMat(0x64748b, 0.45, 0.35));
+    f1.add(createHullExtrusion(length * 0.96, beam * 0.9, 1.0, matFn(0x334155, 0.55), shadows, lowDetail));
+    const upper = createHullExtrusion(length, beam, 1.6, matFn(0x64748b, 0.45, 0.35), shadows, lowDetail);
     upper.position.y = 1.0;
     f1.add(upper);
-    const deck = createHullExtrusion(length * 0.98, beam * 0.96, 0.32, makeMat(0xcbd5e1, 0.55));
+    const deck = createHullExtrusion(length * 0.98, beam * 0.96, 0.32, matFn(0xcbd5e1, 0.55), shadows, lowDetail);
     deck.position.y = 2.6;
     f1.add(deck);
-    addDeckSafetyAndFittings(f1, length, beam, 2.8);
+    addDeckSafetyAndFittings(f1, length, beam, 2.8, matFn, includeInterior);
 
-    const fenderMat = makeMat(0x111827, 0.85);
+    const fenderMat = matFn(0x111827, 0.85);
+    const fenderGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.35, 8);
     [-6, -2, 2, 6].forEach((fx) => {
       [-beam * 0.51, beam * 0.51].forEach((fz) => {
-        const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.35, 10), fenderMat);
+        const tire = new THREE.Mesh(fenderGeo, fenderMat);
         tire.rotation.x = Math.PI / 2;
         tire.position.set(fx, 1.9, fz);
         f1.add(tire);
       });
     });
 
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.5, beam * 0.68), makeMat(0xf8fafc, 0.35));
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.5, beam * 0.68), matFn(0xf8fafc, 0.35));
     cabin.position.set(3.2, 4.15, 0);
-    cabin.castShadow = true;
+    cabin.castShadow = shadows;
     f1.add(cabin);
     const win = new THREE.Mesh(
       new THREE.BoxGeometry(6.5, 0.55, beam * 0.7),
-      new THREE.MeshBasicMaterial({ color: 0x0f172a })
+      getSharedVesselMat(0x0f172a, 0.3)
     );
     win.position.set(3.25, 4.65, 0);
     f1.add(win);
 
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 2.4, 8), makeMat(0xcbd5e1));
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 2.4, 6), matFn(0xcbd5e1));
     mast.position.set(3.5, 6.5, 0);
     f1.add(mast);
     return { root, floorGroups, radarSpinners };
@@ -623,123 +703,138 @@ export function buildDetailedShipModel(
     kind === 'tanker18500' ? 0xd1d5db : kind === 'bulk' ? 0x9ca3af : 0x64748b;
 
   const f1 = addFloor(1, 'bottom');
-  f1.add(createHullExtrusion(length * 0.93, beam * 0.86, 1.45, makeMat(0x881337, 0.55)));
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(1.15, 12, 10), makeMat(0x881337, 0.5));
+  f1.add(createHullExtrusion(length * 0.93, beam * 0.86, 1.45, matFn(0x881337, 0.55), shadows, lowDetail));
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(1.15, 10, 8), matFn(0x881337, 0.5));
   bulb.scale.set(2.1, 0.9, 0.9);
   bulb.position.set(length * 0.47, 0.7, 0);
   f1.add(bulb);
 
   const f2 = addFloor(2, 'engine');
-  const hull2 = createHullExtrusion(length * 0.97, beam * 0.93, 1.35, makeMat(hullColor, 0.45, 0.4));
+  const hull2 = createHullExtrusion(length * 0.97, beam * 0.93, 1.35, matFn(hullColor, 0.45, 0.4), shadows, lowDetail);
   hull2.position.y = 1.45;
   f2.add(hull2);
 
   const f3 = addFloor(3, 'middle');
-  const hull3 = createHullExtrusion(length, beam, 1.45, makeMat(hullColor, 0.42, 0.42));
+  const hull3 = createHullExtrusion(length, beam, 1.45, matFn(hullColor, 0.42, 0.42), shadows, lowDetail);
   hull3.position.y = 2.8;
   f3.add(hull3);
 
   const aftX = -length * 0.33;
-  populateInternalEngineAndBottom(f1, f2, f3, length, beam, aftX + 2.2);
+  if (includeInterior) {
+    populateInternalEngineAndBottom(f1, f2, f3, length, beam, aftX + 2.2);
+  }
 
   const f4 = addFloor(4, 'deck');
-  const weatherDeck = createHullExtrusion(length * 0.99, beam * 0.98, 0.4, makeMat(deckColor, 0.55, 0.25));
+  const weatherDeck = createHullExtrusion(length * 0.99, beam * 0.98, 0.4, matFn(deckColor, 0.55, 0.25), shadows, lowDetail);
   weatherDeck.position.y = 4.25;
   f4.add(weatherDeck);
-  addDeckSafetyAndFittings(f4, length, beam, 4.55);
+  addDeckSafetyAndFittings(f4, length, beam, 4.55, matFn, includeInterior);
 
   if (kind === 'lng') {
-    const tankMat = makeMat(0xe2e8f0, 0.32, 0.35);
-    const pipeMat = makeMat(0x00d2ff, 0.25, 0.75);
+    const tankMat = matFn(0xe2e8f0, 0.32, 0.35);
+    const pipeMat = matFn(0x00d2ff, 0.25, 0.75);
+    const tankGeo = new THREE.BoxGeometry(5.6, 2.5, beam * 0.62);
+    const domeGeo = new THREE.CylinderGeometry(0.95, 1.15, 0.9, 10);
     [-9.5, -2.4, 4.7, 11.8].forEach((tx) => {
-      const tank = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.5, beam * 0.62), tankMat);
+      const tank = new THREE.Mesh(tankGeo, tankMat);
       tank.position.set(tx, 5.65, 0);
-      tank.castShadow = true;
+      tank.castShadow = shadows;
       f4.add(tank);
-      const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.15, 0.9, 12), tankMat);
+      const dome = new THREE.Mesh(domeGeo, tankMat);
       dome.position.set(tx, 7.25, 0);
       f4.add(dome);
     });
-    const cryoHeader = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 26, 10), pipeMat);
+    const cryoHeader = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 26, 8), pipeMat);
     cryoHeader.rotation.z = Math.PI / 2;
     cryoHeader.position.set(1.2, 7.65, 0);
     f4.add(cryoHeader);
-    const compHouse = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.9, 4.2), makeMat(0xf8fafc, 0.35));
+    const compHouse = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.9, 4.2), matFn(0xf8fafc, 0.35));
     compHouse.position.set(1.2, 5.6, beam * 0.34);
     f4.add(compHouse);
   } else if (kind === 'container') {
     const palette = ['#2563eb', '#d97706', '#0d9488', '#dc2626', '#475569'];
-    const cMats = palette.map(
-      (hex) => new THREE.MeshStandardMaterial({ map: createContainerTexture(hex), roughness: 0.5 })
+    const cMats = palette.map((hex) =>
+      markSharedResource(
+        new THREE.MeshStandardMaterial({ map: createContainerTexture(hex), roughness: 0.5 })
+      )
     );
+    const boxGeo = new THREE.BoxGeometry(4.5, 1.35, 1.95);
+    const lashingGeo = new THREE.BoxGeometry(0.35, 2.8, beam * 0.84);
+    const lashingMat = matFn(0x334155, 0.5);
     [-11, -5.5, 0, 5.5, 11].forEach((bx, bi) => {
       [-2.2, 0, 2.2].forEach((bz, zi) => {
         const tiersCount = bi === 2 ? 3 : 2;
         for (let s = 0; s < tiersCount; s++) {
           const box = new THREE.Mesh(
-            new THREE.BoxGeometry(4.5, 1.35, 1.95),
-            cMats[(bi * 3 + zi + s) % cMats.length]
+            boxGeo,
+            includeInterior ? cMats[(bi * 3 + zi + s) % cMats.length].clone() : cMats[(bi * 3 + zi + s) % cMats.length]
           );
           box.position.set(bx, 5.3 + s * 1.4, bz);
-          box.castShadow = true;
+          box.castShadow = shadows && !lowDetail && s === tiersCount - 1;
           f4.add(box);
         }
       });
       if (bi < 4) {
-        const lashing = new THREE.Mesh(new THREE.BoxGeometry(0.35, 2.8, beam * 0.84), makeMat(0x334155, 0.5));
+        const lashing = new THREE.Mesh(lashingGeo, lashingMat);
         lashing.position.set(bx + 2.75, 5.9, 0);
         f4.add(lashing);
       }
     });
   } else if (kind === 'pctc') {
-    const garage = new THREE.Mesh(new THREE.BoxGeometry(length * 0.84, 3.4, beam * 0.92), makeMat(0xf1f5f9, 0.35));
+    const garage = new THREE.Mesh(new THREE.BoxGeometry(length * 0.84, 3.4, beam * 0.92), matFn(0xf1f5f9, 0.35));
     garage.position.set(-0.5, 6.25, 0);
-    garage.castShadow = true;
+    garage.castShadow = shadows;
     f4.add(garage);
-    const navyBand = new THREE.Mesh(new THREE.BoxGeometry(length * 0.82, 0.65, beam * 0.935), makeMat(0x1d4ed8, 0.4));
+    const navyBand = new THREE.Mesh(new THREE.BoxGeometry(length * 0.82, 0.65, beam * 0.935), matFn(0x1d4ed8, 0.4));
     navyBand.position.set(-0.5, 6.4, 0);
     f4.add(navyBand);
-    const ramp = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.35, 2.4), makeMat(0x475569, 0.5));
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.35, 2.4), matFn(0x475569, 0.5));
     ramp.position.set(-length * 0.47, 5.2, 2.4);
     ramp.rotation.z = -0.35;
     f4.add(ramp);
   } else if (kind === 'bulk') {
+    const hatchGeo = new THREE.BoxGeometry(4.3, 1.15, beam * 0.68);
+    const hatchMat = matFn(0x991b1b, 0.5);
     [-9.5, -3.8, 1.9, 7.6, 13.3].forEach((hx) => {
-      const hatch = new THREE.Mesh(new THREE.BoxGeometry(4.3, 1.15, beam * 0.68), makeMat(0x991b1b, 0.5));
+      const hatch = new THREE.Mesh(hatchGeo, hatchMat);
       hatch.position.set(hx, 5.15, 0);
-      hatch.castShadow = true;
+      hatch.castShadow = shadows;
       f4.add(hatch);
     });
+    const pedGeo = new THREE.CylinderGeometry(0.45, 0.55, 3.4, 8);
+    const jibGeo = new THREE.BoxGeometry(5.6, 0.45, 0.45);
+    const craneMat = matFn(0xeab308, 0.4);
     [-6.6, 4.7, 10.4].forEach((cx) => {
-      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 3.4, 10), makeMat(0xeab308, 0.4));
+      const ped = new THREE.Mesh(pedGeo, craneMat);
       ped.position.set(cx, 6.2, 0);
       f4.add(ped);
-      const jib = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.45, 0.45), makeMat(0xeab308, 0.4));
+      const jib = new THREE.Mesh(jibGeo, craneMat);
       jib.position.set(cx + 2.2, 8.1, 0);
       jib.rotation.z = 0.25;
       f4.add(jib);
     });
   } else {
-    const pipeMat = makeMat(0x94a3b8, 0.35, 0.72);
+    const pipeMat = matFn(0x94a3b8, 0.35, 0.72);
+    const pipeGeo = new THREE.CylinderGeometry(0.14, 0.14, 28, 6);
     [-1.2, -0.45, 0.45, 1.2].forEach((pz) => {
-      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 28, 8), pipeMat);
+      const pipe = new THREE.Mesh(pipeGeo, pipeMat);
       pipe.rotation.z = Math.PI / 2;
       pipe.position.set(2.5, 4.85, pz);
       f4.add(pipe);
     });
-    const catwalk = new THREE.Mesh(new THREE.BoxGeometry(27, 0.16, 1.1), makeMat(0x64748b, 0.6));
+    const catwalk = new THREE.Mesh(new THREE.BoxGeometry(27, 0.16, 1.1), matFn(0x64748b, 0.6));
     catwalk.position.set(2.5, 5.25, 0);
     f4.add(catwalk);
-    const manifold = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.2, beam * 0.74), makeMat(0x0284c7, 0.4));
+    const manifold = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.2, beam * 0.74), matFn(0x0284c7, 0.4));
     manifold.position.set(2.0, 5.05, 0);
     f4.add(manifold);
-    const hoseCrane = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.35, 3.8, 8), makeMat(0xeab308, 0.4));
+    const hoseCrane = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.35, 3.8, 6), matFn(0xeab308, 0.4));
     hoseCrane.position.set(2.0, 6.4, -beam * 0.3);
     f4.add(hoseCrane);
   }
 
   // 5F~9F Superstructure with detailed floor plans
-  const whiteMat = makeMat(0xf8fafc, 0.32, 0.15);
+  const whiteMat = matFn(0xf8fafc, 0.32, 0.15);
   const tierBaseY = kind === 'pctc' ? 7.95 : 4.65;
 
   const tiers: { floor: number; w: number; h: number; d: number; y: number }[] = [
@@ -754,37 +849,37 @@ export function buildDetailedShipModel(
     const fg = addFloor(t.floor, 'bridge');
     const block = new THREE.Mesh(
       new THREE.BoxGeometry(t.w, t.h, t.d),
-      t.floor <= 8 ? whiteMat.clone() : whiteMat
+      includeInterior && t.floor <= 8 ? whiteMat.clone() : whiteMat
     );
     block.position.set(aftX + (t.floor - 5) * 0.25, t.y, 0);
-    block.castShadow = true;
-    block.receiveShadow = true;
+    block.castShadow = shadows;
+    block.receiveShadow = shadows;
     if (t.floor <= 8) {
       block.userData.isShellEnclosure = true;
     }
     fg.add(block);
 
     if (t.floor <= 8) {
-      populateSuperstructureFloorDetails(fg, t.floor, aftX, t.w, t.y, t.d);
+      populateSuperstructureFloorDetails(fg, t.floor, aftX, t.w, t.y, t.d, includeInterior, matFn);
     }
 
     if (t.floor === 9) {
-      const funnel = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.95, 2.5, 10), makeMat(0xc23528, 0.45));
+      const funnel = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.95, 2.5, 8), matFn(0xc23528, 0.45));
       funnel.position.set(aftX - 2.1, t.y + 0.95, 0);
-      funnel.castShadow = true;
+      funnel.castShadow = shadows;
       fg.add(funnel);
 
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.22, 3.0, 8), makeMat(0xcbd5e1));
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.22, 3.0, 6), matFn(0xcbd5e1));
       mast.position.set(aftX + 1.0, t.y + 1.8, 0);
       fg.add(mast);
 
-      const radarBar = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.18, 2.2), makeMat(0xf8fafc));
+      const radarBar = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.18, 2.2), whiteMat);
       radarBar.position.set(aftX + 1.0, t.y + 3.2, 0);
       fg.add(radarBar);
       radarSpinners.push(radarBar);
 
       [-1.1, 1.1].forEach((sz) => {
-        const dome = new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 10), whiteMat);
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 6), whiteMat);
         dome.position.set(aftX + 0.4, t.y + 0.8, sz);
         fg.add(dome);
       });

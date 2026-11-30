@@ -15,6 +15,12 @@ import {
   buildFullShipyardYard,
   buildProjectInspectionDock,
 } from './shipyard3d/shipyardEnvironment';
+import { disposeObjectTree } from './shipyard3d/shipyardMaterials';
+import {
+  getQualityConfig,
+  Shipyard3DQuality,
+  useShipyard3DQuality,
+} from './shipyard3d/shipyardQuality';
 import {
   applyShipFloorAndLayerHighlight,
   LayeredShipHandle,
@@ -93,6 +99,7 @@ interface Shipyard3DSceneProps {
   onSelectDevice?: (device: SpatialDevice) => void;
   onSelectYardWorkerGroup?: (workers: YardWorkerPoint[]) => void;
   onSelectProjectWorker?: (marker: ProjectMarkerInput) => void;
+  qualityMode?: Shipyard3DQuality;
   className?: string;
 }
 
@@ -178,29 +185,6 @@ function mapProjectCoordTo3D(leftStr: string, topStr: string, floor: number | 'a
   return [x, y, z];
 }
 
-function disposeObjectTree(root: THREE.Object3D) {
-  root.traverse((obj) => {
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments || obj instanceof THREE.Line || obj instanceof THREE.Points) {
-      obj.geometry?.dispose();
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      mats.forEach((m) => {
-        if (!m) return;
-        const anyMat = m as unknown as Record<string, unknown>;
-        if (anyMat.map && anyMat.map instanceof THREE.Texture) {
-          anyMat.map.dispose();
-        }
-        if (anyMat.normalMap && anyMat.normalMap instanceof THREE.Texture) {
-          anyMat.normalMap.dispose();
-        }
-        m.dispose();
-      });
-    } else if (obj instanceof THREE.Sprite) {
-      obj.material.map?.dispose();
-      obj.material.dispose();
-    }
-  });
-}
-
 export function Shipyard3DScene({
   viewScope,
   projectId = 'PRJ-2026-LNG01',
@@ -229,10 +213,23 @@ export function Shipyard3DScene({
   onSelectDevice,
   onSelectYardWorkerGroup,
   onSelectProjectWorker,
+  qualityMode: qualityModeProp,
   className = '',
 }: Shipyard3DSceneProps) {
+  const [storedQuality] = useShipyard3DQuality();
+  const qualityMode = qualityModeProp ?? storedQuality;
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pinElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const pinRenderCacheRef = useRef<Map<string, string>>(new Map());
+  const containerRectRef = useRef<{ left: number; top: number; width: number; height: number }>({
+    left: 0,
+    top: 0,
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 720,
+  });
+  const popupCardSizeRef = useRef<{ width: number; height: number }>({ width: 320, height: 330 });
+  const lastPopupTransformRef = useRef<string>('');
   const [webglError, setWebglError] = useState<string | null>(null);
   const [hoveredVessel, setHoveredVessel] = useState<{
     meta: BerthVesselMeta;
@@ -419,19 +416,29 @@ export function Shipyard3DScene({
   projectedPinsRef.current = projectedPins;
 
   useLayoutEffect(() => {
+    const anchorEl = popupAnchorRefProp.current?.current;
+    if (anchorEl && activePopupKey) {
+      popupCardSizeRef.current = {
+        width: anchorEl.offsetWidth || 320,
+        height: anchorEl.offsetHeight || 330,
+      };
+    }
+    lastPopupTransformRef.current = '';
     syncPopupRef.current?.();
   }, [activePopupKey, projectedPins]);
 
-  // 1. Initialize WebGLRenderer, Daytime Lighting, Skybox & Water
+  // 1. Initialize WebGLRenderer, Daytime Lighting, Skybox & Water (re-runs on qualityMode switch)
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
+    const quality = getQualityConfig(qualityMode);
+
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
-        powerPreference: 'high-performance',
+        antialias: quality.antialias,
+        powerPreference: qualityMode === 'low' ? 'default' : 'high-performance',
         alpha: false,
       });
     } catch (err) {
@@ -442,9 +449,9 @@ export function Shipyard3DScene({
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = quality.shadows;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
@@ -488,9 +495,9 @@ export function Shipyard3DScene({
 
     const sunLight = new THREE.DirectionalLight(0xfff8eb, 2.35);
     sunLight.position.set(-115, 150, -85);
-    sunLight.castShadow = true;
-    sunLight.shadow.mapSize.width = 2048;
-    sunLight.shadow.mapSize.height = 2048;
+    sunLight.castShadow = quality.shadows;
+    sunLight.shadow.mapSize.width = quality.shadowMapSize;
+    sunLight.shadow.mapSize.height = quality.shadowMapSize;
     sunLight.shadow.camera.near = 25;
     sunLight.shadow.camera.far = 440;
     const d = 165;
@@ -505,16 +512,19 @@ export function Shipyard3DScene({
     fillLight.position.set(110, 65, 95);
     scene.add(fillLight);
 
-    const { water, waterNormals, skyMat, cloudGroup } = buildDaytimeSkyAndWater(scene);
+    const { water, waterNormals, skyMat, cloudGroup } = buildDaytimeSkyAndWater(scene, qualityMode);
 
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     let downPos: { x: number; y: number } | null = null;
+    let lastHoverCheckMs = 0;
 
     const getHitObject = (clientX: number, clientY: number) => {
-      const rect = renderer.domElement.getBoundingClientRect();
-      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      const rect = containerRectRef.current;
+      const rw = rect.width || window.innerWidth;
+      const rh = rect.height || window.innerHeight;
+      pointerNdc.x = ((clientX - rect.left) / rw) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rh) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
 
       if (interactiveShipsRef.current.length > 0) {
@@ -552,14 +562,20 @@ export function Shipyard3DScene({
     };
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (e.buttons !== 0) {
-        setHoveredVessel(null);
+      if (e.buttons !== 0 || cameraTweenRef.current.active) {
+        setHoveredVessel((prev) => (prev ? null : prev));
         return;
       }
+      const now = performance.now();
+      if (now - lastHoverCheckMs < (qualityMode === 'low' ? 110 : 65)) {
+        return;
+      }
+      lastHoverCheckMs = now;
+
       const hit = getHitObject(e.clientX, e.clientY);
       if (hit?.type === 'vessel') {
         renderer.domElement.style.cursor = 'pointer';
-        const rect = container.getBoundingClientRect();
+        const rect = containerRectRef.current;
         setHoveredVessel({
           meta: hit.meta,
           x: e.clientX - rect.left,
@@ -597,40 +613,127 @@ export function Shipyard3DScene({
 
     const domEl = renderer.domElement;
     domEl.addEventListener('pointerdown', handlePointerDown);
-    domEl.addEventListener('pointermove', handlePointerMove);
+    domEl.addEventListener('pointermove', handlePointerMove, { passive: true });
     domEl.addEventListener('pointerup', handlePointerUp);
 
+    const refreshRect = () => {
+      const r = container.getBoundingClientRect();
+      containerRectRef.current = {
+        left: r.left,
+        top: r.top,
+        width: r.width || container.clientWidth || window.innerWidth,
+        height: r.height || container.clientHeight || window.innerHeight,
+      };
+    };
+
     const updateSize = () => {
-      const w = container.clientWidth || window.innerWidth;
-      const h = container.clientHeight || window.innerHeight;
+      refreshRect();
+      const { width: w, height: h } = containerRectRef.current;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      pinRenderCacheRef.current.clear();
+      lastPopupTransformRef.current = '';
     };
+    updateSize();
     const resizeObserver = new ResizeObserver(updateSize);
     resizeObserver.observe(container);
     window.addEventListener('resize', updateSize);
+    window.addEventListener('scroll', refreshRect, { passive: true });
 
     let animId = 0;
+    let isDisposed = false;
     const startMs = performance.now();
+    let lastRenderMs = 0;
+    const minFrameIntervalMs = quality.targetFps < 60 ? 1000 / quality.targetFps : 0;
     const tmpVec = new THREE.Vector3();
 
-    const animate = () => {
+    const syncPopupPosition = () => {
+      const anchorEl = popupAnchorRefProp.current?.current;
+      if (!anchorEl) return;
+      const activeKey = activePopupKeyRef.current;
+      if (!activeKey) {
+        if (lastPopupTransformRef.current !== 'hidden') {
+          anchorEl.style.opacity = '0';
+          anchorEl.style.pointerEvents = 'none';
+          lastPopupTransformRef.current = 'hidden';
+        }
+        return;
+      }
+      const pin = projectedPinsRef.current.find((p) => p.key === activeKey);
+      if (!pin) {
+        if (lastPopupTransformRef.current !== 'hidden') {
+          anchorEl.style.opacity = '0';
+          anchorEl.style.pointerEvents = 'none';
+          lastPopupTransformRef.current = 'hidden';
+        }
+        return;
+      }
+      tmpVec.copy(pin.worldPos).project(camera);
+      if (tmpVec.z > 1 || tmpVec.z < -1) {
+        if (lastPopupTransformRef.current !== 'hidden') {
+          anchorEl.style.opacity = '0';
+          anchorEl.style.pointerEvents = 'none';
+          lastPopupTransformRef.current = 'hidden';
+        }
+        return;
+      }
+      const rect = containerRectRef.current;
+      const sx = rect.left + (tmpVec.x * 0.5 + 0.5) * rect.width;
+      const sy = rect.top + (-tmpVec.y * 0.5 + 0.5) * rect.height;
+      if (sx < -60 || sx > window.innerWidth + 60 || sy < -60 || sy > window.innerHeight + 80) {
+        if (lastPopupTransformRef.current !== 'hidden') {
+          anchorEl.style.opacity = '0';
+          anchorEl.style.pointerEvents = 'none';
+          lastPopupTransformRef.current = 'hidden';
+        }
+        return;
+      }
+      const { width: cardW, height: cardH } = popupCardSizeRef.current;
+      const minX = Math.max(20, cardW * 0.5 + 14);
+      const clampedX = Math.max(minX, Math.min(window.innerWidth - minX, sx));
+      const topSafeClearance = 148;
+      const minY = Math.min(window.innerHeight - 24, cardH + topSafeClearance);
+      const iconTopY = sy - 28;
+      const clampedY = Math.max(minY, Math.min(window.innerHeight - 24, iconTopY - 8));
+      const stateKey = `${clampedX.toFixed(1)},${clampedY.toFixed(1)}`;
+      if (lastPopupTransformRef.current !== stateKey) {
+        anchorEl.style.opacity = '1';
+        anchorEl.style.pointerEvents = 'auto';
+        anchorEl.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        lastPopupTransformRef.current = stateKey;
+      }
+    };
+    syncPopupRef.current = syncPopupPosition;
+
+    const animate = (nowMs: number) => {
+      if (isDisposed) return;
       animId = requestAnimationFrame(animate);
-      const t = (performance.now() - startMs) * 0.001;
+      if (document.hidden) return;
+      if (minFrameIntervalMs > 0 && nowMs - lastRenderMs < minFrameIntervalMs) {
+        return;
+      }
+      lastRenderMs = nowMs;
+
+      const t = (nowMs - startMs) * 0.001;
 
       skyMat.uniforms.uTime.value = t;
-      cloudGroup.rotation.y = t * 0.004;
-      waterNormals.offset.x = (t * 0.015) % 1;
-      waterNormals.offset.y = (t * 0.01) % 1;
+      if (cloudGroup.children.length > 0) {
+        cloudGroup.rotation.y = t * 0.004;
+      }
+      if (waterNormals) {
+        waterNormals.offset.x = (t * 0.015) % 1;
+        waterNormals.offset.y = (t * 0.01) % 1;
+      }
       const tideDelta = simulateTideRef.current ? (Math.sin(t * 0.65) * 0.5 + 0.5) * 1.1 : 0;
       water.position.y = -0.35 + tideDelta;
 
-      // Floating moored vessels with tide
-      interactiveShipsRef.current.forEach((entry) => {
-        if (entry.meta.zoneNumber === 1 || entry.meta.zoneNumber === 6) return;
-        entry.meshGroup.position.y = entry.baseY + tideDelta + Math.sin(t * 1.1 + entry.baseY) * 0.05;
-      });
+      if (simulateTideRef.current || qualityMode !== 'low') {
+        interactiveShipsRef.current.forEach((entry) => {
+          if (entry.meta.zoneNumber === 1 || entry.meta.zoneNumber === 6) return;
+          entry.meshGroup.position.y = entry.baseY + tideDelta + Math.sin(t * 1.1 + entry.baseY) * 0.05;
+        });
+      }
       if (shipHandleRef.current) {
         shipHandleRef.current.root.position.y = baseProjectShipYRef.current + tideDelta * 0.6;
       }
@@ -670,14 +773,6 @@ export function Shipyard3DScene({
         ring.scale.setScalar(pulse);
       });
 
-      if (berthHighlightRef.current) {
-        berthHighlightRef.current.visible = showBerthHalosRef.current;
-      }
-
-      labelSpritesRef.current.forEach((sp) => {
-        sp.visible = showLabelsRef.current;
-      });
-
       if (cameraTweenRef.current.active) {
         camera.position.lerp(cameraTweenRef.current.targetPos, 0.085);
         controls.target.lerp(cameraTweenRef.current.targetLook, 0.085);
@@ -693,82 +788,41 @@ export function Shipyard3DScene({
       controls.update();
       renderer.render(scene, camera);
 
-      const syncPopupPosition = () => {
-        const anchorEl = popupAnchorRefProp.current?.current;
-        if (!anchorEl) return;
-        const activeKey = activePopupKeyRef.current;
-        if (!activeKey) {
-          anchorEl.style.opacity = '0';
-          anchorEl.style.pointerEvents = 'none';
-          return;
-        }
-        const pin = projectedPinsRef.current.find((p) => p.key === activeKey);
-        if (!pin) {
-          anchorEl.style.opacity = '0';
-          anchorEl.style.pointerEvents = 'none';
-          return;
-        }
-        tmpVec.copy(pin.worldPos).project(camera);
-        if (tmpVec.z > 1 || tmpVec.z < -1) {
-          anchorEl.style.opacity = '0';
-          anchorEl.style.pointerEvents = 'none';
-          return;
-        }
-        const rect = container.getBoundingClientRect();
-        const rWidth = rect.width || container.clientWidth || window.innerWidth;
-        const rHeight = rect.height || container.clientHeight || window.innerHeight;
-        const sx = rect.left + (tmpVec.x * 0.5 + 0.5) * rWidth;
-        const sy = rect.top + (-tmpVec.y * 0.5 + 0.5) * rHeight;
-        if (sx < -60 || sx > window.innerWidth + 60 || sy < -60 || sy > window.innerHeight + 80) {
-          anchorEl.style.opacity = '0';
-          anchorEl.style.pointerEvents = 'none';
-          return;
-        }
-        const pinEl = pinElsRef.current.get(activeKey);
-        const pinRect = pinEl?.getBoundingClientRect();
-        const anchorX = pinRect && pinRect.width > 0 ? pinRect.left + pinRect.width / 2 : sx;
-        const iconTopY = pinRect && pinRect.height > 0 ? pinRect.top : sy - 28;
-        const cardW = anchorEl.offsetWidth || 320;
-        const cardH = anchorEl.offsetHeight || 330;
-        const minX = Math.max(20, cardW * 0.5 + 14);
-        const clampedX = Math.max(minX, Math.min(window.innerWidth - minX, anchorX));
-        const topSafeClearance = 148;
-        const minY = Math.min(window.innerHeight - 24, cardH + topSafeClearance);
-        // Align popup bottom arrow directly with the top edge of the clicked 3D icon
-        const clampedY = Math.max(minY, Math.min(window.innerHeight - 24, iconTopY - 8));
-        anchorEl.style.opacity = '1';
-        anchorEl.style.pointerEvents = 'auto';
-        anchorEl.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0) translate(-50%, -100%)`;
-      };
-      syncPopupRef.current = syncPopupPosition;
-
-      // Project 3D worker/device pins directly onto overlay DOM elements at 60fps
-      const cw = container.clientWidth || window.innerWidth;
-      const ch = container.clientHeight || window.innerHeight;
+      // Project 3D worker/device pins onto overlay DOM elements only when screen position changes
+      const { width: cw, height: ch } = containerRectRef.current;
       projectedPinsRef.current.forEach((pin) => {
         const el = pinElsRef.current.get(pin.key);
         if (!el) return;
         tmpVec.copy(pin.worldPos).project(camera);
         if (tmpVec.z > 1 || tmpVec.z < -1) {
-          el.style.opacity = '0';
-          el.style.pointerEvents = 'none';
+          if (pinRenderCacheRef.current.get(pin.key) !== 'hidden') {
+            el.style.opacity = '0';
+            el.style.pointerEvents = 'none';
+            pinRenderCacheRef.current.set(pin.key, 'hidden');
+          }
           return;
         }
-        const sx = (tmpVec.x * 0.5 + 0.5) * cw;
-        const sy = (-tmpVec.y * 0.5 + 0.5) * ch;
-        el.style.opacity = '1';
-        el.style.pointerEvents = 'auto';
-        el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        const sx = ((tmpVec.x * 0.5 + 0.5) * cw).toFixed(1);
+        const sy = ((-tmpVec.y * 0.5 + 0.5) * ch).toFixed(1);
+        const cacheVal = `${sx},${sy}`;
+        if (pinRenderCacheRef.current.get(pin.key) !== cacheVal) {
+          el.style.opacity = '1';
+          el.style.pointerEvents = 'auto';
+          el.style.transform = `translate3d(${sx}px, ${sy}px, 0) translate(-50%, -100%)`;
+          pinRenderCacheRef.current.set(pin.key, cacheVal);
+        }
       });
       syncPopupPosition();
     };
 
-    animate();
+    animId = requestAnimationFrame(animate);
 
     return () => {
+      isDisposed = true;
       cancelAnimationFrame(animId);
       resizeObserver.disconnect();
       window.removeEventListener('resize', updateSize);
+      window.removeEventListener('scroll', refreshRect);
       controls.removeEventListener('start', stopTween);
       domEl.removeEventListener('pointerdown', handlePointerDown);
       domEl.removeEventListener('pointermove', handlePointerMove);
@@ -782,9 +836,11 @@ export function Shipyard3DScene({
       sceneRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
+      pinRenderCacheRef.current.clear();
+      lastPopupTransformRef.current = '';
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [qualityMode]);
 
   // 2. Rebuild Yard vs Single-Project Inspection model
   useEffect(() => {
@@ -806,7 +862,7 @@ export function Shipyard3DScene({
     setHoveredVessel(null);
 
     if (viewScope === 'yard') {
-      const built = buildFullShipyardYard(scene);
+      const built = buildFullShipyardYard(scene, qualityMode);
       activeGroupRef.current = built.yardGroup;
       cranesRef.current = built.cranes;
       vehiclesRef.current = built.vehicles;
@@ -814,9 +870,13 @@ export function Shipyard3DScene({
       interactiveShipsRef.current = built.interactiveShips;
       labelSpritesRef.current = built.labelSprites;
       berthHighlightRef.current = built.berthHighlightGroup;
+      built.labelSprites.forEach((sp) => {
+        sp.visible = showLabelsRef.current;
+      });
+      built.berthHighlightGroup.visible = showBerthHalosRef.current;
     } else {
       const kind = resolveShipKindFromProject(projectId);
-      const built = buildProjectInspectionDock(scene, kind);
+      const built = buildProjectInspectionDock(scene, kind, qualityMode);
       activeGroupRef.current = built.projectGroup;
       shipHandleRef.current = built.shipHandle;
       baseProjectShipYRef.current = built.baseShipY;
@@ -829,7 +889,19 @@ export function Shipyard3DScene({
     cameraTweenRef.current.targetLook.set(...nextCam.target);
     cameraTweenRef.current.active = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewScope, projectId]);
+  }, [viewScope, projectId, qualityMode]);
+
+  useEffect(() => {
+    labelSpritesRef.current.forEach((sp) => {
+      sp.visible = showLabels;
+    });
+  }, [showLabels]);
+
+  useEffect(() => {
+    if (berthHighlightRef.current) {
+      berthHighlightRef.current.visible = showShipDistributionLayer;
+    }
+  }, [showShipDistributionLayer]);
 
   const [fenceSyncVersion, setFenceSyncVersion] = useState(0);
 
@@ -852,6 +924,7 @@ export function Shipyard3DScene({
     fencePulseMatsRef.current = [];
     devicePulseRingsRef.current = [];
     fenceMeshesRef.current = [];
+    pinRenderCacheRef.current.clear();
 
     const overlayGroup = new THREE.Group();
 
@@ -870,13 +943,13 @@ export function Shipyard3DScene({
     }
 
     if (showPersonnelLayer && workerSpecs3d.length > 0) {
-      const wGroup = build3DWorkersGroup(workerSpecs3d);
+      const wGroup = build3DWorkersGroup(workerSpecs3d, false);
       overlayGroup.add(wGroup);
     }
 
     scene.add(overlayGroup);
     overlayGroupRef.current = overlayGroup;
-  }, [viewScope, projectId, showFenceLayer, showDeviceLayer, showPersonnelLayer, deviceSpecs3d, workerSpecs3d, fenceSyncVersion]);
+  }, [viewScope, projectId, qualityMode, showFenceLayer, showDeviceLayer, showPersonnelLayer, deviceSpecs3d, workerSpecs3d, fenceSyncVersion]);
 
   // 4. Floor & layer highlighting in project mode
   useEffect(() => {

@@ -49,6 +49,8 @@ import {
   UserCheck,
   FolderTree,
   FolderKanban,
+  Gauge,
+  Zap,
   X
 } from 'lucide-react';
 import { getStoredProjects, resolveCanonicalProjectId } from '@/src/data/mockProjects';
@@ -65,6 +67,7 @@ import { DepartmentNode } from '@/src/data/departmentData';
 import { PersonnelTracking3DScene, TrackingCameraPreset } from './PersonnelTracking3DScene';
 import { RouteMode } from './shipyard3d/shipyardPathfinding';
 import { getShipFloorsForProject } from './shipyard3d/shipyardVessels';
+import { useShipyard3DQuality } from './shipyard3d/shipyardQuality';
 
 interface PersonnelTrackingProps {
   initialPersonId?: string;
@@ -110,6 +113,7 @@ export function PersonnelTracking({
     focusOnlySelectedProp ? 'follow' : 'overview'
   );
   const [presetVersion, setPresetVersion] = useState<number>(0);
+  const [qualityMode, setQualityMode] = useShipyard3DQuality();
   const [selectedFloor, setSelectedFloor] = useState<number | 'all'>('all');
   // 项目关联人员筛选 ('all' 或具体 projectId)
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string>('all');
@@ -538,6 +542,7 @@ export function PersonnelTracking({
             playbackSpeed={playbackSpeed}
             cameraPreset={cameraPreset}
             presetVersion={presetVersion}
+            qualityMode={qualityMode}
             onRouteStatsChange={setRouteStats}
           />
         </div>
@@ -867,6 +872,24 @@ export function PersonnelTracking({
                 </button>
               ))}
             </div>
+
+            {/* 低配流畅模式切换 */}
+            <button
+              onClick={() => setQualityMode(qualityMode === 'low' ? 'standard' : 'low')}
+              className={`border px-2.5 py-1.5 rounded-xl shadow-lg font-bold text-xs flex items-center gap-1 transition-all cursor-pointer backdrop-blur-md ${
+                qualityMode === 'low'
+                  ? 'bg-emerald-950/90 border-emerald-400/70 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
+                  : 'bg-slate-900/90 border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+              title={
+                qualityMode === 'low'
+                  ? '已开启低配流畅模式，点击切回标准画质'
+                  : '点击切换为低配流畅模式（降低内存与显卡占用）'
+              }
+            >
+              {qualityMode === 'low' ? <Zap className="w-3.5 h-3.5" /> : <Gauge className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{qualityMode === 'low' ? '低配流畅' : '低配模式'}</span>
+            </button>
 
             {/* 网页全屏按钮 */}
             <button

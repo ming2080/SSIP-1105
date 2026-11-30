@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getStoredFences, fencePointsToWorld3D } from '@/src/data/fenceStorage';
 import { getEquivalentProjectIds, resolveCanonicalProjectId } from '@/src/data/mockProjects';
+import { markSharedResource } from './shipyardMaterials';
 
 export interface Spatial3DAnchor {
   id: string;
@@ -254,6 +255,64 @@ export function build3DFencesGroup(
   return { group, pulseMaterials };
 }
 
+// Shared overlay geometries & common materials so rebuilding overlays costs almost zero allocations
+const sharedWorkerBodyGeo = markSharedResource(new THREE.CylinderGeometry(0.32, 0.38, 1.15, 8));
+const sharedWorkerHelmetGeo = markSharedResource(new THREE.SphereGeometry(0.32, 8, 6));
+const sharedWorkerRingGeo = markSharedResource(new THREE.RingGeometry(0.65, 0.95, 16).rotateX(-Math.PI / 2));
+
+const sharedWorkerVestMats = new Map<string, THREE.MeshStandardMaterial>();
+const sharedWorkerHelmetMats = new Map<string, THREE.MeshStandardMaterial>();
+const sharedWorkerRingMats = new Map<string, THREE.MeshBasicMaterial>();
+
+function getWorkerMats(status: Worker3DSpec['status']) {
+  if (!sharedWorkerVestMats.has(status)) {
+    const vestColor = status === 'alarm' ? 0xef4444 : status === 'offline' ? 0xf59e0b : 0x10b981;
+    const helmetColor = status === 'alarm' ? 0xff1744 : 0xea580c;
+    const ringColor = status === 'alarm' ? 0xff1744 : 0x00e5ff;
+    sharedWorkerVestMats.set(status, markSharedResource(new THREE.MeshStandardMaterial({ color: vestColor, roughness: 0.5 })));
+    sharedWorkerHelmetMats.set(status, markSharedResource(new THREE.MeshStandardMaterial({ color: helmetColor, roughness: 0.35 })));
+    sharedWorkerRingMats.set(
+      status,
+      markSharedResource(
+        new THREE.MeshBasicMaterial({
+          color: ringColor,
+          transparent: true,
+          opacity: 0.7,
+          side: THREE.DoubleSide,
+        })
+      )
+    );
+  }
+  return {
+    vestMat: sharedWorkerVestMats.get(status)!,
+    helmetMat: sharedWorkerHelmetMats.get(status)!,
+    ringMat: sharedWorkerRingMats.get(status)!,
+  };
+}
+
+const sharedDevicePoleMat = markSharedResource(
+  new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.6, roughness: 0.35 })
+);
+const sharedCamHeadGeo = markSharedResource(new THREE.BoxGeometry(0.7, 0.5, 1.1));
+const sharedCamHeadMat = markSharedResource(new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.4 }));
+const sharedFovConeGeo = markSharedResource(new THREE.ConeGeometry(3.2, 6.5, 10, 1, true));
+const sharedFovConeMat = markSharedResource(
+  new THREE.MeshBasicMaterial({
+    color: 0xa855f7,
+    transparent: true,
+    opacity: 0.16,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  })
+);
+const sharedGasBoxGeo = markSharedResource(new THREE.BoxGeometry(0.95, 1.1, 0.7));
+const sharedGasBoxMat = markSharedResource(
+  new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.45 })
+);
+const sharedStrobeGeo = markSharedResource(new THREE.SphereGeometry(0.6, 10, 8));
+const sharedStrobeMat = markSharedResource(new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+const sharedStationDishGeo = markSharedResource(new THREE.CylinderGeometry(0.8, 0.35, 1.1, 8));
+
 /**
  * Build 3D IoT hardware beacons (Base Stations, Gas Detectors, Alarm Strobes, AI Cameras)
  * with animated pulsing coverage rings.
@@ -274,54 +333,34 @@ export function build3DDevicesGroup(devices: Device3DSpec[]): {
 
     const poleHeight = dev.category === 'main_station' ? 7.5 : dev.category === 'camera' ? 5.2 : 3.2;
     const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.18, 0.24, poleHeight, 8),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.6, roughness: 0.35 })
+      new THREE.CylinderGeometry(0.18, 0.24, poleHeight, 6),
+      sharedDevicePoleMat
     );
     pole.position.y = poleHeight / 2;
-    pole.castShadow = true;
     devGroup.add(pole);
 
     // Hardware head by category
     if (dev.category === 'main_station') {
       const dish = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.8, 0.35, 1.1, 10),
+        sharedStationDishGeo,
         new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.6 })
       );
       dish.position.y = poleHeight + 0.5;
       devGroup.add(dish);
     } else if (dev.category === 'gas_detector') {
-      const box = new THREE.Mesh(
-        new THREE.BoxGeometry(0.95, 1.1, 0.7),
-        new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.45 })
-      );
+      const box = new THREE.Mesh(sharedGasBoxGeo, sharedGasBoxMat);
       box.position.y = poleHeight + 0.4;
       devGroup.add(box);
     } else if (dev.category === 'alarm') {
-      const strobe = new THREE.Mesh(
-        new THREE.SphereGeometry(0.6, 12, 10),
-        new THREE.MeshBasicMaterial({ color: 0xf97316 })
-      );
+      const strobe = new THREE.Mesh(sharedStrobeGeo, sharedStrobeMat);
       strobe.position.y = poleHeight + 0.45;
       devGroup.add(strobe);
     } else {
-      // AI Camera dome + translucent FOV cone
-      const camHead = new THREE.Mesh(
-        new THREE.BoxGeometry(0.7, 0.5, 1.1),
-        new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.4 })
-      );
+      const camHead = new THREE.Mesh(sharedCamHeadGeo, sharedCamHeadMat);
       camHead.position.y = poleHeight + 0.25;
       devGroup.add(camHead);
 
-      const fovCone = new THREE.Mesh(
-        new THREE.ConeGeometry(3.2, 6.5, 14, 1, true),
-        new THREE.MeshBasicMaterial({
-          color: 0xa855f7,
-          transparent: true,
-          opacity: 0.16,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        })
-      );
+      const fovCone = new THREE.Mesh(sharedFovConeGeo, sharedFovConeMat);
       fovCone.rotation.x = Math.PI * 0.65;
       fovCone.position.set(0, poleHeight - 1.5, 2.8);
       devGroup.add(fovCone);
@@ -329,7 +368,7 @@ export function build3DDevicesGroup(devices: Device3DSpec[]): {
 
     // Coverage ring on ground/deck
     const radius = Math.max(4, Math.min(18, dev.coverageRadius * 0.12));
-    const ringGeo = new THREE.RingGeometry(radius * 0.86, radius, 32);
+    const ringGeo = new THREE.RingGeometry(radius * 0.86, radius, 22);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
       color: col,
@@ -353,7 +392,7 @@ export function build3DDevicesGroup(devices: Device3DSpec[]): {
 /**
  * Build 3D worker figures (safety helmet + high-vis torso) standing at yard & ship coordinates.
  */
-export function build3DWorkersGroup(workers: Worker3DSpec[]): THREE.Group {
+export function build3DWorkersGroup(workers: Worker3DSpec[], shadows = false): THREE.Group {
   const group = new THREE.Group();
 
   workers.forEach((w) => {
@@ -362,39 +401,19 @@ export function build3DWorkersGroup(workers: Worker3DSpec[]): THREE.Group {
     wg.position.set(x, y, z);
     wg.userData = { workerId: w.id, workerPayload: w.payload };
 
-    const vestColor = w.status === 'alarm' ? 0xef4444 : w.status === 'offline' ? 0xf59e0b : 0x10b981;
-    const helmetColor = w.status === 'alarm' ? 0xff1744 : 0xea580c;
+    const { vestMat, helmetMat, ringMat } = getWorkerMats(w.status);
 
-    // Torso
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32, 0.38, 1.15, 8),
-      new THREE.MeshStandardMaterial({ color: vestColor, roughness: 0.5 })
-    );
+    const body = new THREE.Mesh(sharedWorkerBodyGeo, vestMat);
     body.position.y = 0.65;
-    body.castShadow = true;
+    body.castShadow = shadows;
     wg.add(body);
 
-    // Safety helmet
-    const helmet = new THREE.Mesh(
-      new THREE.SphereGeometry(0.32, 10, 8),
-      new THREE.MeshStandardMaterial({ color: helmetColor, roughness: 0.35 })
-    );
+    const helmet = new THREE.Mesh(sharedWorkerHelmetGeo, helmetMat);
     helmet.position.y = 1.45;
-    helmet.castShadow = true;
+    helmet.castShadow = shadows;
     wg.add(helmet);
 
-    // Ground status halo ring
-    const ringGeo = new THREE.RingGeometry(0.65, 0.95, 20);
-    ringGeo.rotateX(-Math.PI / 2);
-    const ring = new THREE.Mesh(
-      ringGeo,
-      new THREE.MeshBasicMaterial({
-        color: w.status === 'alarm' ? 0xff1744 : 0x00e5ff,
-        transparent: true,
-        opacity: 0.7,
-        side: THREE.DoubleSide,
-      })
-    );
+    const ring = new THREE.Mesh(sharedWorkerRingGeo, ringMat);
     ring.position.y = 0.12;
     wg.add(ring);
 

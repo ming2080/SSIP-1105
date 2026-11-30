@@ -65,6 +65,7 @@ import {
 import { ViewType } from '@/src/types';
 import { getStoredSystemUsers } from '@/src/data/userManagementData';
 import { Shipyard3DScene, YardCameraPreset } from './Shipyard3DScene';
+import { useShipyard3DQuality } from './shipyard3d/shipyardQuality';
 import { getShipFloorsForProject } from './shipyard3d/shipyardVessels';
 import { getStoredAlarmRecords, saveStoredAlarmRecords } from '@/src/data/alarmRecordData';
 import { getStoredFences } from '@/src/data/fenceStorage';
@@ -2443,6 +2444,8 @@ export function Dashboard({
   const [presetVersion, setPresetVersion] = useState<number>(0);
   const [isAutoOrbit, setIsAutoOrbit] = useState<boolean>(false);
   const [simulateTide, setSimulateTide] = useState<boolean>(false);
+  const [qualityMode, setQualityMode] = useShipyard3DQuality();
+  const [isViewControlExpanded, setIsViewControlExpanded] = useState<boolean>(false);
 
   useEffect(() => {
     setCameraPreset('overview');
@@ -3105,6 +3108,7 @@ export function Dashboard({
           presetVersion={presetVersion}
           autoRotate={isAutoOrbit}
           simulateTide={simulateTide}
+          qualityMode={qualityMode}
           showLabels={!showShipDistributionLayer}
           showPersonnelLayer={showPersonnelLayer}
           showDeviceLayer={showDeviceLayer}
@@ -4905,8 +4909,10 @@ export function Dashboard({
             left: isPanelsVisible ? 'calc(var(--hud-col-w, 330px) + clamp(20px, 2vw, 34px))' : '16px',
           }}
         >
-          {/* 图层控制核心面板 */}
-          <div className="bg-[#061833]/92 border border-[#00d2ff]/40 rounded-2xl p-2 shadow-[0_12px_32px_rgba(0,0,0,0.7),0_0_20px_rgba(0,210,255,0.15)] backdrop-blur-xl flex flex-col gap-1.5 w-[130px]">
+          {/* 左侧垂直功能列：图层控制核心面板 + 下方独立可收放 3D视角 切换按钮 */}
+          <div className="flex flex-col gap-2 w-[130px] shrink-0">
+            {/* 图层控制核心面板 */}
+            <div className="bg-[#061833]/92 border border-[#00d2ff]/40 rounded-2xl p-2 shadow-[0_12px_32px_rgba(0,0,0,0.7),0_0_20px_rgba(0,210,255,0.15)] backdrop-blur-xl flex flex-col gap-1.5 w-full">
             {/* 面板头部 */}
             <div className="flex items-center justify-between pb-1 border-b border-[#1f4a7c]/60 px-1 mb-0.5">
               <div className="flex items-center gap-1 text-[10px] font-bold text-[#e2f1ff] tracking-wider">
@@ -5116,6 +5122,149 @@ export function Dashboard({
                 </div>
               </button>
             )}
+            </div>
+
+            {/* 🧭 可收放 3D视角 控制区（置于图层面板下方，不占用主屏顶部位置） */}
+            <div className="bg-[#061833]/92 border border-[#00d2ff]/40 rounded-2xl p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.7),0_0_20px_rgba(0,210,255,0.15)] backdrop-blur-xl flex flex-col gap-1.5 w-full">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsViewControlExpanded((prev) => !prev);
+                }}
+                className={`w-full px-1.5 py-1 rounded-xl flex items-center justify-between gap-1 text-left cursor-pointer transition-all ${
+                  isViewControlExpanded
+                    ? 'bg-[#00d2ff]/18 text-white'
+                    : 'hover:bg-white/5 text-[#e2f1ff]'
+                }`}
+                title={isViewControlExpanded ? '收起 3D视角 切换面板' : '展开 3D视角 切换与性能控制'}
+              >
+                <div className="flex items-center gap-1 min-w-0">
+                  <OrbitIcon className="w-3.5 h-3.5 text-[#00e5ff] shrink-0" />
+                  <span className="text-[10px] font-bold tracking-wider whitespace-nowrap">3D视角</span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {!isViewControlExpanded && (
+                    <span className="text-[8px] font-mono text-[#00e5ff] bg-[#00e5ff]/10 px-1 py-0.2 rounded border border-[#00e5ff]/30">
+                      {(viewScope === 'yard'
+                        ? ({ overview: '鸟瞰', slipway: '船台', pier: '码头', top: '俯视' } as Record<string, string>)
+                        : ({ overview: '轴测', side: '左舷', top: '甲板', stern: '艉部' } as Record<string, string>)
+                      )[cameraPreset] || '视角'}
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-[#00d2ff] transition-transform duration-200 ${
+                      isViewControlExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
+                </div>
+              </button>
+
+              {isViewControlExpanded && (
+                <div className="flex flex-col gap-1.5 pt-1 border-t border-[#1f4a7c]/60 animate-fadeIn">
+                  <div className="grid grid-cols-2 gap-1">
+                    {(viewScope === 'yard'
+                      ? ([
+                        { id: 'overview', label: '全景鸟瞰' },
+                        { id: 'slipway', label: '船台重吊' },
+                        { id: 'pier', label: '舾装码头' },
+                        { id: 'top', label: '正顶俯视' },
+                      ] as { id: YardCameraPreset; label: string }[])
+                      : ([
+                        { id: 'overview', label: '标准轴测' },
+                        { id: 'side', label: '左舷平视' },
+                        { id: 'top', label: '俯视甲板' },
+                        { id: 'stern', label: '机舱艉部' },
+                      ] as { id: YardCameraPreset; label: string }[])
+                    ).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setCameraPreset(item.id);
+                          setPresetVersion((v) => v + 1);
+                        }}
+                        className={`px-1 py-1 rounded-lg text-[10px] font-medium transition-all cursor-pointer text-center whitespace-nowrap ${cameraPreset === item.id
+                          ? 'bg-[#00d2ff]/25 text-white border border-[#00d2ff]/70 shadow-[0_0_8px_rgba(0,210,255,0.35)]'
+                          : 'bg-[#0b2447]/45 text-[#8ab4f8] hover:text-white hover:bg-white/10 border border-[#1f4a7c]/50'
+                          }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="h-px bg-[#1f4a7c]/50" />
+
+                  <div className="flex flex-col gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setIsAutoOrbit((prev) => !prev)}
+                      className={`w-full px-2 py-1 rounded-lg text-[10px] font-medium transition-all cursor-pointer flex items-center justify-between ${isAutoOrbit
+                        ? 'bg-[#00e676]/20 text-[#00e676] border border-[#00e676]/60'
+                        : 'bg-[#0b2447]/45 text-[#8ab4f8] hover:text-white hover:bg-white/10 border border-[#1f4a7c]/50'
+                        }`}
+                      title="开启或关闭三维场景自动慢速巡航"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <span className={`w-1.5 h-1.5 rounded-full ${isAutoOrbit ? 'bg-[#00e676] animate-pulse' : 'bg-[#8ab4f8]/60'}`} />
+                        <span>自动巡航</span>
+                      </span>
+                      <span className="text-[9px] font-mono opacity-80">{isAutoOrbit ? 'ON' : 'OFF'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSimulateTide((prev) => !prev)}
+                      className={`w-full px-2 py-1 rounded-lg text-[10px] font-medium transition-all cursor-pointer flex items-center justify-between ${simulateTide
+                        ? 'bg-[#38bdf8]/25 text-[#38bdf8] border border-[#38bdf8]/70'
+                        : 'bg-[#0b2447]/45 text-[#8ab4f8] hover:text-white hover:bg-white/10 border border-[#1f4a7c]/50'
+                        }`}
+                      title="开启或关闭潮汐水位涨落与船舶随波浮沉模拟"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Waves className="w-3 h-3" />
+                        <span>模拟潮汐</span>
+                      </span>
+                      <span className="text-[9px] font-mono opacity-80">{simulateTide ? 'ON' : 'OFF'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setQualityMode(qualityMode === 'low' ? 'standard' : 'low')}
+                      className={`w-full px-2 py-1 rounded-lg text-[10px] font-medium transition-all cursor-pointer flex items-center justify-between ${qualityMode === 'low'
+                        ? 'bg-[#00e676]/20 text-[#00e676] border border-[#00e676]/70 shadow-[0_0_8px_rgba(0,230,118,0.28)]'
+                        : 'bg-[#0b2447]/45 text-[#8ab4f8] hover:text-white hover:bg-white/10 border border-[#1f4a7c]/50'
+                        }`}
+                      title={
+                        qualityMode === 'low'
+                          ? '已开启低配流畅模式（关闭实时阴影与高精度水天特效，大幅降低内存和显卡占用），点击切回标准画质'
+                          : '当前为标准画质，如电脑配置较低或觉得卡顿可点击切换至低配流畅模式'
+                      }
+                    >
+                      <span className="flex items-center gap-1.5">
+                        {qualityMode === 'low' ? <Zap className="w-3 h-3" /> : <Gauge className="w-3 h-3" />}
+                        <span>{qualityMode === 'low' ? '低配流畅' : '低配模式'}</span>
+                      </span>
+                      <span className="text-[9px] font-mono opacity-80">{qualityMode === 'low' ? 'ON' : 'OFF'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCameraPreset('overview');
+                        setPresetVersion((v) => v + 1);
+                      }}
+                      className="w-full px-2 py-1 rounded-lg text-[10px] font-medium bg-[#0b2447]/45 text-[#8ab4f8] hover:text-[#00e5ff] hover:bg-white/10 border border-[#1f4a7c]/50 transition-colors cursor-pointer flex items-center justify-center gap-1"
+                      title="重置默认视角 (支持左键旋转 / 右键平移 / 滚轮缩放)"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>重置默认视角</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* 🎯 仅当用户主动点击设备类型筛选时弹出二级多选菜单，选择后可收起 */}
@@ -5450,87 +5599,6 @@ export function Dashboard({
 
           {/* 中间上层漫游控制 */}
           <div className="flex-1 relative">
-            {/* Three.js 三维视角控制胶囊条 (悬浮于中间空旷区域上方，不遮挡面板，窄屏自动折行不裁切) */}
-            <div
-              onClick={(e) => e.stopPropagation()}
-              onMouseDown={(e) => e.stopPropagation()}
-              className="absolute top-3 left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex flex-wrap justify-center items-center gap-1 max-w-[calc(100%-12px)] bg-[#041731]/85 border border-[#00d2ff]/45 backdrop-blur-xl px-2 py-1 rounded-2xl shadow-[0_6px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(0,210,255,0.2)] whitespace-nowrap"
-            >
-              <OrbitIcon className="w-3.5 h-3.5 text-[#00e5ff] ml-1 shrink-0" />
-              <span className="text-[10px] font-bold text-[#8ab4f8] pr-1 border-r border-[#1f4a7c]/70">
-                3D视角
-              </span>
-              {(viewScope === 'yard'
-                ? ([
-                  { id: 'overview', label: '全景鸟瞰' },
-                  { id: 'slipway', label: '船台重吊' },
-                  { id: 'pier', label: '舾装码头' },
-                  { id: 'top', label: '正顶俯视' },
-                ] as { id: YardCameraPreset; label: string }[])
-                : ([
-                  { id: 'overview', label: '标准轴测' },
-                  { id: 'side', label: '左舷平视' },
-                  { id: 'top', label: '俯视甲板' },
-                  { id: 'stern', label: '机舱艉部' },
-                ] as { id: YardCameraPreset; label: string }[])
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setCameraPreset(item.id);
-                    setPresetVersion((v) => v + 1);
-                  }}
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-all cursor-pointer ${cameraPreset === item.id
-                    ? 'bg-[#00d2ff]/25 text-white border border-[#00d2ff]/70 shadow-[0_0_8px_rgba(0,210,255,0.35)]'
-                    : 'text-[#8ab4f8] hover:text-white hover:bg-white/10 border border-transparent'
-                    }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-
-              <div className="w-px h-3 bg-[#1f4a7c]/80 mx-0.5" />
-
-              <button
-                type="button"
-                onClick={() => setIsAutoOrbit((prev) => !prev)}
-                className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-all cursor-pointer flex items-center gap-1 ${isAutoOrbit
-                  ? 'bg-[#00e676]/20 text-[#00e676] border border-[#00e676]/60'
-                  : 'text-[#8ab4f8] hover:text-white hover:bg-white/10 border border-transparent'
-                  }`}
-                title="开启或关闭三维场景自动慢速巡航"
-              >
-                <span className={`w-1.5 h-1.5 rounded-full ${isAutoOrbit ? 'bg-[#00e676] animate-pulse' : 'bg-[#8ab4f8]/60'}`} />
-                <span>自动巡航</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSimulateTide((prev) => !prev)}
-                className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-all cursor-pointer flex items-center gap-1 ${simulateTide
-                  ? 'bg-[#38bdf8]/25 text-[#38bdf8] border border-[#38bdf8]/70'
-                  : 'text-[#8ab4f8] hover:text-white hover:bg-white/10 border border-transparent'
-                  }`}
-                title="开启或关闭潮汐水位涨落与船舶随波浮沉模拟"
-              >
-                <Waves className="w-3 h-3" />
-                <span>模拟潮汐</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setCameraPreset('overview');
-                  setPresetVersion((v) => v + 1);
-                }}
-                className="p-1 rounded-full text-[#8ab4f8] hover:text-[#00e5ff] hover:bg-white/10 transition-colors cursor-pointer"
-                title="重置默认视角 (支持左键旋转 / 右键平移 / 滚轮缩放)"
-              >
-                <RotateCcw className="w-3 h-3" />
-              </button>
-            </div>
-
             {/* 隐藏数据面板状态下的全景漫游提示气泡（仅普通模式可进入） */}
             {!exhibitionMode && !isPanelsVisible && (
               <div
