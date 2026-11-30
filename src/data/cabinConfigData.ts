@@ -746,7 +746,493 @@ export const getStoredCabinPersonnel = (projectId?: string): CabinPersonnelItem[
 export const saveStoredCabinPersonnel = (list: CabinPersonnelItem[]) => {
   try {
     localStorage.setItem(CABIN_PERSONNEL_STORAGE_KEY, JSON.stringify(list));
+    window.dispatchEvent(new CustomEvent('cabin_personnel_updated', { detail: list }));
   } catch (err) {
     console.error('Failed to save cabin personnel', err);
   }
 };
+
+// ============================================================================
+// 有限空间标签进出舱扫描流水与实时关联状态
+// ============================================================================
+
+export interface CabinTagScanRecord {
+  id: string;
+  cabinId: string;
+  cabinCode?: string;
+  cabinName: string;
+  projectId?: string;
+  workerName: string;
+  tagCode: string;
+  direction: 'in' | 'out';
+  scanTime: string;
+  deviceCode?: string;
+  deviceName?: string;
+  role?: string;
+  team?: string;
+}
+
+const CABIN_SCAN_LOGS_STORAGE_KEY = 'shipyard_cabin_scan_logs_v1';
+const WORKFACES_STORAGE_KEY_REF = 'smart_shipyard_workfaces_v3';
+
+export const INITIAL_CABIN_SCAN_LOGS: CabinTagScanRecord[] = [
+  // 1#液货舱 (WF-2026-001 / WF-LNG-01) 当前作业中已扫入进舱的6名人员
+  {
+    id: 'SCAN-INIT-001',
+    cabinId: 'WF-2026-001',
+    cabinCode: 'WF-LNG-01',
+    cabinName: '1#液货舱绝热合拢作业面',
+    projectId: 'PRJ-2026-LNG01',
+    workerName: '赵宏',
+    tagCode: 'TAG-UWB-901',
+    direction: 'in',
+    scanTime: '2026-11-11 08:15:10',
+    deviceCode: 'EX-01-A',
+    deviceName: '1#液货舱人孔直梯进舱激励器',
+    role: '绝热装配工',
+    team: '绝热合拢班'
+  },
+  {
+    id: 'SCAN-INIT-002',
+    cabinId: 'WF-2026-001',
+    cabinCode: 'WF-LNG-01',
+    cabinName: '1#液货舱绝热合拢作业面',
+    projectId: 'PRJ-2026-LNG01',
+    workerName: '钱大勇',
+    tagCode: 'TAG-UWB-902',
+    direction: 'in',
+    scanTime: '2026-11-11 08:20:05',
+    deviceCode: 'EX-01-A',
+    deviceName: '1#液货舱人孔直梯进舱激励器',
+    role: '特种焊工',
+    team: '绝热合拢班'
+  },
+  {
+    id: 'SCAN-INIT-003',
+    cabinId: 'WF-2026-001',
+    cabinCode: 'WF-LNG-01',
+    cabinName: '1#液货舱绝热合拢作业面',
+    projectId: 'PRJ-2026-LNG01',
+    workerName: '李强',
+    tagCode: 'TAG-UWB-904',
+    direction: 'in',
+    scanTime: '2026-11-11 08:30:18',
+    deviceCode: 'EX-01-A',
+    deviceName: '1#液货舱人孔直梯进舱激励器',
+    role: '氩弧焊工',
+    team: '绝热合拢班'
+  },
+  {
+    id: 'SCAN-INIT-004',
+    cabinId: 'WF-2026-001',
+    cabinCode: 'WF-LNG-01',
+    cabinName: '1#液货舱绝热合拢作业面',
+    projectId: 'PRJ-2026-LNG01',
+    workerName: '孙学文',
+    tagCode: 'TAG-UWB-905',
+    direction: 'in',
+    scanTime: '2026-11-11 08:45:02',
+    deviceCode: 'EX-01-A',
+    deviceName: '1#液货舱人孔直梯进舱激励器',
+    role: '合拢校正工',
+    team: '绝热合拢班'
+  },
+  {
+    id: 'SCAN-INIT-005',
+    cabinId: 'WF-2026-001',
+    cabinCode: 'WF-LNG-01',
+    cabinName: '1#液货舱绝热合拢作业面',
+    projectId: 'PRJ-2026-LNG01',
+    workerName: '吴建军',
+    tagCode: 'TAG-UWB-906',
+    direction: 'in',
+    scanTime: '2026-11-11 09:00:11',
+    deviceCode: 'EX-01-A',
+    deviceName: '1#液货舱人孔直梯进舱激励器',
+    role: '装配钳工',
+    team: '绝热合拢班'
+  },
+  {
+    id: 'SCAN-INIT-006',
+    cabinId: 'WF-2026-001',
+    cabinCode: 'WF-LNG-01',
+    cabinName: '1#液货舱绝热合拢作业面',
+    projectId: 'PRJ-2026-LNG01',
+    workerName: '郑立明',
+    tagCode: 'TAG-UWB-907',
+    direction: 'in',
+    scanTime: '2026-11-11 09:10:22',
+    deviceCode: 'EX-01-A',
+    deviceName: '1#液货舱人孔直梯进舱激励器',
+    role: '探伤无损检测员',
+    team: '质检部'
+  },
+  // 右舷双层底压载水舱清渣作业面 (WF-VLOC-03)：3人已扫入进舱，张福山未被扫到(保持未进舱)
+  {
+    id: 'SCAN-INIT-101',
+    cabinId: 'WF-VLOC-03',
+    cabinCode: 'WF-VLOC-03',
+    cabinName: '右舷双层底压载水舱清渣作业面',
+    projectId: 'PRJ-2026-VLOC03',
+    workerName: '刘海明',
+    tagCode: 'UWB-VLOC-01',
+    direction: 'in',
+    scanTime: '2026-11-11 09:02:10',
+    deviceCode: 'EX-02-A',
+    deviceName: '双层底压载舱主入舱通道激励器',
+    role: '专职监护员',
+    team: '外协工程一队-压载舱清理班'
+  },
+  {
+    id: 'SCAN-INIT-102',
+    cabinId: 'WF-VLOC-03',
+    cabinCode: 'WF-VLOC-03',
+    cabinName: '右舷双层底压载水舱清渣作业面',
+    projectId: 'PRJ-2026-VLOC03',
+    workerName: '何文斌',
+    tagCode: 'UWB-VLOC-02',
+    direction: 'in',
+    scanTime: '2026-11-11 09:04:25',
+    deviceCode: 'EX-02-A',
+    deviceName: '双层底压载舱主入舱通道激励器',
+    role: '清理工',
+    team: '外协工程一队-压载舱清理班'
+  },
+  {
+    id: 'SCAN-INIT-103',
+    cabinId: 'WF-VLOC-03',
+    cabinCode: 'WF-VLOC-03',
+    cabinName: '右舷双层底压载水舱清渣作业面',
+    projectId: 'PRJ-2026-VLOC03',
+    workerName: '宋立强',
+    tagCode: 'UWB-VLOC-03',
+    direction: 'in',
+    scanTime: '2026-11-11 09:06:40',
+    deviceCode: 'EX-02-A',
+    deviceName: '双层底压载舱主入舱通道激励器',
+    role: '清理工',
+    team: '外协工程一队-压载舱清理班'
+  },
+  // 主发电机辅机舱管系安装作业面 (WF-2026-004 / WF-AFR-04)：已进舱并已扫码出舱
+  {
+    id: 'SCAN-INIT-201',
+    cabinId: 'WF-2026-004',
+    cabinCode: 'WF-AFR-04',
+    cabinName: '主发电机辅机舱管系安装作业面',
+    projectId: 'PRJ-2026-AFR05',
+    workerName: '黄勇',
+    tagCode: 'TAG-UWB-801',
+    direction: 'in',
+    scanTime: '2026-11-10 08:35:00',
+    deviceCode: 'EX-03-A',
+    deviceName: '辅机舱人孔进舱激励器'
+  },
+  {
+    id: 'SCAN-INIT-202',
+    cabinId: 'WF-2026-004',
+    cabinCode: 'WF-AFR-04',
+    cabinName: '主发电机辅机舱管系安装作业面',
+    projectId: 'PRJ-2026-AFR05',
+    workerName: '谢建平',
+    tagCode: 'TAG-UWB-802',
+    direction: 'in',
+    scanTime: '2026-11-10 08:36:12',
+    deviceCode: 'EX-03-A',
+    deviceName: '辅机舱人孔进舱激励器'
+  },
+  {
+    id: 'SCAN-INIT-203',
+    cabinId: 'WF-2026-004',
+    cabinCode: 'WF-AFR-04',
+    cabinName: '主发电机辅机舱管系安装作业面',
+    projectId: 'PRJ-2026-AFR05',
+    workerName: '吴海波',
+    tagCode: 'TAG-UWB-803',
+    direction: 'in',
+    scanTime: '2026-11-10 08:38:05',
+    deviceCode: 'EX-03-A',
+    deviceName: '辅机舱人孔进舱激励器'
+  },
+  {
+    id: 'SCAN-INIT-204',
+    cabinId: 'WF-2026-004',
+    cabinCode: 'WF-AFR-04',
+    cabinName: '主发电机辅机舱管系安装作业面',
+    projectId: 'PRJ-2026-AFR05',
+    workerName: '黄勇',
+    tagCode: 'TAG-UWB-801',
+    direction: 'out',
+    scanTime: '2026-11-10 17:18:00',
+    deviceCode: 'EX-03-B',
+    deviceName: '辅机舱出舱激励器'
+  },
+  {
+    id: 'SCAN-INIT-205',
+    cabinId: 'WF-2026-004',
+    cabinCode: 'WF-AFR-04',
+    cabinName: '主发电机辅机舱管系安装作业面',
+    projectId: 'PRJ-2026-AFR05',
+    workerName: '谢建平',
+    tagCode: 'TAG-UWB-802',
+    direction: 'out',
+    scanTime: '2026-11-10 17:20:15',
+    deviceCode: 'EX-03-B',
+    deviceName: '辅机舱出舱激励器'
+  },
+  {
+    id: 'SCAN-INIT-206',
+    cabinId: 'WF-2026-004',
+    cabinCode: 'WF-AFR-04',
+    cabinName: '主发电机辅机舱管系安装作业面',
+    projectId: 'PRJ-2026-AFR05',
+    workerName: '吴海波',
+    tagCode: 'TAG-UWB-803',
+    direction: 'out',
+    scanTime: '2026-11-10 17:22:30',
+    deviceCode: 'EX-03-B',
+    deviceName: '辅机舱出舱激励器'
+  }
+];
+
+export interface CabinMatchRef {
+  cabinId?: string;
+  cabinCode?: string;
+  cabinName?: string;
+}
+
+export function isSameCabinRef(a: CabinMatchRef, b: CabinMatchRef): boolean {
+  const codeA = a.cabinCode && a.cabinCode !== '-' ? a.cabinCode.trim() : '';
+  const codeB = b.cabinCode && b.cabinCode !== '-' ? b.cabinCode.trim() : '';
+  if (codeA && codeB && codeA !== codeB) {
+    return false;
+  }
+  if (codeA && codeB && codeA === codeB) {
+    return true;
+  }
+  const nameA = a.cabinName?.trim() || '';
+  const nameB = b.cabinName?.trim() || '';
+  if (nameA && nameB && nameA === nameB) {
+    return true;
+  }
+  const idA = a.cabinId?.trim() || '';
+  const idB = b.cabinId?.trim() || '';
+  if (idA && idB && idA === idB) {
+    return true;
+  }
+  return false;
+}
+
+export function getStoredCabinScanLogs(cabin?: CabinMatchRef): CabinTagScanRecord[] {
+  let all: CabinTagScanRecord[] = INITIAL_CABIN_SCAN_LOGS;
+  try {
+    const raw = localStorage.getItem(CABIN_SCAN_LOGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        all = parsed;
+      }
+    } else {
+      localStorage.setItem(CABIN_SCAN_LOGS_STORAGE_KEY, JSON.stringify(INITIAL_CABIN_SCAN_LOGS));
+    }
+  } catch (err) {
+    console.error('Failed to load cabin scan logs', err);
+  }
+
+  if (!cabin) return all;
+  return all.filter(log =>
+    isSameCabinRef(
+      { cabinId: log.cabinId, cabinCode: log.cabinCode, cabinName: log.cabinName },
+      cabin
+    )
+  );
+}
+
+export function saveStoredCabinScanLogs(logs: CabinTagScanRecord[]): void {
+  try {
+    localStorage.setItem(CABIN_SCAN_LOGS_STORAGE_KEY, JSON.stringify(logs));
+    window.dispatchEvent(new CustomEvent('cabin_scan_updated', { detail: logs }));
+  } catch (err) {
+    console.error('Failed to save cabin scan logs', err);
+  }
+}
+
+export function recordCabinTagScan(params: {
+  cabinId: string;
+  cabinCode?: string;
+  cabinName: string;
+  projectId?: string;
+  projectName?: string;
+  workerName: string;
+  tagCode: string;
+  direction: 'in' | 'out';
+  role?: string;
+  team?: string;
+  phone?: string;
+  deviceCode?: string;
+  deviceName?: string;
+}): CabinTagScanRecord {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  const scanTime = `${y}-${m}-${d} ${hh}:${mm}:${ss}`;
+  const shortTime = `${hh}:${mm}`;
+
+  let resolvedDeviceCode = params.deviceCode;
+  let resolvedDeviceName = params.deviceName;
+  let matchedCabinConfig: CabinConfigItem | undefined;
+
+  if (params.projectId) {
+    const configs = getStoredCabinConfigs(params.projectId);
+    matchedCabinConfig = configs.find(c =>
+      isSameCabinRef(
+        { cabinId: c.cabinId, cabinCode: c.cabinCode, cabinName: c.cabinName },
+        { cabinId: params.cabinId, cabinCode: params.cabinCode, cabinName: params.cabinName }
+      )
+    ) || configs[0];
+
+    if (matchedCabinConfig && !resolvedDeviceCode) {
+      const devId =
+        params.direction === 'in'
+          ? matchedCabinConfig.entryRule?.associatedDeviceIds?.[0]
+          : matchedCabinConfig.exitRule?.associatedDeviceIds?.[0];
+      if (devId) {
+        const exciter = MOCK_EXCITER_DEVICES.find(e => e.id === devId);
+        resolvedDeviceCode = exciter?.code || devId;
+        resolvedDeviceName = exciter?.name || (params.direction === 'in' ? '舱口进舱激励器' : '舱口出舱激励器');
+      }
+    }
+  }
+
+  if (!resolvedDeviceCode) {
+    resolvedDeviceCode = params.direction === 'in' ? 'EXC-CABIN-IN' : 'EXC-CABIN-OUT';
+  }
+  if (!resolvedDeviceName) {
+    resolvedDeviceName =
+      params.direction === 'in'
+        ? `${params.cabinName}进舱激励器`
+        : `${params.cabinName}出舱激励器`;
+  }
+
+  const newRecord: CabinTagScanRecord = {
+    id: `SCAN-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    cabinId: params.cabinId,
+    cabinCode: params.cabinCode,
+    cabinName: params.cabinName,
+    projectId: params.projectId,
+    workerName: params.workerName,
+    tagCode: params.tagCode || '未绑定标签',
+    direction: params.direction,
+    scanTime,
+    deviceCode: resolvedDeviceCode,
+    deviceName: resolvedDeviceName,
+    role: params.role,
+    team: params.team
+  };
+
+  // 1. 写入进出舱扫描流水
+  const currentLogs = getStoredCabinScanLogs();
+  const nextLogs = [...currentLogs, newRecord];
+  saveStoredCabinScanLogs(nextLogs);
+
+  // 2. 同步更新在舱人员台账 (ship_cabin_personnel_v1)
+  const allCabinPersonnel = getStoredCabinPersonnel();
+  const targetCabinConfigId = matchedCabinConfig?.id || params.cabinId;
+  const filteredCabinPersonnel = allCabinPersonnel.filter(cp => {
+    const sameCabin =
+      cp.cabinId === params.cabinId ||
+      cp.cabinId === targetCabinConfigId ||
+      cp.location === params.cabinName;
+    const sameWorker =
+      cp.name === params.workerName ||
+      (params.tagCode && cp.tagCode === params.tagCode);
+    return !(sameCabin && sameWorker);
+  });
+
+  if (params.direction === 'in') {
+    filteredCabinPersonnel.unshift({
+      id: `CP-${Date.now()}`,
+      workerId: `EMP-${Date.now().toString().slice(-4)}`,
+      name: params.workerName,
+      team: params.team || '作业班组',
+      trade: params.role || '作业人员',
+      tagCode: params.tagCode || '未绑定标签',
+      phone: params.phone || '-',
+      location: params.cabinName,
+      cabinId: targetCabinConfigId,
+      projectId: params.projectId || '',
+      projectName: params.projectName || '',
+      entryTime: scanTime,
+      durationMinutes: 1,
+      duration: '1分钟',
+      status: '在舱作业中',
+      triggeredExciterCode: resolvedDeviceCode,
+      triggeredExciterName: resolvedDeviceName
+    });
+  }
+  saveStoredCabinPersonnel(filteredCabinPersonnel);
+
+  // 3. 同步更新有限空间作业面实时在舱人员列表 (smart_shipyard_workfaces_v3)
+  try {
+    const rawWf = localStorage.getItem(WORKFACES_STORAGE_KEY_REF);
+    if (rawWf) {
+      const workfaces = JSON.parse(rawWf);
+      if (Array.isArray(workfaces)) {
+        let changed = false;
+        const updatedWorkfaces = workfaces.map((wf: any) => {
+          if (
+            !isSameCabinRef(
+              { cabinId: wf.id, cabinCode: wf.code, cabinName: wf.name },
+              { cabinId: params.cabinId, cabinCode: params.cabinCode, cabinName: params.cabinName }
+            )
+          ) {
+            return wf;
+          }
+          changed = true;
+          const existingList: any[] = Array.isArray(wf.currentPersonnel) ? wf.currentPersonnel : [];
+          const withoutWorker = existingList.filter(
+            p =>
+              p.name !== params.workerName &&
+              !(params.tagCode && p.tagId === params.tagCode)
+          );
+          const nextList =
+            params.direction === 'in'
+              ? [
+                  {
+                    id: `P-${Date.now().toString().slice(-5)}`,
+                    name: params.workerName,
+                    role: params.role || '入舱作业人员',
+                    team: params.team || wf.teamName || '施工班组',
+                    tagId: params.tagCode || '未绑定标签',
+                    entryTime: shortTime,
+                    stayDuration: '刚刚进舱',
+                    heartRate: 78,
+                    battery: 95,
+                    status: 'normal'
+                  },
+                  ...withoutWorker
+                ]
+              : withoutWorker;
+
+          return {
+            ...wf,
+            currentPersonnel: nextList,
+            currentPersonnelCount: nextList.length,
+            updatedAt: scanTime
+          };
+        });
+        if (changed) {
+          localStorage.setItem(WORKFACES_STORAGE_KEY_REF, JSON.stringify(updatedWorkfaces));
+          window.dispatchEvent(new CustomEvent('workfaces_updated', { detail: updatedWorkfaces }));
+        }
+      }
+    }
+  } catch (err) {
+    console.error('Failed to sync workface personnel on scan', err);
+  }
+
+  return newRecord;
+}

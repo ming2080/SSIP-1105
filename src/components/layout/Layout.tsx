@@ -20,6 +20,9 @@ import { OvertimeManagement } from '../views/OvertimeManagement';
 import { WorkfaceManagement } from '../views/workface/WorkfaceManagement';
 import { WorkfaceMonitorAnalytics } from '../views/workface/WorkfaceMonitorAnalytics';
 import { WorkfaceScreenView } from '../views/workface/WorkfaceScreenView';
+import { JobManagement } from '../views/job/JobManagement';
+import { JobApprovalView } from '../views/job/JobApprovalView';
+import { GasDetectionManagement } from '../views/job/GasDetectionManagement';
 import { ExhibitionDashboardView } from '../views/exhibition/ExhibitionDashboardView';
 import { FullScreenAlarmMonitor } from '../views/fullscreen/FullScreenAlarmMonitor';
 import { getEffectiveDefaultView, getEffectiveMenuPermissions } from '@/src/data/userManagementData';
@@ -199,6 +202,33 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
           onNavigateToScreen={() => setCurrentView('workface_screen')}
         />
       );
+      case 'job_mgmt':
+      case 'job_permits':
+      case 'job_tasks': return (
+        <JobManagement 
+          initialTab={
+            currentView === 'job_tasks' ? 'confined_spaces' :
+            'permits'
+          }
+          currentUser={currentUser}
+          onNavigate={handleNavigate}
+          onNavigateToTracking={(personId) => handleNavigate('personnel', { personId })}
+          onNavigateToArea={() => handleNavigate('workface_config')}
+        />
+      );
+      case 'gas_detection':
+      case 'job_ledger': return (
+        <GasDetectionManagement
+          currentUser={currentUser}
+          onNavigate={handleNavigate}
+        />
+      );
+      case 'job_approval': return (
+        <JobApprovalView
+          currentUser={currentUser}
+          onNavigate={handleNavigate}
+        />
+      );
       default: return <Dashboard />;
     }
   };
@@ -208,6 +238,12 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
       case 'dashboard': return '驾驶舱';
       case 'project_overview': return '建造总览';
       case 'projects': return '船舶项目';
+      case 'job_mgmt': return '作业票管理';
+      case 'job_permits': return '作业票管理';
+      case 'gas_detection': return '气体检测管理';
+      case 'job_approval': return '作业票审批';
+      case 'job_tasks': return '关联有限空间作业面';
+      case 'job_ledger': return '气体检测管理';
       case 'personnel_mgmt': return '人员管理';
       case 'models': return '船模管理';
       case 'personnel': return '人员定位';

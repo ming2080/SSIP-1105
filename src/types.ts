@@ -19,6 +19,12 @@ export type ViewType =
   | 'workface_monitor'
   | 'workface_config'
   | 'workface_screen'
+  | 'job_mgmt'
+  | 'job_permits'
+  | 'gas_detection'
+  | 'job_approval'
+  | 'job_tasks'
+  | 'job_ledger'
   | 'exhibition_dashboard'
   | 'exhibition_workface';
 

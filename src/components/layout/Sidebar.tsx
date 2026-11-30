@@ -26,7 +26,11 @@ import {
   Tv,
   ClipboardCheck,
   MonitorPlay,
-  Presentation
+  Presentation,
+  HardHat,
+  FileCheck2,
+  FileSignature,
+  Activity
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import { ViewType } from '@/src/types';
@@ -70,6 +74,16 @@ const MENU_STRUCTURE: MenuItem[] = [
       { id: 'projects', label: '船舶项目', icon: FolderKanban },
       { id: 'personnel_mgmt', label: '人员管理', icon: UserCheck },
       { id: 'models', label: '船模管理', icon: Boxes },
+    ] 
+  },
+  { 
+    id: 'job_group', 
+    label: '作业管理', 
+    icon: HardHat, 
+    children: [
+      { id: 'job_permits', label: '作业票管理', icon: FileCheck2 },
+      { id: 'gas_detection', label: '气体检测管理', icon: Activity },
+      { id: 'job_approval', label: '作业票审批', icon: FileSignature },
     ] 
   },
   { 
@@ -146,6 +160,7 @@ function getParentMenuId(view: ViewType): string | null {
     }
   }
   if (view === 'workface' || view === 'workface_monitor') return 'workface_menu';
+  if (view === 'job_mgmt' || view === 'job_permits' || view === 'gas_detection' || view === 'job_approval' || view === 'job_tasks' || view === 'job_ledger') return 'job_group';
   return null;
 }
 

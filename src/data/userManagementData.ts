@@ -55,6 +55,15 @@ export const MENU_PERMISSION_GROUPS: MenuPermissionGroup[] = [
     ]
   },
   {
+    groupId: 'job_group',
+    groupLabel: '作业管理',
+    items: [
+      { id: 'job_permits', label: '作业票管理' },
+      { id: 'gas_detection', label: '气体检测管理' },
+      { id: 'job_approval', label: '作业票审批' }
+    ]
+  },
+  {
     groupId: 'inspection',
     groupLabel: '定位巡检',
     items: [
@@ -143,13 +152,16 @@ export const ROLE_MENU_DEFAULTS: Record<SystemUserRole, { menuPermissions: ViewT
     menuPermissions: [
       'dashboard', 'exhibition_dashboard', 'exhibition_workface',
       'project_overview', 'projects', 'personnel_mgmt', 'models',
+      'job_permits', 'gas_detection', 'job_approval',
       'personnel', 'workface_screen', 'workface_config', 'fence'
     ],
     defaultView: 'dashboard'
   },
   '车间主任/班组长': {
     menuPermissions: [
-      'dashboard', 'projects', 'personnel_mgmt', 'personnel', 'personnel_track',
+      'dashboard', 'projects', 'personnel_mgmt',
+      'job_permits', 'gas_detection',
+      'personnel', 'personnel_track',
       'tags', 'workface_screen', 'overtime'
     ],
     defaultView: 'dashboard'
@@ -157,6 +169,7 @@ export const ROLE_MENU_DEFAULTS: Record<SystemUserRole, { menuPermissions: ViewT
   '安环巡检员': {
     menuPermissions: [
       'dashboard', 'exhibition_dashboard', 'exhibition_workface',
+      'job_permits', 'gas_detection', 'job_approval',
       'personnel', 'personnel_track', 'alarm_analysis', 'alarms', 'alarm_records',
       'workface_screen', 'workface_config', 'fence'
     ],
@@ -407,6 +420,23 @@ export function getStoredSystemUsers(): SystemUser[] {
           const exUser = INITIAL_SYSTEM_USERS.find(u => u.userName === 'exhibition');
           if (exUser) normalized.splice(1, 0, exUser);
         }
+        if (!localStorage.getItem('shipyard_job_menu_migrated_v1')) {
+          const migrated = normalized.map(u => {
+            const role = (u.role || '系统管理员') as SystemUserRole;
+            const jobIds: ViewType[] =
+              role === '系统管理员' || role === '造船项目管理员' || role === '安环巡检员'
+                ? ['job_permits', 'gas_detection', 'job_approval']
+                : role === '车间主任/班组长'
+                  ? ['job_permits', 'gas_detection']
+                  : [];
+            if (jobIds.length === 0) return u;
+            const mergedPerms = Array.from(new Set([...(u.menuPermissions || []), ...jobIds]));
+            return { ...u, menuPermissions: mergedPerms };
+          });
+          localStorage.setItem('shipyard_system_users', JSON.stringify(migrated));
+          localStorage.setItem('shipyard_job_menu_migrated_v1', '1');
+          return migrated;
+        }
         return normalized;
       }
     }
@@ -423,6 +453,33 @@ export function getEffectiveMenuPermissions(user?: {
 } | null): ViewType[] {
   if (!user) return [...ALL_MENU_PERMISSION_IDS];
   if (Array.isArray(user.menuPermissions) && user.menuPermissions.length > 0) {
+    try {
+      if (!localStorage.getItem('shipyard_session_job_migrated_v1')) {
+        const role = (user.role || '') as SystemUserRole;
+        const jobIds: ViewType[] =
+          role === '系统管理员' || role === '造船项目管理员' || role === '安环巡检员'
+            ? ['job_permits', 'gas_detection', 'job_approval']
+            : role === '车间主任/班组长'
+              ? ['job_permits', 'gas_detection']
+              : [];
+        if (jobIds.length > 0) {
+          const merged = Array.from(new Set([...user.menuPermissions, ...jobIds]));
+          const rawSession = localStorage.getItem('shipyard_session_user');
+          if (rawSession) {
+            const parsed = JSON.parse(rawSession);
+            if (parsed && typeof parsed === 'object') {
+              parsed.menuPermissions = merged;
+              localStorage.setItem('shipyard_session_user', JSON.stringify(parsed));
+            }
+          }
+          localStorage.setItem('shipyard_session_job_migrated_v1', '1');
+          return merged;
+        }
+        localStorage.setItem('shipyard_session_job_migrated_v1', '1');
+      }
+    } catch {
+      // ignore
+    }
     return user.menuPermissions;
   }
   const roleKey = user.role as SystemUserRole | undefined;
