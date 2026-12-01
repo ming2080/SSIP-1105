@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   X,
   Check,
+  Ban,
   UserCheck,
   FileSignature,
   Lock,

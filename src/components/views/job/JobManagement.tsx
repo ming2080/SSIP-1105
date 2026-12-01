@@ -31,7 +31,8 @@ import {
   Shield,
   Users,
   Table2,
-  Lock
+  Lock,
+  ArrowLeftRight
 } from 'lucide-react';
 import { 
   ConfinedSpacePermit, 
@@ -805,8 +806,8 @@ export function JobManagement({
                 <th className="py-2.5 px-1.5 whitespace-nowrap">造船项目</th>
                 <th className="py-2.5 px-1.5 whitespace-nowrap">作业时间</th>
                 <th className="py-2.5 px-1.5 whitespace-nowrap">监护人/安全员</th>
-                <th className="py-2.5 px-1.5 whitespace-nowrap">单据状态</th>
-                <th className="py-2.5 pl-1.5 pr-2.5 text-right whitespace-nowrap">操作</th>
+                <th className="py-2.5 px-1.5 text-center whitespace-nowrap">单据状态</th>
+                <th className="py-2.5 pl-1.5 pr-2.5 text-center whitespace-nowrap">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -932,16 +933,16 @@ export function JobManagement({
                         </td>
 
                         {/* 单据状态 */}
-                        <td className="py-2 px-1.5 whitespace-nowrap">
+                        <td className="py-2 px-1.5 text-center whitespace-nowrap">
                           <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold border inline-flex items-center gap-1 ${stateMeta.badgeClass}`}>
                             <span className={`w-1.5 h-1.5 rounded-full ${stateMeta.dotClass}`} />
                             <span>{stateMeta.label}</span>
                           </span>
                         </td>
 
-                        {/* 操作区：严格按 提交、确认验收、编辑、查看、删除 顺序排列（复制新建已移至查看详情中） */}
-                        <td className="py-2 pl-1.5 pr-2.5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1 justify-end flex-nowrap whitespace-nowrap">
+                        {/* 操作区 */}
+                        <td className="py-2 pl-1.5 pr-2.5 text-center whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1 justify-center flex-nowrap whitespace-nowrap">
                             {/* 1. 提交（草稿 · 发起人） */}
                             {canonicalState === 'draft' && rolePerspective === 'initiator' && (
                               <button
@@ -960,14 +961,14 @@ export function JobManagement({
                                 type="button"
                                 onClick={() => handleOpenApprovalModal(p)}
                                 className="px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
-                                title="支持：同意、驳回、拒绝（终结）、转审、加签"
+                                title="支持：同意、驳回"
                               >
                                 <FileSignature className="w-3 h-3" />
                                 <span>审批处理</span>
                               </button>
                             )}
 
-                            {/* 2. 确认验收（作业中 · 发起人 / 待验收 · 审批验收人） */}
+                            {/* 2. 确认验收（作业中 · 发起人 / 待验收 · 审批验收人互斥显示） */}
                             {canonicalState === 'working' && rolePerspective === 'initiator' && (
                               <button
                                 type="button"
@@ -983,35 +984,43 @@ export function JobManagement({
                               const activeAcceptanceMode = acceptanceModeByPermit[p.id] || 'accept';
                               return (
                                 <div
-                                  className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5 gap-0.5"
+                                  className="inline-flex items-center rounded-md border border-slate-200 bg-white overflow-hidden shadow-2xs"
                                   role="group"
                                   aria-label="验收互斥操作切换"
                                 >
+                                  {activeAcceptanceMode === 'accept' ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenCloseAcceptance(p, 'accept')}
+                                      className="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1"
+                                      title="现场核验合格，点击执行确认验收"
+                                    >
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      <span>确认验收</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenCloseAcceptance(p, 'return')}
+                                      className="px-2 py-1 bg-orange-600 hover:bg-orange-500 text-white font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1"
+                                      title="现场核验不合格，点击执行验收退回"
+                                    >
+                                      <RotateCcw className="w-3 h-3" />
+                                      <span>验收退回</span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
-                                    onClick={() => handleOpenCloseAcceptance(p, 'accept')}
-                                    className={`px-1.5 py-0.5 rounded font-bold text-[11px] transition-all cursor-pointer inline-flex items-center gap-0.5 ${
-                                      activeAcceptanceMode === 'accept'
-                                        ? 'bg-emerald-600 text-white shadow-2xs'
-                                        : 'text-slate-600 hover:text-emerald-700 hover:bg-white/80'
-                                    }`}
-                                    title="现场核验合格，确认验收闭环"
+                                    onClick={() =>
+                                      setAcceptanceModeByPermit(prev => ({
+                                        ...prev,
+                                        [p.id]: activeAcceptanceMode === 'accept' ? 'return' : 'accept'
+                                      }))
+                                    }
+                                    className="px-1.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 border-l border-slate-200 transition-colors cursor-pointer inline-flex items-center"
+                                    title={activeAcceptanceMode === 'accept' ? '切换显示：验收退回' : '切换显示：确认验收'}
                                   >
-                                    <CheckCircle2 className="w-3 h-3" />
-                                    <span>确认验收</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenCloseAcceptance(p, 'return')}
-                                    className={`px-1.5 py-0.5 rounded font-bold text-[11px] transition-all cursor-pointer inline-flex items-center gap-0.5 ${
-                                      activeAcceptanceMode === 'return'
-                                        ? 'bg-orange-600 text-white shadow-2xs'
-                                        : 'text-slate-600 hover:text-orange-700 hover:bg-white/80'
-                                    }`}
-                                    title="现场核验不合格，退回至作业中"
-                                  >
-                                    <RotateCcw className="w-3 h-3" />
-                                    <span>验收退回</span>
+                                    <ArrowLeftRight className="w-3 h-3" />
                                   </button>
                                 </div>
                               );
@@ -1054,7 +1063,7 @@ export function JobManagement({
                               </button>
                             )}
 
-                            {/* 4. 查看 / 查看历史 */}
+                            {/* 4. 查看 */}
                             <button
                               type="button"
                               onClick={() =>
@@ -1069,11 +1078,7 @@ export function JobManagement({
                               className="px-1.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded font-semibold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-0.5 border border-slate-300"
                             >
                               <Eye className="w-3 h-3 text-blue-600" />
-                              <span>
-                                {(canonicalState === 'rejected' || canonicalState === 'withdrawn') && rolePerspective === 'approver'
-                                  ? '查看历史'
-                                  : '查看'}
-                              </span>
+                              <span>查看</span>
                             </button>
 
                             {/* 5. 删除（草稿 · 发起人） */}

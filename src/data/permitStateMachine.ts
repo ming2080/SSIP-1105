@@ -89,7 +89,7 @@ export const PERMIT_STATE_META: Record<CanonicalPermitState, PermitStateMeta> = 
     dotClass: 'bg-amber-500 animate-pulse',
     tabActiveClass: 'bg-white text-amber-700 shadow-2xs',
     initiatorOpsText: '查看、撤回（有条件）',
-    approverOpsText: '同意、驳回、拒绝、转审、加签',
+    approverOpsText: '同意、驳回',
     constraintText: '表单锁定不可编辑；若下一节点已审，通常禁止撤回。',
     isTerminal: false,
     isFormLocked: true
@@ -321,15 +321,12 @@ export function canExecutePermitAction(
     const isApproverOp =
       action === 'view' ||
       action === 'approve' ||
-      action === 'reject' ||
-      action === 'refuse' ||
-      action === 'transfer' ||
-      action === 'countersign';
+      action === 'reject';
     if (!isApproverOp) {
       return {
         visible: false,
         allowed: false,
-        reason: '审批中管理/安全方仅可执行查看、同意、驳回、拒绝、转审或加签'
+        reason: '审批中管理/安全方仅可执行查看、同意或驳回'
       };
     }
     if (action === 'approve') {
