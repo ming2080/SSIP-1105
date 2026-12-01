@@ -28,7 +28,8 @@ import {
   Box,
   ChevronDown,
   SlidersHorizontal,
-  MoreVertical
+  MoreVertical,
+  ScanEye
 } from 'lucide-react';
 import { CreateProjectModal, CreatedProjectData, SHIP_TYPE_OPTIONS, SHIPYARD_AREA_OPTIONS } from './CreateProjectModal';
 import { ProjectVersionsModal } from './ProjectVersionsModal';
@@ -36,6 +37,7 @@ import { ProjectDetailModal } from './ProjectDetailModal';
 import { ProjectConfinedSpaceModal } from './ProjectConfinedSpaceModal';
 import { ProjectCabinConfigModal } from './ProjectCabinConfigModal';
 import { ProjectBoardingPointModal } from './ProjectBoardingPointModal';
+import { ProjectVisualAssistModal } from './ProjectVisualAssistModal';
 import { getStoredProjects, saveStoredProjects } from '@/src/data/mockProjects';
 
 // 导入 8 款船型的 3D 数字孪生模型高清渲染图作为船模缩略图
@@ -229,6 +231,7 @@ export function ProjectManagement() {
   const [confinedSpaceProject, setConfinedSpaceProject] = useState<CreatedProjectData | null>(null);
   const [cabinConfigProject, setCabinConfigProject] = useState<CreatedProjectData | null>(null);
   const [boardingPointProject, setBoardingPointProject] = useState<CreatedProjectData | null>(null);
+  const [visualAssistProject, setVisualAssistProject] = useState<CreatedProjectData | null>(null);
   const [openMoreMenuId, setOpenMoreMenuId] = useState<string | null>(null);
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
 
@@ -749,7 +752,7 @@ export function ProjectManagement() {
                               ? 'bg-blue-600 text-white border-blue-600'
                               : 'text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/90 border-slate-300/80'
                           }`}
-                          title="更多操作（有限空间、船舱配置、登船点配置）"
+                          title="更多操作（有限空间、船舱配置、登船点配置、视觉辅助配置）"
                         >
                           <span>更多</span>
                           <ChevronDown className={`w-3 h-3 transition-transform ${openMoreMenuId === `tbl-${project.id}` ? 'rotate-180' : ''}`} />
@@ -758,7 +761,7 @@ export function ProjectManagement() {
                         {openMoreMenuId === `tbl-${project.id}` && (
                           <div 
                             onClick={(e) => e.stopPropagation()}
-                            className="absolute right-0 top-full mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-40 divide-y divide-slate-100 animate-in fade-in zoom-in-95 duration-100 text-left"
+                            className="absolute right-0 top-full mt-1.5 w-52 bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-40 divide-y divide-slate-100 animate-in fade-in zoom-in-95 duration-100 text-left"
                           >
                             <div className="py-1">
                               <button
@@ -806,6 +809,22 @@ export function ProjectManagement() {
                                 <div>
                                   <div className="font-bold text-teal-700">登船点配置</div>
                                   <div className="text-[10px] text-slate-400">上下船配对与方向规则</div>
+                                </div>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setVisualAssistProject(project);
+                                  setOpenMoreMenuId(null);
+                                }}
+                                className="w-full px-3 py-2 text-xs text-slate-800 hover:bg-cyan-50 hover:text-cyan-900 flex items-center gap-2 cursor-pointer transition-colors text-left"
+                                title="配置视频辅助独立应用场景与关联摄像头识别策略"
+                              >
+                                <ScanEye className="w-4 h-4 text-cyan-600 shrink-0" />
+                                <div>
+                                  <div className="font-bold text-cyan-700">视觉辅助配置</div>
+                                  <div className="text-[10px] text-slate-400">视频辅助应用场景配置</div>
                                 </div>
                               </button>
                             </div>
@@ -976,7 +995,7 @@ export function ProjectManagement() {
                         ? 'bg-blue-600 text-white border-blue-600'
                         : 'bg-slate-100 hover:bg-slate-200/90 text-slate-700 border-slate-200'
                     }`}
-                    title="更多操作（有限空间、船舱配置、登船点配置）"
+                    title="更多操作（有限空间、船舱配置、登船点配置、视觉辅助配置）"
                   >
                     <span className="text-[11px]">更多</span>
                     <ChevronDown className={`w-3 h-3 transition-transform ${openMoreMenuId === `card-${project.id}` ? 'rotate-180' : ''}`} />
@@ -985,7 +1004,7 @@ export function ProjectManagement() {
                   {openMoreMenuId === `card-${project.id}` && (
                     <div 
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute right-0 bottom-full mb-1.5 w-44 bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-40 divide-y divide-slate-100 animate-in fade-in zoom-in-95 duration-100 text-left"
+                      className="absolute right-0 bottom-full mb-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-40 divide-y divide-slate-100 animate-in fade-in zoom-in-95 duration-100 text-left"
                     >
                       <div className="py-1">
                         <button
@@ -1022,6 +1041,18 @@ export function ProjectManagement() {
                         >
                           <Anchor className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                           <span className="font-semibold text-teal-700">登船点配置</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVisualAssistProject(project);
+                            setOpenMoreMenuId(null);
+                          }}
+                          className="w-full px-3 py-1.5 text-xs text-slate-800 hover:bg-cyan-50 hover:text-cyan-900 flex items-center gap-2 cursor-pointer transition-colors"
+                        >
+                          <ScanEye className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
+                          <span className="font-semibold text-cyan-700">视觉辅助配置</span>
                         </button>
                       </div>
 
@@ -1188,6 +1219,21 @@ export function ProjectManagement() {
           isOpen={true}
           project={boardingPointProject}
           onClose={() => setBoardingPointProject(null)}
+          onSuccess={(msg) => {
+            setSuccessBanner(msg);
+            setTimeout(() => {
+              setSuccessBanner(null);
+            }, 5000);
+          }}
+        />
+      )}
+
+      {/* 船舶项目视觉辅助配置模态框（独立视频辅助应用场景配置） */}
+      {visualAssistProject && (
+        <ProjectVisualAssistModal
+          isOpen={true}
+          project={visualAssistProject}
+          onClose={() => setVisualAssistProject(null)}
           onSuccess={(msg) => {
             setSuccessBanner(msg);
             setTimeout(() => {

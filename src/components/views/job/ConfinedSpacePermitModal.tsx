@@ -33,7 +33,10 @@ import {
   FolderTree,
   Edit3,
   Ban,
-  FileSignature
+  FileSignature,
+  Save,
+  Copy,
+  Lock
 } from 'lucide-react';
 import { 
   ConfinedSpacePermit, 
@@ -45,11 +48,18 @@ import {
   buildApprovalStepsForLevel,
   getAvailableConfinedWorkfaces,
   getPermitApprovalHistory,
-  formatLocalDateTime
+  formatLocalDateTime,
+  isConfinedSpaceSealed,
+  doesWorkfaceMatchProject,
+  validatePermitProjectAndSpace
 } from '@/src/data/confinedSpacePermitData';
+import {
+  normalizePermitState,
+  PERMIT_STATE_META
+} from '@/src/data/permitStateMachine';
 import { WorkfaceRecord } from '@/src/data/workfaceData';
-import { MOCK_PROJECTS } from '@/src/data/mockProjects';
-import { getStoredShipModels, ShipModel } from '@/src/data/shipModelData';
+import { getStoredProjects, getEquivalentProjectIds } from '@/src/data/mockProjects';
+import { CreatedProjectData } from '@/src/components/views/CreateProjectModal';
 import { MOCK_PERSONNEL_LIST } from '@/src/data/mockPersonnel';
 import {
   DepartmentNode,
@@ -63,7 +73,8 @@ interface ConfinedSpacePermitModalProps {
   onClose: () => void;
   onSubmit: (permit: ConfinedSpacePermit) => void;
   preselectedWorkfaceId?: string; // 如果从某个有限空间作业面直接点击发起，可自动带入
-  editingPermit?: ConfinedSpacePermit | null; // 如果从已驳回作业票点击修改，回填数据并支持重新提交审核
+  editingPermit?: ConfinedSpacePermit | null; // 如果从草稿/已驳回/已撤回作业票点击编辑，回填数据
+  copyFromPermit?: ConfinedSpacePermit | null; // 复制新建来源单据
 }
 
 export function ConfinedSpacePermitModal({
@@ -71,108 +82,111 @@ export function ConfinedSpacePermitModal({
   onClose,
   onSubmit,
   preselectedWorkfaceId,
-  editingPermit
+  editingPermit,
+  copyFromPermit
 }: ConfinedSpacePermitModalProps) {
-  // 1. 获取前面已生成的所有有限空间作业面清单 & 船型模型清单
-  const availableConfinedSpaces = useMemo(() => getAvailableConfinedWorkfaces(), []);
-  const storedShipModels = useMemo(() => getStoredShipModels(), []);
+  const isEditMode = Boolean(editingPermit);
+  const isCopyMode = Boolean(!editingPermit && copyFromPermit);
+  const templatePermit = editingPermit || copyFromPermit || null;
+  const editCanonicalState = editingPermit ? normalizePermitState(editingPermit.status) : null;
+  const isEditLocked = Boolean(editingPermit && PERMIT_STATE_META[normalizePermitState(editingPermit.status)].isFormLocked);
+  // 1. 实时读取项目清单与有限空间作业面清单，并监听变更事件
+  const [liveProjects, setLiveProjects] = useState<CreatedProjectData[]>(() => getStoredProjects());
+  const [availableConfinedSpaces, setAvailableConfinedSpaces] = useState<WorkfaceRecord[]>(() =>
+    getAvailableConfinedWorkfaces()
+  );
 
-  // 判断某有限空间归属的船型 ID
-  const resolveWorkfaceShipModelId = (wf: WorkfaceRecord, models: ShipModel[]): string => {
-    if (wf.shipModelName) {
-      const byName = models.find(
-        m => m.name === wf.shipModelName || wf.shipModelName!.includes(m.name) || m.name.includes(wf.shipModelName!)
-      );
-      if (byName) return byName.id;
+  useEffect(() => {
+    const syncLiveSources = () => {
+      setLiveProjects(getStoredProjects());
+      setAvailableConfinedSpaces(getAvailableConfinedWorkfaces());
+    };
+    if (isOpen) {
+      syncLiveSources();
     }
-    if (wf.shipModelId && models.some(m => m.id === wf.shipModelId)) {
-      if (!wf.shipModelName) return wf.shipModelId;
-    }
-    if (wf.shipModelType) {
-      const byType = models.find(m => m.type === wf.shipModelType);
-      if (byType) return byType.id;
-    }
-    if (wf.projectName) {
-      const byProj = models.find(m => wf.projectName!.includes(m.name) || m.name.includes(wf.projectName!));
-      if (byProj) return byProj.id;
-    }
-    return `CUSTOM:${wf.shipModelName || wf.shipModelType || wf.projectName || 'OTHER'}`;
-  };
+    window.addEventListener('shipyard_projects_updated', syncLiveSources);
+    window.addEventListener('workfaces_updated', syncLiveSources);
+    window.addEventListener('shipyard_workfaces_changed', syncLiveSources);
+    window.addEventListener('storage', syncLiveSources);
+    return () => {
+      window.removeEventListener('shipyard_projects_updated', syncLiveSources);
+      window.removeEventListener('workfaces_updated', syncLiveSources);
+      window.removeEventListener('shipyard_workfaces_changed', syncLiveSources);
+      window.removeEventListener('storage', syncLiveSources);
+    };
+  }, [isOpen]);
 
-  // 2. 聚合可选【船型】清单（包含标准船模库与已有有限空间关联的船型）
-  const shipModelList = useMemo(() => {
-    const map = new Map<string, { id: string; name: string; type: string; spaceCount: number }>();
-
-    storedShipModels.forEach(m => {
-      map.set(m.id, {
-        id: m.id,
-        name: m.name,
-        type: m.type,
-        spaceCount: 0
+  // 2. 选择项目下拉列表：仅保留非竣工状态（status !== 'completed'）的项目，并统计其下非封舱可选有限空间数量
+  const selectableProjects = useMemo(() => {
+    return liveProjects
+      .filter(project => project.status !== 'completed')
+      .map(project => {
+        const openSpaceCount = availableConfinedSpaces.filter(
+          wf => !isConfinedSpaceSealed(wf) && doesWorkfaceMatchProject(wf, project)
+        ).length;
+        return { project, openSpaceCount };
       });
-    });
+  }, [liveProjects, availableConfinedSpaces]);
 
-    availableConfinedSpaces.forEach(wf => {
-      const resolvedId = resolveWorkfaceShipModelId(wf, storedShipModels);
-      if (!map.has(resolvedId)) {
-        map.set(resolvedId, {
-          id: resolvedId,
-          name: wf.shipModelName || wf.projectName || '其他船型',
-          type: wf.shipModelType || '船舶工程',
-          spaceCount: 0
-        });
-      }
-    });
-
-    const list = Array.from(map.values());
-    list.forEach(item => {
-      item.spaceCount = availableConfinedSpaces.filter(
-        wf => resolveWorkfaceShipModelId(wf, storedShipModels) === item.id
-      ).length;
-    });
-
-    return list.sort((a, b) => {
-      if (a.spaceCount > 0 && b.spaceCount === 0) return -1;
-      if (a.spaceCount === 0 && b.spaceCount > 0) return 1;
-      return 0;
-    });
-  }, [availableConfinedSpaces, storedShipModels]);
-
-  // 3. 预选带入逻辑（一票一有限空间，支持编辑已驳回作业票或从特定作业面进入）
+  // 3. 预选带入逻辑（一票一有限空间；仅自动带入非竣工项目与非封舱有限空间）
   const initialSelection = useMemo(() => {
-    if (editingPermit) {
-      const targetId = editingPermit.confinedSpaceId || editingPermit.confinedSpaceIds?.[0] || '';
-      const primaryCode = (editingPermit.confinedSpaceCode || '').split(/\s*\/\s*/)[0]?.trim();
+    const findActiveProjectForPermit = (
+      projectId?: string,
+      projectName?: string,
+      primaryWf?: WorkfaceRecord
+    ): CreatedProjectData | undefined => {
+      const equivIds = projectId ? getEquivalentProjectIds(projectId) : [];
+      if (equivIds.length > 0) {
+        const byId = selectableProjects.find(item => equivIds.includes(item.project.id));
+        if (byId) return byId.project;
+      }
+      if (primaryWf) {
+        const byWf = selectableProjects.find(item => doesWorkfaceMatchProject(primaryWf, item.project));
+        if (byWf) return byWf.project;
+      }
+      if (projectName) {
+        const byName = selectableProjects.find(
+          item =>
+            item.project.name === projectName ||
+            item.project.name.includes(projectName) ||
+            projectName.includes(item.project.name)
+        );
+        if (byName) return byName.project;
+      }
+      return undefined;
+    };
+
+    if (templatePermit) {
+      const targetId = templatePermit.confinedSpaceId || templatePermit.confinedSpaceIds?.[0] || '';
+      const primaryCode = (templatePermit.confinedSpaceCode || '').split(/\s*\/\s*/)[0]?.trim();
       const primaryWf = availableConfinedSpaces.find(
         w => (targetId && w.id === targetId) || (primaryCode && w.code === primaryCode)
       );
-      if (primaryWf) {
-        const modelId = resolveWorkfaceShipModelId(primaryWf, storedShipModels);
-        return {
-          modelId,
-          wfId: primaryWf.id
-        };
-      }
-      const fallbackModel = shipModelList.find(
-        m => editingPermit.projectName.includes(m.name) || m.name.includes(editingPermit.projectName)
+      const matchedProject = findActiveProjectForPermit(
+        templatePermit.projectId,
+        templatePermit.projectName,
+        primaryWf
       );
+      const canPreselectWf = Boolean(matchedProject && primaryWf && !isConfinedSpaceSealed(primaryWf));
       return {
-        modelId: fallbackModel?.id || '',
-        wfId: ''
+        projectId: matchedProject?.id || '',
+        wfId: canPreselectWf && primaryWf ? primaryWf.id : ''
       };
     }
 
     if (preselectedWorkfaceId) {
       const match = availableConfinedSpaces.find(w => w.id === preselectedWorkfaceId);
-      if (match) {
-        const modelId = resolveWorkfaceShipModelId(match, storedShipModels);
-        return { modelId, wfId: match.id };
+      if (match && !isConfinedSpaceSealed(match)) {
+        const matchedProject = findActiveProjectForPermit(match.projectId, match.projectName, match);
+        if (matchedProject) {
+          return { projectId: matchedProject.id, wfId: match.id };
+        }
       }
     }
-    return { modelId: '', wfId: '' };
-  }, [editingPermit, preselectedWorkfaceId, availableConfinedSpaces, storedShipModels, shipModelList]);
+    return { projectId: '', wfId: '' };
+  }, [templatePermit, preselectedWorkfaceId, availableConfinedSpaces, selectableProjects]);
 
-  const [selectedShipModelId, setSelectedShipModelId] = useState<string>(initialSelection.modelId);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(initialSelection.projectId);
   const [workfaceSearch, setWorkfaceSearch] = useState<string>('');
   const [selectedWfId, setSelectedWfId] = useState<string>(initialSelection.wfId);
   const [isSpaceDropdownOpen, setIsSpaceDropdownOpen] = useState<boolean>(false);
@@ -196,57 +210,11 @@ export function ConfinedSpacePermitModal({
     };
   }, [isSpaceDropdownOpen]);
 
-  // 当前选中的船型对象
-  const currentShipModel = useMemo(
-    () => shipModelList.find(m => m.id === selectedShipModelId),
-    [shipModelList, selectedShipModelId]
+  // 当前选中的项目对象（从实时项目池查询，以便检测是否刚被设为竣工）
+  const currentProject = useMemo(
+    () => liveProjects.find(p => p.id === selectedProjectId),
+    [liveProjects, selectedProjectId]
   );
-
-  // 第 2 步：当前船型下的所有有限空间
-  const spacesForSelectedShipModel = useMemo(() => {
-    if (!selectedShipModelId) return [];
-    return availableConfinedSpaces.filter(
-      wf => resolveWorkfaceShipModelId(wf, storedShipModels) === selectedShipModelId
-    );
-  }, [availableConfinedSpaces, selectedShipModelId, storedShipModels]);
-
-  const filteredSpacesForShipModel = useMemo(() => {
-    const q = workfaceSearch.trim().toLowerCase();
-    if (!q) return spacesForSelectedShipModel;
-    return spacesForSelectedShipModel.filter(wf =>
-      wf.name.toLowerCase().includes(q) ||
-      wf.code.toLowerCase().includes(q) ||
-      (wf.modelLevelName && wf.modelLevelName.toLowerCase().includes(q)) ||
-      (wf.safetyOfficer && wf.safetyOfficer.toLowerCase().includes(q))
-    );
-  }, [spacesForSelectedShipModel, workfaceSearch]);
-
-  // 若外部 preselectedWorkfaceId 发生变化，自动同步船型与舱位
-  useEffect(() => {
-    if (preselectedWorkfaceId) {
-      const match = availableConfinedSpaces.find(w => w.id === preselectedWorkfaceId);
-      if (match) {
-        const modelId = resolveWorkfaceShipModelId(match, storedShipModels);
-        setSelectedShipModelId(modelId);
-        setSelectedWfId(match.id);
-      }
-    }
-  }, [preselectedWorkfaceId, availableConfinedSpaces, storedShipModels]);
-
-  // 切换【项目/船型】时的联动处理：重置有限空间单选
-  const handleShipModelChange = (newModelId: string) => {
-    setSelectedShipModelId(newModelId);
-    setSelectedWfId('');
-    setWorkfaceSearch('');
-    setIsSpaceDropdownOpen(false);
-  };
-
-  // 单选有限空间（一票一有限空间）
-  const handleSelectWorkface = (wfId: string) => {
-    setSelectedWfId(wfId);
-    setIsSpaceDropdownOpen(false);
-    setWorkfaceSearch('');
-  };
 
   // 当前选中的唯一有限空间作业面实体
   const currentWorkface = useMemo(() => {
@@ -254,34 +222,85 @@ export function ConfinedSpacePermitModal({
     return availableConfinedSpaces.find(w => w.id === selectedWfId);
   }, [availableConfinedSpaces, selectedWfId]);
 
-  // 关联的工程项目信息（从选中的作业面或船型匹配）
-  const currentProject = useMemo(() => {
-    if (currentWorkface?.projectId) {
-      const byId = MOCK_PROJECTS.find(p => p.id === currentWorkface.projectId);
-      if (byId) return byId;
-    }
-    if (currentShipModel) {
-      const byName = MOCK_PROJECTS.find(
-        p =>
-          p.name.includes(currentShipModel.name) ||
-          currentShipModel.name.includes(p.name) ||
-          p.shipType === currentShipModel.type
-      );
-      if (byName) return byName;
-    }
-    return undefined;
-  }, [currentWorkface, currentShipModel]);
+  // 第 2 步：当前项目下所有非封舱有限空间
+  const spacesForSelectedProject = useMemo(() => {
+    if (!currentProject || currentProject.status === 'completed') return [];
+    return availableConfinedSpaces.filter(
+      wf => !isConfinedSpaceSealed(wf) && doesWorkfaceMatchProject(wf, currentProject)
+    );
+  }, [availableConfinedSpaces, currentProject]);
 
-  // 表单状态 - 基础信息（编辑模式回填原作业票数据）
-  const [applicant, setApplicant] = useState<string>(editingPermit?.applicant || '周晓峰');
-  const [applicantPhone, setApplicantPhone] = useState<string>(editingPermit?.applicantPhone || '13812345678');
+  const filteredSpacesForProject = useMemo(() => {
+    const q = workfaceSearch.trim().toLowerCase();
+    if (!q) return spacesForSelectedProject;
+    return spacesForSelectedProject.filter(wf =>
+      wf.name.toLowerCase().includes(q) ||
+      wf.code.toLowerCase().includes(q) ||
+      (wf.modelLevelName && wf.modelLevelName.toLowerCase().includes(q)) ||
+      (wf.safetyOfficer && wf.safetyOfficer.toLowerCase().includes(q))
+    );
+  }, [spacesForSelectedProject, workfaceSearch]);
+
+  // 若外部 preselectedWorkfaceId 发生变化，自动同步非竣工项目与非封舱空间
+  useEffect(() => {
+    if (!preselectedWorkfaceId) return;
+    const match = availableConfinedSpaces.find(w => w.id === preselectedWorkfaceId);
+    if (!match || isConfinedSpaceSealed(match)) return;
+    const matchedProject = selectableProjects.find(item => doesWorkfaceMatchProject(match, item.project))?.project;
+    if (matchedProject) {
+      setSelectedProjectId(matchedProject.id);
+      setSelectedWfId(match.id);
+    }
+  }, [preselectedWorkfaceId, availableConfinedSpaces, selectableProjects]);
+
+  // 切换【项目】时的联动处理：重置有限空间单选
+  const handleProjectChange = (newProjectId: string) => {
+    setSelectedProjectId(newProjectId);
+    setSelectedWfId('');
+    setWorkfaceSearch('');
+    setIsSpaceDropdownOpen(false);
+    setSubmitError(null);
+  };
+
+  // 单选有限空间（一票一有限空间）
+  const handleSelectWorkface = (wfId: string) => {
+    setSelectedWfId(wfId);
+    setIsSpaceDropdownOpen(false);
+    setWorkfaceSearch('');
+    setSubmitError(null);
+  };
+
+  // 如果编辑/复制模板关联的项目已竣工或原有限空间已封舱，给出提示
+  const templateRestrictionNotice = useMemo(() => {
+    if (!templatePermit) return null;
+    const equivIds = templatePermit.projectId ? getEquivalentProjectIds(templatePermit.projectId) : [];
+    const origProj = liveProjects.find(
+      p => equivIds.includes(p.id) || p.name === templatePermit.projectName
+    );
+    if (origProj?.status === 'completed' && !selectedProjectId) {
+      return `原关联项目「${origProj.name}」已竣工，已从可选项目中过滤，请重新选择在建项目或取消申请。`;
+    }
+    const targetId = templatePermit.confinedSpaceId || templatePermit.confinedSpaceIds?.[0] || '';
+    const primaryCode = (templatePermit.confinedSpaceCode || '').split(/\s*\/\s*/)[0]?.trim();
+    const origWf = availableConfinedSpaces.find(
+      w => (targetId && w.id === targetId) || (primaryCode && w.code === primaryCode)
+    );
+    if (origWf && isConfinedSpaceSealed(origWf) && !selectedWfId) {
+      return `原有限空间「${origWf.name}」已封舱/禁止进入，已从可选列表中过滤，请重新选择可用有限空间。`;
+    }
+    return null;
+  }, [templatePermit, liveProjects, availableConfinedSpaces, selectedProjectId, selectedWfId]);
+
+  // 表单状态 - 基础信息（编辑/复制模式回填源作业票数据）
+  const [applicant, setApplicant] = useState<string>(templatePermit?.applicant || '周晓峰');
+  const [applicantPhone, setApplicantPhone] = useState<string>(templatePermit?.applicantPhone || '13812345678');
   const [department, setDepartment] = useState<string>(
-    editingPermit?.department || currentWorkface?.teamName || '船体二分厂合拢班'
+    templatePermit?.department || currentWorkface?.teamName || '船体二分厂合拢班'
   );
   
   // 监护人 (默认空值，由用户手动从人员库选择)
-  const [guardian, setGuardian] = useState<string>(editingPermit?.guardian || '');
-  const [guardianPhone, setGuardianPhone] = useState<string>(editingPermit?.guardianPhone || '');
+  const [guardian, setGuardian] = useState<string>(templatePermit?.guardian || '');
+  const [guardianPhone, setGuardianPhone] = useState<string>(templatePermit?.guardianPhone || '');
 
   // 格式化本地日期时间为 datetime-local 标准值 (YYYY-MM-DDTHH:mm)
   const formatLocalDatetimeValue = (date: Date) => {
@@ -299,18 +318,18 @@ export function ConfinedSpacePermitModal({
     return formatLocalDatetimeValue(fallbackDate || new Date());
   };
 
-  // 作业起止时间 (有效时间为24小时，仅限于同一施工部位)
+  // 作业起止时间 (复制新建模式默认重置为当前起 24 小时有效窗)
   const [workStartTime, setWorkStartTime] = useState<string>(() =>
-    toDatetimeLocalValue(editingPermit?.workStartTime, new Date())
+    toDatetimeLocalValue(isCopyMode ? undefined : editingPermit?.workStartTime, new Date())
   );
   const [workEndTime, setWorkEndTime] = useState<string>(() =>
-    toDatetimeLocalValue(editingPermit?.workEndTime, new Date(Date.now() + 24 * 3600 * 1000))
+    toDatetimeLocalValue(isCopyMode ? undefined : editingPermit?.workEndTime, new Date(Date.now() + 24 * 3600 * 1000))
   );
 
   // 存在以下作业 (多选)
   const [specialOps, setSpecialOps] = useState<SpecificOperationFlags>(() =>
-    editingPermit?.specialOperations
-      ? { ...editingPermit.specialOperations }
+    templatePermit?.specialOperations
+      ? { ...templatePermit.specialOperations }
       : {
           gasCutting: false,
           manualArcWelding: true,
@@ -322,7 +341,7 @@ export function ConfinedSpacePermitModal({
 
   // 施工具体内容
   const [workContent, setWorkContent] = useState<string>(
-    editingPermit?.workContent || '舱室内结构加强筋焊接定位及焊缝打磨除锈'
+    templatePermit?.workContent || '舱室内结构加强筋焊接定位及焊缝打磨除锈'
   );
 
   // 组织架构部门树数据（与组织管理/人员管理共享）
@@ -432,14 +451,14 @@ export function ConfinedSpacePermitModal({
   const [singlePickerDeptId, setSinglePickerDeptId] = useState<string>('ALL');
 
   // 入舱作业人员 (调用全厂人员表树形多选)
-  const initialWorkers = editingPermit?.workers?.length
-    ? [...editingPermit.workers]
+  const initialWorkers = templatePermit?.workers?.length
+    ? [...templatePermit.workers]
     : ['王建国', '赵国庆', '黄德胜', '吴建业'];
   const [selectedWorkerNames, setSelectedWorkerNames] = useState<string[]>(initialWorkers);
   const [isPersonnelPickerOpen, setIsPersonnelPickerOpen] = useState<boolean>(false);
   const [personnelSearch, setPersonnelSearch] = useState<string>('');
   const [personnelPickerDeptId, setPersonnelPickerDeptId] = useState<string>('ALL');
-  const [workerCount, setWorkerCount] = useState<number>(editingPermit?.workerCount ?? initialWorkers.length);
+  const [workerCount, setWorkerCount] = useState<number>(templatePermit?.workerCount ?? initialWorkers.length);
   const [workersText, setWorkersText] = useState<string>(initialWorkers.join(', '));
 
   // 表单提交校验错误提示
@@ -511,8 +530,8 @@ export function ConfinedSpacePermitModal({
 
   // 危险有害因素辨识
   const [hazards, setHazards] = useState<HazardIdentification>(() =>
-    editingPermit?.hazardIdentification
-      ? { ...editingPermit.hazardIdentification }
+    templatePermit?.hazardIdentification
+      ? { ...templatePermit.hazardIdentification }
       : {
           hypoxia: true,
           gasAccumulation: true,
@@ -527,21 +546,22 @@ export function ConfinedSpacePermitModal({
         }
   );
 
-  // 8 项主要安全措施默认状态（在「气体检测管理」页面进行现场核验确认）
-  const defaultSafetyMeasures: ConfinedSafetyMeasures = editingPermit?.safetyMeasures
-    ? { ...editingPermit.safetyMeasures }
-    : {
-        instrumentReliable: false,
-        gasDustQualified: false,
-        ventilationGood: false,
-        hatchBoardHung: false,
-        lightingElectricityGood: false,
-        ppeProvided: false,
-        toolsIntact: false,
-        guardianInPlace: false
-      };
+  // 8 项主要安全措施默认状态（编辑草稿/驳回保留，复制新建则重置为未核验）
+  const defaultSafetyMeasures: ConfinedSafetyMeasures =
+    editingPermit?.safetyMeasures && !isCopyMode
+      ? { ...editingPermit.safetyMeasures }
+      : {
+          instrumentReliable: false,
+          gasDustQualified: false,
+          ventilationGood: false,
+          hatchBoardHung: false,
+          lightingElectricityGood: false,
+          ppeProvided: false,
+          toolsIntact: false,
+          guardianInPlace: false
+        };
 
-  // 记录用户交互前后的区域与等级状态，避免编辑模式下初始挂载覆盖原票内容
+  // 记录用户交互前后的区域与等级状态，避免编辑/复制模式下初始挂载覆盖原票内容
   const prevWfKeyRef = React.useRef<string>(initialSelection.wfId);
   useEffect(() => {
     if (selectedWfId === prevWfKeyRef.current) return;
@@ -563,7 +583,7 @@ export function ConfinedSpacePermitModal({
     return 'level_2';
   }, [specialOps, currentWorkface]);
 
-  const [level, setLevel] = useState<ConfinedSpaceLevel>(editingPermit?.level || autoDeterminedLevel);
+  const [level, setLevel] = useState<ConfinedSpaceLevel>(templatePermit?.level || autoDeterminedLevel);
   const prevAutoLevelRef = React.useRef<ConfinedSpaceLevel>(autoDeterminedLevel);
 
   useEffect(() => {
@@ -573,45 +593,81 @@ export function ConfinedSpacePermitModal({
     }
   }, [autoDeterminedLevel]);
 
-  // 提交生成审批表
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  // 提交生成审批表或保存草稿
+  const submitPermitWithTarget = (targetMode: 'draft' | 'submit') => {
     setSubmitError(null);
 
-    if (!selectedShipModelId || !currentShipModel) {
-      setSubmitError('请先选择关联的项目！');
+    if (isEditLocked && editingPermit) {
+      setSubmitError(`当前作业票处于「${PERMIT_STATE_META[normalizePermitState(editingPermit.status)].label}」状态，表单已锁定不可修改！`);
+      return;
+    }
+
+    if (!selectedProjectId || !currentProject) {
+      if (editingPermit) {
+        const latestCheck = validatePermitProjectAndSpace({
+          projectId: editingPermit.projectId,
+          projectName: editingPermit.projectName,
+          spaceId: editingPermit.confinedSpaceId,
+          spaceCode: editingPermit.confinedSpaceCode,
+          spaceName: editingPermit.confinedSpaceName
+        });
+        if (!latestCheck.valid) {
+          setSubmitError(latestCheck.reason || '原关联项目已竣工或有限空间已封舱，无法提交审核！');
+          setEditTab('form');
+          return;
+        }
+      }
+      setSubmitError('请先选择非竣工状态的关联项目！');
       setEditTab('form');
       return;
     }
 
     if (!currentWorkface) {
-      setSubmitError('请选择 1 个有限空间作业区域（一票一有限空间）！');
+      setSubmitError('请选择 1 个非封舱状态的有限空间作业区域（一票一有限空间）！');
       setEditTab('form');
       return;
     }
 
-    if (!guardian.trim()) {
-      setSubmitError('请选择专职监护人！');
-      setEditTab('form');
-      return;
-    }
+    if (targetMode === 'submit') {
+      // 提交审核前实时读取最新存储态，再次校验项目是否被竣工、有限空间是否被封舱
+      const latestCheck = validatePermitProjectAndSpace({
+        projectId: currentProject.id,
+        projectName: currentProject.name,
+        spaceId: currentWorkface.id,
+        spaceCode: currentWorkface.code,
+        spaceName: currentWorkface.name
+      });
+      if (!latestCheck.valid) {
+        setLiveProjects(getStoredProjects());
+        setAvailableConfinedSpaces(getAvailableConfinedWorkfaces());
+        setSubmitError(latestCheck.reason || '所选项目已竣工或有限空间已封舱，无法提交审核！');
+        setEditTab('form');
+        return;
+      }
 
-    if (!workStartTime || !workEndTime || new Date(workEndTime) <= new Date(workStartTime)) {
-      setSubmitError('请正确选择计划作业起止时间，结束时间必须晚于开始时间！');
-      setEditTab('form');
-      return;
-    }
+      if (!guardian.trim()) {
+        setSubmitError('请选择专职监护人！');
+        setEditTab('form');
+        return;
+      }
 
-    if (workerCount <= 0) {
-      setSubmitError('请填写有效的作业人数（至少 1 人）！');
-      setEditTab('form');
-      return;
-    }
+      if (!workStartTime || !workEndTime || new Date(workEndTime) <= new Date(workStartTime)) {
+        setSubmitError('请正确选择计划作业起止时间，结束时间必须晚于开始时间！');
+        setEditTab('form');
+        return;
+      }
 
-    if (selectedWorkerNames.length === 0) {
-      setSubmitError('请至少选派 1 名入舱作业人员！');
-      setEditTab('form');
-      return;
+      if (workerCount <= 0) {
+        setSubmitError('请填写有效的作业人数（至少 1 人）！');
+        setEditTab('form');
+        return;
+      }
+
+      if (selectedWorkerNames.length === 0) {
+        setSubmitError('请至少选派 1 名入舱作业人员！');
+        setEditTab('form');
+        return;
+      }
     }
 
     const randomSuffix = Math.floor(100 + Math.random() * 900);
@@ -627,53 +683,109 @@ export function ConfinedSpacePermitModal({
     // 审批节点设定：一级4级审批；二级1级审批后自动抄送第二审批人
     const approvalSteps = buildApprovalStepsForLevel(level);
 
-    const singleSpaceId = currentWorkface.id || editingPermit?.confinedSpaceId || 'WF-UNKNOWN';
-    const singleSpaceName = currentWorkface.name || editingPermit?.confinedSpaceName || '有限空间作业面';
-    const singleSpaceCode = currentWorkface.code || editingPermit?.confinedSpaceCode || 'WF-CONF-01';
-    const singleModelLevel = currentWorkface.modelLevelName || editingPermit?.modelLevelName || '底舱/双层底';
+    const singleSpaceId = currentWorkface.id || templatePermit?.confinedSpaceId || 'WF-UNKNOWN';
+    const singleSpaceName = currentWorkface.name || templatePermit?.confinedSpaceName || '有限空间作业面';
+    const singleSpaceCode = currentWorkface.code || templatePermit?.confinedSpaceCode || 'WF-CONF-01';
+    const singleModelLevel = currentWorkface.modelLevelName || templatePermit?.modelLevelName || '底舱/双层底';
     const actionTimeStr = formatLocalDateTime(new Date());
 
-    const nextHistory: ApprovalHistoryItem[] = editingPermit
-      ? (() => {
-          const prev = getPermitApprovalHistory(editingPermit);
-          const maxRound = prev.reduce((max, item) => Math.max(max, item.round || 1), 1);
-          return [
-            ...prev,
-            {
-              id: `AH-${Date.now()}`,
-              round: maxRound + 1,
-              action: 'resubmitted',
-              roleName: '修改后重新提交审批',
-              operatorName: applicant,
-              time: actionTimeStr,
-              comment: '已按驳回整改意见修改作业票内容与安全措施，重新提交审批。'
-            }
-          ];
-        })()
-      : [
+    let nextHistory: ApprovalHistoryItem[];
+    if (targetMode === 'draft') {
+      if (editingPermit) {
+        const prev = getPermitApprovalHistory(editingPermit);
+        nextHistory = [
+          ...prev,
           {
             id: `AH-${Date.now()}`,
             round: 1,
-            action: 'submitted',
-            roleName: '发起作业申请',
+            action: 'draft_saved',
+            roleName: '更新草稿',
             operatorName: applicant,
             time: actionTimeStr,
-            comment: `提交${singleSpaceName}有限空间作业审批申请。`
+            comment: '保存作业票草稿内容更新（未发起审批）。'
           }
         ];
+      } else {
+        nextHistory = [
+          {
+            id: `AH-${Date.now()}`,
+            round: 1,
+            action: 'draft_saved',
+            roleName: '保存草稿',
+            operatorName: applicant,
+            time: actionTimeStr,
+            comment: isCopyMode && copyFromPermit
+              ? `由历史单据 ${copyFromPermit.permitNo} 复制新建并暂存为草稿。`
+              : `新建${singleSpaceName}有限空间作业草稿。`
+          }
+        ];
+      }
+    } else if (editingPermit && (editCanonicalState === 'rejected' || editCanonicalState === 'withdrawn')) {
+      const prev = getPermitApprovalHistory(editingPermit);
+      const maxRound = prev.reduce((max, item) => Math.max(max, item.round || 1), 1);
+      nextHistory = [
+        ...prev,
+        {
+          id: `AH-${Date.now()}`,
+          round: maxRound + 1,
+          action: 'resubmitted',
+          roleName: '修改后重新提交审批',
+          operatorName: applicant,
+          time: actionTimeStr,
+          comment:
+            editCanonicalState === 'rejected'
+              ? '已按驳回整改意见修改作业票内容与安全措施，保留历史驳回记录并重新提交审批。'
+              : '已修改撤回的作业票内容，重新提交审批。'
+        }
+      ];
+    } else if (editingPermit && editCanonicalState === 'draft') {
+      const prev = getPermitApprovalHistory(editingPermit);
+      nextHistory = [
+        ...prev,
+        {
+          id: `AH-${Date.now()}`,
+          round: 1,
+          action: 'submitted',
+          roleName: '草稿提交审核',
+          operatorName: applicant,
+          time: actionTimeStr,
+          comment: `草稿完善完毕，提交${singleSpaceName}有限空间作业审批申请。`
+        }
+      ];
+    } else {
+      nextHistory = [
+        {
+          id: `AH-${Date.now()}`,
+          round: 1,
+          action: 'submitted',
+          roleName: '发起作业申请',
+          operatorName: applicant,
+          time: actionTimeStr,
+          comment: isCopyMode && copyFromPermit
+            ? `由历史单据 ${copyFromPermit.permitNo} 复制新建并提交${singleSpaceName}有限空间作业审批申请。`
+            : `提交${singleSpaceName}有限空间作业审批申请。`
+        }
+      ];
+    }
+
+    const nextStatus = targetMode === 'draft' ? 'draft' : 'pending_approval';
+
+    const basePermit: ConfinedSpacePermit = editingPermit
+      ? { ...editingPermit }
+      : ({} as ConfinedSpacePermit);
 
     const newPermit: ConfinedSpacePermit = {
-      ...(editingPermit ? editingPermit : {}),
+      ...basePermit,
       id,
       permitNo,
       confinedSpaceId: singleSpaceId,
       confinedSpaceIds: [singleSpaceId],
       confinedSpaceName: singleSpaceName,
       confinedSpaceCode: singleSpaceCode,
-      projectId: currentWorkface.projectId || currentProject?.id || editingPermit?.projectId || 'PRJ-2026-LNG01',
-      projectName: currentWorkface.projectName || currentProject?.name || currentShipModel?.name || editingPermit?.projectName || '东南造船在建船舶',
+      projectId: currentProject.id || currentWorkface.projectId || templatePermit?.projectId || 'PRJ-2026-LNG01',
+      projectName: currentProject.name || currentWorkface.projectName || templatePermit?.projectName || '东南造船在建船舶',
       modelLevelName: singleModelLevel,
-      dockingArea: currentWorkface.dockingArea || currentProject?.dockingArea || editingPermit?.dockingArea || '东南造船厂',
+      dockingArea: currentWorkface.dockingArea || currentProject.dockingArea || templatePermit?.dockingArea || '东南造船厂',
       applicant,
       applicantPhone,
       department,
@@ -691,7 +803,7 @@ export function ConfinedSpacePermitModal({
       workContent,
       workers: workersArray,
       workerCount: workerCount > 0 ? workerCount : workersArray.length,
-      capacityLimit: currentWorkface.capacityLimit || editingPermit?.capacityLimit || 9,
+      capacityLimit: currentWorkface.capacityLimit || templatePermit?.capacityLimit || 9,
       hazardIdentification: hazards,
       safetyMeasures: defaultSafetyMeasures,
       ventilationMinutes: editingPermit?.ventilationMinutes ?? 20,
@@ -699,16 +811,26 @@ export function ConfinedSpacePermitModal({
       gasChecks: editingPermit?.gasChecks ?? [],
       approvalSteps,
       approvalHistory: nextHistory,
-      status: 'pending_approval',
+      status: nextStatus,
       isBoardHung: false,
       enteredWorkerCount: 0,
       interruptionMinutes: 0,
+      closeConfirmation: undefined,
+      cancellationInfo: undefined,
+      refusalInfo: undefined,
+      completionReport: undefined,
+      acceptanceReturnReason: undefined,
       createdAt: editingPermit?.createdAt || nowTime,
       updatedAt: nowTime
     };
 
     onSubmit(newPermit);
     onClose();
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitPermitWithTarget('submit');
   };
 
   const approvalStepsSummary = useMemo(() => {
@@ -736,23 +858,46 @@ export function ConfinedSpacePermitModal({
         {/* 顶部标题栏 (严格体现文件原名) */}
         <div className="px-6 py-4 bg-gradient-to-r from-slate-900 via-blue-950 to-indigo-900 text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
-            <div className={`w-9 h-9 rounded-lg flex items-center justify-center shadow-xs ${editingPermit ? 'bg-amber-600' : 'bg-blue-600'}`}>
-              {editingPermit ? <Edit3 className="w-5 h-5 text-white" /> : <FileCheck2 className="w-5 h-5 text-white" />}
+            <div className={`w-9 h-9 rounded-lg flex items-center justify-center shadow-xs ${
+              isEditMode
+                ? editCanonicalState === 'draft' ? 'bg-slate-600' : 'bg-amber-600'
+                : isCopyMode ? 'bg-cyan-600' : 'bg-blue-600'
+            }`}>
+              {isEditMode ? <Edit3 className="w-5 h-5 text-white" /> : isCopyMode ? <Copy className="w-5 h-5 text-white" /> : <FileCheck2 className="w-5 h-5 text-white" />}
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base font-bold tracking-tight">
-                  {editingPermit ? `修改作业票 · ${editingPermit.permitNo}` : '作业票申请'}
+                  {isEditMode && editingPermit
+                    ? `${editCanonicalState === 'draft' ? '编辑草稿' : '修改作业票'} · ${editingPermit.permitNo}`
+                    : isCopyMode && copyFromPermit
+                      ? `复制新建作业票（基于 ${copyFromPermit.permitNo}）`
+                      : '作业票申请'}
                 </h2>
-                {editingPermit?.status === 'rejected' && (
+                {editCanonicalState === 'draft' && (
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-slate-500/30 text-slate-200 border border-slate-400/40 font-semibold">
+                    草稿态 · 可自由修改或暂存
+                  </span>
+                )}
+                {editCanonicalState === 'rejected' && (
                   <span className="text-[10px] px-2 py-0.5 rounded bg-red-500/20 text-red-200 border border-red-400/40 font-semibold">
-                    被驳回修改重提
+                    已驳回修改重提 · 保留历史驳回记录
+                  </span>
+                )}
+                {editCanonicalState === 'withdrawn' && (
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-sky-500/25 text-sky-200 border border-sky-400/40 font-semibold">
+                    已撤回修改重提
+                  </span>
+                )}
+                {isCopyMode && (
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/25 text-cyan-200 border border-cyan-400/40 font-semibold">
+                    复制新建 · 将生成全新单号与审批流
                   </span>
                 )}
               </div>
               <p className="text-xs text-slate-300 mt-0.5">
-                {editingPermit
-                  ? '修改整改完成后将重新进入「待审批」队列，按作业等级从首级节点重新发起会签'
+                {isEditMode && (editCanonicalState === 'rejected' || editCanonicalState === 'withdrawn')
+                  ? '修改整改完成后将重新进入「审批中」队列，并完整保留历史驳回/撤回留痕'
                   : '先通风、再检测、后作业 · 进舱挂牌、出舱取牌 · 一舱一人专职监护 · 有效期24小时'}
               </p>
             </div>
@@ -765,6 +910,15 @@ export function ConfinedSpacePermitModal({
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {isEditLocked && editingPermit && (
+          <div className="px-6 py-3 bg-red-50 border-b border-red-200 text-xs text-red-800 flex items-center gap-2 shrink-0 font-semibold">
+            <Lock className="w-4 h-4 text-red-600 shrink-0" />
+            <span>
+              当前单据处于「{PERMIT_STATE_META[normalizePermitState(editingPermit.status)].label}」状态，依据状态机权限限制矩阵，表单内容已锁定不可编辑。
+            </span>
+          </div>
+        )}
 
         {/* 编辑模式双标签导航栏：作业票信息 / 审批节点信息 */}
         {editingPermit && (
@@ -974,10 +1128,10 @@ export function ConfinedSpacePermitModal({
             </div>
           ) : (
             <>
-          {/* 1. 关联项目与有限空间（双列级联单选 + 空间档案摘要条） */}
+          {/* 1. 关联项目与有限空间（双列级联单选 + 空间档案摘要条；仅展示非竣工项目与非封舱空间） */}
           <div className="p-4 bg-gradient-to-br from-blue-50/85 via-slate-50 to-indigo-50/60 rounded-xl border border-blue-200/90 shadow-2xs space-y-3">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {/* 左侧：选择项目 */}
+              {/* 左侧：选择项目（仅非竣工项目） */}
               <div className="space-y-1.5">
                 <div className="flex items-center gap-1.5">
                   <span className="w-4.5 h-4.5 rounded bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">1</span>
@@ -985,41 +1139,43 @@ export function ConfinedSpacePermitModal({
                   <label className="text-xs font-bold text-slate-800">
                     选择项目 <span className="text-red-500">*</span>
                   </label>
+                  <span className="text-[10px] text-slate-500 ml-auto">仅显示非竣工项目</span>
                 </div>
 
                 <select
-                  value={selectedShipModelId}
-                  onChange={e => handleShipModelChange(e.target.value)}
+                  value={currentProject && currentProject.status !== 'completed' ? selectedProjectId : ''}
+                  onChange={e => handleProjectChange(e.target.value)}
                   className="w-full h-9 text-xs font-bold px-3 bg-white hover:border-blue-400 border border-slate-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 focus:outline-none transition-colors text-slate-900 cursor-pointer"
                 >
                   <option value="">请先选择项目...</option>
-                  {shipModelList.map(model => (
-                    <option key={model.id} value={model.id}>
-                      {model.name} · {model.type} ({model.spaceCount} 处有限空间)
+                  {selectableProjects.map(({ project, openSpaceCount }) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name} · {project.shipType || '船舶工程'} ({openSpaceCount} 处可选有限空间)
                     </option>
                   ))}
                 </select>
               </div>
 
-              {/* 右侧：可搜索单选有限空间下拉框 */}
+              {/* 右侧：可搜索单选有限空间下拉框（仅非封舱空间） */}
               <div className="space-y-1.5" ref={spaceDropdownRef}>
                 <div className="flex items-center gap-1.5">
                   <span className={`w-4.5 h-4.5 rounded text-white text-[10px] font-bold flex items-center justify-center shrink-0 ${
-                    selectedShipModelId ? 'bg-indigo-600' : 'bg-slate-400'
+                    selectedProjectId ? 'bg-indigo-600' : 'bg-slate-400'
                   }`}>2</span>
                   <Anchor className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                   <label className="text-xs font-bold text-slate-800">
                     选择有限空间 <span className="text-red-500">*</span>
                   </label>
+                  <span className="text-[10px] text-slate-500 ml-auto">仅显示非封舱有限空间</span>
                 </div>
 
                 <div className="relative">
                   <button
                     type="button"
-                    disabled={!selectedShipModelId || spacesForSelectedShipModel.length === 0}
+                    disabled={!selectedProjectId || spacesForSelectedProject.length === 0}
                     onClick={() => setIsSpaceDropdownOpen(prev => !prev)}
                     className={`w-full h-9 px-3 rounded-lg border text-xs flex items-center justify-between gap-2 transition-all text-left ${
-                      !selectedShipModelId || spacesForSelectedShipModel.length === 0
+                      !selectedProjectId || spacesForSelectedProject.length === 0
                         ? 'bg-slate-100/90 border-slate-200 text-slate-400 cursor-not-allowed'
                         : isSpaceDropdownOpen
                           ? 'bg-white border-indigo-500 ring-2 ring-indigo-500/20 cursor-pointer'
@@ -1034,13 +1190,13 @@ export function ConfinedSpacePermitModal({
                           </span>
                           <span className="font-bold text-slate-900 truncate">{currentWorkface.name}</span>
                         </>
-                      ) : !selectedShipModelId ? (
+                      ) : !selectedProjectId ? (
                         <span className="text-slate-400 truncate">请先选择左侧项目...</span>
-                      ) : spacesForSelectedShipModel.length === 0 ? (
-                        <span className="text-amber-700 font-medium truncate">当前项目暂无可选有限空间</span>
+                      ) : spacesForSelectedProject.length === 0 ? (
+                        <span className="text-amber-700 font-medium truncate">当前项目暂无非封舱可用有限空间</span>
                       ) : (
                         <span className="text-slate-400 truncate">
-                          请选择有限空间（共 {spacesForSelectedShipModel.length} 处可选）...
+                          请选择有限空间（共 {spacesForSelectedProject.length} 处可选）...
                         </span>
                       )}
                     </div>
@@ -1069,7 +1225,7 @@ export function ConfinedSpacePermitModal({
                   </button>
 
                   {/* 下拉检索菜单 */}
-                  {isSpaceDropdownOpen && selectedShipModelId && spacesForSelectedShipModel.length > 0 && (
+                  {isSpaceDropdownOpen && selectedProjectId && spacesForSelectedProject.length > 0 && (
                     <div className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden">
                       <div className="p-2 bg-slate-50/90 border-b border-slate-100">
                         <div className="relative">
@@ -1086,12 +1242,12 @@ export function ConfinedSpacePermitModal({
                       </div>
 
                       <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
-                        {filteredSpacesForShipModel.length === 0 ? (
+                        {filteredSpacesForProject.length === 0 ? (
                           <div className="py-5 px-3 text-center text-xs text-slate-400">
                             未找到匹配「{workfaceSearch}」的有限空间
                           </div>
                         ) : (
-                          filteredSpacesForShipModel.map(wf => {
+                          filteredSpacesForProject.map(wf => {
                             const isSelected = selectedWfId === wf.id;
                             return (
                               <button
@@ -1136,18 +1292,35 @@ export function ConfinedSpacePermitModal({
               </div>
             </div>
 
+            {templateRestrictionNotice && (
+              <div className="w-full text-xs py-2 px-3 bg-red-50 border border-red-200 rounded-lg text-red-700 flex items-center gap-2 font-medium">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>{templateRestrictionNotice}</span>
+              </div>
+            )}
+
             {/* 关联项目 / 已选有限空间紧凑档案摘要条 */}
-            {selectedShipModelId && spacesForSelectedShipModel.length === 0 ? (
+            {currentProject?.status === 'completed' ? (
+              <div className="w-full text-xs py-2.5 px-3 bg-red-50 border border-red-200 rounded-lg text-red-800 flex items-center gap-2 font-semibold">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>所选项目「{currentProject.name}」已竣工，不可发起新的有限空间作业审核，请更换其他项目</span>
+              </div>
+            ) : currentWorkface && isConfinedSpaceSealed(currentWorkface) ? (
+              <div className="w-full text-xs py-2.5 px-3 bg-red-50 border border-red-200 rounded-lg text-red-800 flex items-center gap-2 font-semibold">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>所选有限空间「{currentWorkface.name}」已被封舱/禁止进入，请重新选择可用的有限空间</span>
+              </div>
+            ) : selectedProjectId && spacesForSelectedProject.length === 0 ? (
               <div className="w-full text-xs py-2.5 px-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>「{currentShipModel?.name}」下暂未配置有限空间，请切换其他项目或前往【作业面管理】录入</span>
+                <span>「{currentProject?.name}」下暂无非封舱可选有限空间，请切换其他项目或前往【作业面管理】检查舱室状态</span>
               </div>
             ) : currentWorkface ? (
               <div className="bg-white rounded-lg border border-indigo-200/80 px-3.5 py-2.5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
                 <div className="min-w-0">
                   <div className="text-[10px] text-slate-400">项目编号</div>
                   <div className="font-mono font-semibold text-slate-800 truncate mt-0.5">
-                    {currentWorkface.projectId || currentProject?.id || editingPermit?.projectId || '-'}
+                    {currentProject?.id || currentWorkface.projectId || editingPermit?.projectId || '-'}
                   </div>
                 </div>
                 <div className="min-w-0">
@@ -1171,17 +1344,17 @@ export function ConfinedSpacePermitModal({
                   </div>
                 </div>
               </div>
-            ) : selectedShipModelId ? (
+            ) : selectedProjectId ? (
               <div className="bg-white/90 rounded-lg border border-blue-200/70 px-3.5 py-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-slate-500">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                   <span>
-                    项目编号: <strong className="font-mono font-semibold text-slate-800">{currentProject?.id || spacesForSelectedShipModel[0]?.projectId || editingPermit?.projectId || '-'}</strong>
+                    项目编号: <strong className="font-mono font-semibold text-slate-800">{currentProject?.id || editingPermit?.projectId || '-'}</strong>
                   </span>
                   <span>
-                    船厂区域: <strong className="font-semibold text-slate-800">{currentProject?.dockingArea || spacesForSelectedShipModel[0]?.dockingArea || editingPermit?.dockingArea || '-'}</strong>
+                    船厂区域: <strong className="font-semibold text-slate-800">{currentProject?.dockingArea || editingPermit?.dockingArea || '-'}</strong>
                   </span>
                 </div>
-                <span className="text-indigo-600 font-medium">请在右侧下拉选择 1 处有限空间</span>
+                <span className="text-indigo-600 font-medium">请在右侧下拉选择 1 处非封舱有限空间</span>
               </div>
             ) : null}
           </div>
@@ -1908,14 +2081,30 @@ export function ConfinedSpacePermitModal({
             >
               取消
             </button>
-            <button
-              type="button"
-              onClick={handleSubmit}
-              className="px-5 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>{editingPermit ? '保存修改并重提审核' : '提交审核'}</span>
-            </button>
+            {!isEditLocked && (!editingPermit || editCanonicalState === 'draft') && (
+              <button
+                type="button"
+                onClick={() => submitPermitWithTarget('draft')}
+                className="px-4 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
+              >
+                <Save className="w-3.5 h-3.5 text-slate-600" />
+                <span>保存草稿</span>
+              </button>
+            )}
+            {!isEditLocked && (
+              <button
+                type="button"
+                onClick={handleSubmit}
+                className="px-5 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>
+                  {editingPermit && (editCanonicalState === 'rejected' || editCanonicalState === 'withdrawn')
+                    ? '保存修改并重提审核'
+                    : '提交审核'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </div>

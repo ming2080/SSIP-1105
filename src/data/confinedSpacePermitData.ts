@@ -7,7 +7,8 @@
  */
 
 import { WorkfaceRecord, getStoredWorkfaces } from './workfaceData';
-import { MOCK_PROJECTS } from './mockProjects';
+import { MOCK_PROJECTS, getStoredProjects, getEquivalentProjectIds } from './mockProjects';
+import type { CreatedProjectData } from '@/src/components/views/CreateProjectModal';
 
 // 作业等级: 一级有限空间作业 (最高级) | 二级有限空间作业
 export type ConfinedSpaceLevel = 'level_1' | 'level_2';
@@ -102,15 +103,31 @@ export interface ApprovalStepItem {
   signatureUrl?: string;        // 电子签名标记
   checkedItems?: string[];      // 勾选核验的合规要点清单
   rejectReason?: string;        // 驳回整改原因 (若被驳回)
+  isCountersign?: boolean;      // 是否为加签节点
+  countersignPosition?: 'before' | 'after'; // 加签位置（前加签 / 后加签）
+  countersignBy?: string;       // 发起加签的操作人
+  transferredFrom?: string;     // 转审原负责人/岗位
+  transferredTo?: string;       // 转审目标审批人
 }
 
-// 审批历史记录条目（完整留痕：提审 -> 通过/驳回 -> 修改重提 -> 再审通过）
+// 审批历史记录条目（完整留痕：提审 -> 通过/驳回/拒绝/转审/加签/撤回 -> 修改重提 -> 报验 -> 验收/退回/作废）
 export type ApprovalHistoryAction =
-  | 'submitted'      // 发起申请提交
-  | 'resubmitted'    // 修改后重新提交审批
-  | 'approved'       // 审批通过
-  | 'rejected'       // 审批驳回
-  | 'cc';            // 系统自动抄送
+  | 'draft_saved'         // 保存草稿
+  | 'submitted'           // 发起申请提交
+  | 'resubmitted'         // 修改后重新提交审批
+  | 'approved'            // 审批通过
+  | 'rejected'            // 审批驳回（可修改重提）
+  | 'refused'             // 审批拒绝（流程彻底终结）
+  | 'withdrawn'           // 发起人撤回
+  | 'transferred'         // 转审
+  | 'countersigned'       // 加签
+  | 'reported_completion' // 发起人完工报验
+  | 'withdrawn_acceptance'// 发起人撤回报验
+  | 'acceptance_returned' // 验收退回至作业中
+  | 'accepted'            // 确认验收（闭环）
+  | 'cancelled'           // 发起人作废
+  | 'forced_stop'         // 安全/管理方强制中止（作废）
+  | 'cc';                 // 系统自动抄送
 
 export interface ApprovalHistoryItem {
   id: string;
@@ -120,7 +137,7 @@ export interface ApprovalHistoryItem {
   operatorName: string;        // 提交人 / 审批人 / 驳回人
   time: string;                // 操作/审批时间
   comment?: string;            // 审批意见 / 整改修改说明 / 抄送说明
-  rejectReason?: string;       // 驳回理由与整改要求
+  rejectReason?: string;       // 驳回/拒绝/退回/作废原因
 }
 
 // 各级审批责任角色标准核查清单与常用批复语 (依据《东南造船有限空间作业安全管理规定》第七至十八条)
@@ -248,15 +265,18 @@ export function buildApprovalStepsForLevel(level: ConfinedSpaceLevel): ApprovalS
   ];
 }
 
-// 有限空间作业全生命周期状态
-export type ConfinedPermitStatus = 
+// 有限空间作业全生命周期状态 (严格对应单据状态机与权限矩阵)
+export type ConfinedPermitStatus =
   | 'draft'               // 草稿
-  | 'pending_approval'    // 审批流程流转中
-  | 'approved'            // 审批通过 (具备开工许可)
-  | 'working'             // 作业中 (进舱挂牌, 全程专职监护)
-  | 'suspended'           // 作业中断 (超过30分钟需重检)
-  | 'completed'           // 施工完成 (清理场料, 全员清点, 确认关闭)
-  | 'rejected'            // 已驳回整改
+  | 'pending_approval'    // 审批中
+  | 'rejected'            // 已驳回
+  | 'withdrawn'           // 已撤回
+  | 'approved'            // 历史兼容：审批通过 (映射到作业中（已通过）)
+  | 'working'             // 作业中（已通过）
+  | 'pending_acceptance'  // 待验收
+  | 'suspended'           // 历史兼容：作业中断
+  | 'completed'           // 已验收（已关闭）
+  | 'refused'             // 已拒绝（流程彻底终结）
   | 'cancelled';          // 已作废
 
 // 完整的有限空间作业审批表实体
@@ -345,7 +365,35 @@ export interface ConfinedSpacePermit {
     signatureText: string;        // 验收签字
     archiveType: '三联归档完成 (白:申请部门 / 红:安环部 / 蓝:劳务公司)';
   };
-  
+
+  // 状态机流转扩展留痕字段
+  completionReport?: {
+    reporterName: string;
+    reportTime: string;
+    note?: string;
+  };
+  acceptanceReturnReason?: string;
+  withdrawInfo?: {
+    reason?: string;
+    operatorName: string;
+    time: string;
+  };
+  refusalInfo?: {
+    reason: string;
+    operatorName: string;
+    roleName: string;
+    time: string;
+  };
+  cancellationInfo?: {
+    reason: string;
+    operatorName: string;
+    roleType: 'initiator' | 'approver';
+    time: string;
+    fromStatus: ConfinedPermitStatus;
+    isForced?: boolean;
+  };
+  countdownEndTime?: string;
+
   createdAt: string;
   updatedAt: string;
 }
@@ -1495,6 +1543,567 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
     interruptionMinutes: 0,
     createdAt: '2026-11-12 11:20:00',
     updatedAt: '2026-11-12 13:50:00'
+  },
+  // 9. 草稿状态示例（仅发起人可见，审批/验收方不可见）
+  {
+    id: 'CSP-20261112-009',
+    permitNo: 'YXKJ-2026-1112-009',
+    confinedSpaceId: 'WF-2026-004',
+    confinedSpaceName: '3#货舱右舷压载边舱',
+    confinedSpaceCode: 'WF-BALLAST-03',
+    projectId: 'PRJ-2026-BOX12',
+    projectName: '24,000 TEU 超大型集装箱船',
+    modelLevelName: '双层底舱层',
+    dockingArea: '马尾造船厂 6号船台（平船台）',
+    applicant: '张志强',
+    applicantPhone: '13905918801',
+    department: '制造部-电焊一组',
+    applyDate: '2026-11-12',
+    level: 'level_2',
+    levelReason: '常规舱室焊缝打磨修补，属二级有限空间作业',
+    guardian: '刘军 (持证监护员)',
+    guardianPhone: '13850012233',
+    workStartTime: '2026-11-13 08:30',
+    workEndTime: '2026-11-14 08:30',
+    hasSpecialOperations: true,
+    specialOperations: {
+      gasCutting: false,
+      manualArcWelding: true,
+      co2Welding: false,
+      argonArcWelding: false,
+      coating: false
+    },
+    workContent: '3#货舱右舷压载边舱角焊缝打磨及局部补焊作业（草稿待完善气体测点信息）。',
+    workers: ['张志强', '赵铁柱', '李明'],
+    workerCount: 3,
+    capacityLimit: 9,
+    hazardIdentification: {
+      hypoxia: true,
+      gasAccumulation: true,
+      naturalGas: false,
+      coatingExhaust: false,
+      o2Abnormal: false,
+      h2s: false,
+      co: true,
+      co2: false,
+      dust: true,
+      otherHazards: '舱室打磨产生金属粉尘及电焊烟尘'
+    },
+    safetyMeasures: {
+      instrumentReliable: true,
+      gasDustQualified: false,
+      ventilationGood: true,
+      hatchBoardHung: false,
+      lightingElectricityGood: true,
+      ppeProvided: true,
+      toolsIntact: true,
+      guardianInPlace: true
+    },
+    ventilationMinutes: 15,
+    ventilationStatus: 'not_started',
+    gasChecks: [],
+    approvalSteps: [
+      { roleName: '作业部门负责人', stepType: 'approval', approverName: '', approverScope: '申请作业分厂/部门 · 当班负责人（任一授权人可审）', status: 'pending' },
+      { roleName: '安全环保部区域安全员', stepType: 'cc', approverName: '', approverScope: '安全环保部 · 当班区域安全员（审批通过后自动抄送）', status: 'pending' }
+    ],
+    approvalHistory: [
+      {
+        id: 'AH-901',
+        round: 1,
+        action: 'draft_saved',
+        roleName: '保存草稿',
+        operatorName: '张志强',
+        time: '2026-11-12 14:10',
+        comment: '新建作业票草稿，待补充现场通风与检测条件后提交审核。'
+      }
+    ],
+    status: 'draft',
+    isBoardHung: false,
+    enteredWorkerCount: 0,
+    interruptionMinutes: 0,
+    createdAt: '2026-11-12 14:10:00',
+    updatedAt: '2026-11-12 14:10:00'
+  },
+  // 10. 已撤回状态示例（发起人主动撤回）
+  {
+    id: 'CSP-20261112-010',
+    permitNo: 'YXKJ-2026-1112-010',
+    confinedSpaceId: 'WF-2026-002',
+    confinedSpaceName: '10#箱位导轨架垂直吊装作业面',
+    confinedSpaceCode: 'WF-BOX-02',
+    projectId: 'PRJ-2026-BOX12',
+    projectName: '24,000 TEU 超大型集装箱船',
+    modelLevelName: '甲板层',
+    dockingArea: '马尾造船厂 6号船台（平船台）',
+    applicant: '陈建峰',
+    applicantPhone: '13859012345',
+    department: '搭载部-船台搭载工段',
+    applyDate: '2026-11-12',
+    level: 'level_2',
+    levelReason: '舱壁定位基准点检查与局部焊接，属二级有限空间作业',
+    guardian: '李建明 (专职安全监护员)',
+    guardianPhone: '13812345602',
+    workStartTime: '2026-11-12 15:00',
+    workEndTime: '2026-11-13 15:00',
+    hasSpecialOperations: true,
+    specialOperations: {
+      gasCutting: false,
+      manualArcWelding: true,
+      co2Welding: false,
+      argonArcWelding: false,
+      coating: false
+    },
+    workContent: '10#箱位上部肘板定位焊接（因班组人员临时调整，发起人主动撤回修改）。',
+    workers: ['陈建峰', '吴磊'],
+    workerCount: 2,
+    capacityLimit: 8,
+    hazardIdentification: {
+      hypoxia: true,
+      gasAccumulation: false,
+      naturalGas: false,
+      coatingExhaust: false,
+      o2Abnormal: false,
+      h2s: false,
+      co: true,
+      co2: false,
+      dust: true,
+      otherHazards: ''
+    },
+    safetyMeasures: {
+      instrumentReliable: true,
+      gasDustQualified: true,
+      ventilationGood: true,
+      hatchBoardHung: false,
+      lightingElectricityGood: true,
+      ppeProvided: true,
+      toolsIntact: true,
+      guardianInPlace: true
+    },
+    ventilationMinutes: 20,
+    ventilationStatus: 'completed',
+    gasChecks: [
+      {
+        id: 'GC-1001',
+        cabinName: '10#箱位上部焊点区',
+        combustibleGasLel: 0.1,
+        o2Percent: 20.9,
+        h2sPpm: 0,
+        coPpm: 1,
+        testerName: '李建明',
+        testerRole: '现场安全员',
+        testTime: '2026-11-12 14:20',
+        conclusion: 'qualified',
+        instrumentNo: 'DET-GAS-4IN1-016',
+        checkType: 'initial'
+      }
+    ],
+    approvalSteps: [
+      { roleName: '作业部门负责人', stepType: 'approval', approverName: '', approverScope: '申请作业分厂/部门 · 当班负责人（任一授权人可审）', status: 'pending' },
+      { roleName: '安全环保部区域安全员', stepType: 'cc', approverName: '', approverScope: '安全环保部 · 当班区域安全员（审批通过后自动抄送）', status: 'pending' }
+    ],
+    approvalHistory: [
+      {
+        id: 'AH-1001',
+        round: 1,
+        action: 'submitted',
+        roleName: '发起作业申请',
+        operatorName: '陈建峰',
+        time: '2026-11-12 14:25',
+        comment: '提交10#箱位局部焊接作业申请。'
+      },
+      {
+        id: 'AH-1002',
+        round: 1,
+        action: 'withdrawn',
+        roleName: '发起人主动撤回',
+        operatorName: '陈建峰',
+        time: '2026-11-12 14:32',
+        comment: '原班组一名焊工临时调配，需撤回更新入舱作业人员名单后重提。'
+      }
+    ],
+    withdrawInfo: {
+      reason: '原班组一名焊工临时调配，需撤回更新入舱作业人员名单后重提。',
+      operatorName: '陈建峰',
+      time: '2026-11-12 14:32'
+    },
+    status: 'withdrawn',
+    isBoardHung: false,
+    enteredWorkerCount: 0,
+    interruptionMinutes: 0,
+    createdAt: '2026-11-12 14:25:00',
+    updatedAt: '2026-11-12 14:32:00'
+  },
+  // 11. 待验收状态示例（发起人已确认验收，等待管理/安全方现场核验并确认验收或退回）
+  {
+    id: 'CSP-20261112-011',
+    permitNo: 'YXKJ-2026-1112-011',
+    confinedSpaceId: 'WF-2026-001',
+    confinedSpaceName: '双层底3号压载舱左舷分段',
+    confinedSpaceCode: 'WF-DB-03L',
+    projectId: 'PRJ-2026-LNG01',
+    projectName: '17.4万方大型LNG运输船',
+    modelLevelName: '双层底舱层',
+    dockingArea: '长乐基地 2号船坞',
+    applicant: '周海涛',
+    applicantPhone: '13788890011',
+    department: '涂装分厂-特涂一组',
+    applyDate: '2026-11-12',
+    level: 'level_1',
+    levelReason: '双层底狭小舱室密闭修补作业，属一级有限空间',
+    guardian: '周卫国 (专职安全监护员)',
+    guardianPhone: '13900011122',
+    workStartTime: '2026-11-12 08:00',
+    workEndTime: '2026-11-13 08:00',
+    hasSpecialOperations: false,
+    specialOperations: {
+      gasCutting: false,
+      manualArcWelding: false,
+      co2Welding: false,
+      argonArcWelding: false,
+      coating: true
+    },
+    workContent: '双层底3号压载舱左舷分段舱底支架局部环氧底漆修补作业，现已完工清理待验收。',
+    workers: ['周海涛', '刘洋', '黄强'],
+    workerCount: 3,
+    capacityLimit: 6,
+    hazardIdentification: {
+      hypoxia: true,
+      gasAccumulation: true,
+      naturalGas: false,
+      coatingExhaust: true,
+      o2Abnormal: false,
+      h2s: false,
+      co: false,
+      co2: false,
+      dust: false,
+      otherHazards: '漆雾挥发有机溶剂蒸气'
+    },
+    safetyMeasures: {
+      instrumentReliable: true,
+      gasDustQualified: true,
+      ventilationGood: true,
+      hatchBoardHung: true,
+      lightingElectricityGood: true,
+      ppeProvided: true,
+      toolsIntact: true,
+      guardianInPlace: true
+    },
+    ventilationMinutes: 30,
+    ventilationStatus: 'continuous_running',
+    gasChecks: [
+      {
+        id: 'GC-1101',
+        cabinName: '双层底3号左舷-底舱测点',
+        combustibleGasLel: 1.2,
+        o2Percent: 20.8,
+        h2sPpm: 0,
+        coPpm: 3,
+        testerName: '李建明',
+        testerRole: '专职气体检测员',
+        testTime: '2026-11-12 07:45',
+        conclusion: 'qualified',
+        instrumentNo: 'DET-GAS-4IN1-008',
+        checkType: 'initial'
+      }
+    ],
+    approvalSteps: [
+      { roleName: '作业部门负责人', stepType: 'approval', approverName: '马建国', status: 'approved', comment: '同意', time: '2026-11-12 07:50' },
+      { roleName: '安全环保部区域安全员', stepType: 'approval', approverName: '林海波', status: 'approved', comment: '气体检测合格，同意', time: '2026-11-12 07:53' },
+      { roleName: '安全环保部负责人', stepType: 'approval', approverName: '张建国', status: 'approved', comment: '防护措施落实，同意', time: '2026-11-12 07:56' },
+      { roleName: '生产管理部项目经理', stepType: 'approval', approverName: '王建国', status: 'approved', comment: '同意开工', time: '2026-11-12 07:58' }
+    ],
+    approvalHistory: [
+      {
+        id: 'AH-1101',
+        round: 1,
+        action: 'submitted',
+        roleName: '发起作业申请',
+        operatorName: '周海涛',
+        time: '2026-11-12 07:35',
+        comment: '提交双层底3号压载舱左舷分段修补涂装作业申请。'
+      },
+      {
+        id: 'AH-1102',
+        round: 1,
+        action: 'approved',
+        roleName: '生产管理部项目经理',
+        operatorName: '王建国',
+        time: '2026-11-12 07:58',
+        comment: '各级会签通过，进入作业中（已通过）有效窗口。'
+      },
+      {
+        id: 'AH-1103',
+        round: 1,
+        action: 'reported_completion',
+        roleName: '发起人确认验收',
+        operatorName: '周海涛',
+        time: '2026-11-12 16:20',
+        comment: '舱内涂装修补已全部完成，人员与工器具均已撤出舱口，申请安全验收。'
+      }
+    ],
+    completionReport: {
+      reporterName: '周海涛',
+      reportTime: '2026-11-12 16:20',
+      note: '舱内涂装修补已全部完成，人员与工器具均已撤出舱口，申请安全验收。'
+    },
+    status: 'pending_acceptance',
+    isBoardHung: true,
+    enteredWorkerCount: 0,
+    interruptionMinutes: 0,
+    createdAt: '2026-11-12 07:35:00',
+    updatedAt: '2026-11-12 16:20:00'
+  },
+  // 12. 已拒绝状态示例（审批人直接拒绝，流程彻底终结，仅可查看或复制新建）
+  {
+    id: 'CSP-20261111-012',
+    permitNo: 'YXKJ-2026-1111-012',
+    confinedSpaceId: 'WF-2026-003',
+    confinedSpaceName: '4#货油舱底部泵间集油井',
+    confinedSpaceCode: 'WF-PUMP-04',
+    projectId: 'PRJ-2026-LNG01',
+    projectName: '17.4万方大型LNG运输船',
+    modelLevelName: '底舱/双层底',
+    dockingArea: '长乐基地 2号船坞',
+    applicant: '郑晓东',
+    applicantPhone: '13677889900',
+    department: '管系分厂-安装三组',
+    applyDate: '2026-11-11',
+    level: 'level_1',
+    levelReason: '涉及密闭泵间集油井内动火切割作业，属一级有限空间',
+    guardian: '钱伟 (监护员)',
+    guardianPhone: '13811223344',
+    workStartTime: '2026-11-11 14:00',
+    workEndTime: '2026-11-12 14:00',
+    hasSpecialOperations: true,
+    specialOperations: {
+      gasCutting: true,
+      manualArcWelding: false,
+      co2Welding: false,
+      argonArcWelding: false,
+      coating: false
+    },
+    workContent: '4#货油舱底部泵间集油井临时管路支架气割拆除作业。',
+    workers: ['郑晓东', '高飞'],
+    workerCount: 2,
+    capacityLimit: 4,
+    hazardIdentification: {
+      hypoxia: true,
+      gasAccumulation: true,
+      naturalGas: true,
+      coatingExhaust: false,
+      o2Abnormal: false,
+      h2s: true,
+      co: true,
+      co2: false,
+      dust: false,
+      otherHazards: '相邻管系试压存在冲突风险'
+    },
+    safetyMeasures: {
+      instrumentReliable: true,
+      gasDustQualified: true,
+      ventilationGood: true,
+      hatchBoardHung: false,
+      lightingElectricityGood: true,
+      ppeProvided: true,
+      toolsIntact: true,
+      guardianInPlace: true
+    },
+    ventilationMinutes: 25,
+    ventilationStatus: 'completed',
+    gasChecks: [
+      {
+        id: 'GC-1201',
+        cabinName: '4#泵间集油井井口',
+        combustibleGasLel: 0.4,
+        o2Percent: 20.6,
+        h2sPpm: 0,
+        coPpm: 2,
+        testerName: '李建明',
+        testerRole: '专职气体检测员',
+        testTime: '2026-11-11 13:20',
+        conclusion: 'qualified',
+        instrumentNo: 'DET-GAS-4IN1-009',
+        checkType: 'initial'
+      }
+    ],
+    approvalSteps: [
+      { roleName: '作业部门负责人', stepType: 'approval', approverName: '张大勇', status: 'approved', comment: '初审通过', time: '2026-11-11 13:30' },
+      {
+        roleName: '安全环保部区域安全员',
+        stepType: 'approval',
+        approverName: '林海波 (区域安全主管)',
+        status: 'rejected',
+        comment: '拒绝：相邻4#货油舱正在进行氮气密性试压，该时间窗严禁泵间明火动火，终止本次作业申请。',
+        rejectReason: '相邻舱室正在氮气试压且存在垂直交叉作业禁令，本次动火申请不予批准并终止流程',
+        time: '2026-11-11 13:42'
+      },
+      { roleName: '安全环保部负责人', stepType: 'approval', approverName: '', status: 'skipped' },
+      { roleName: '生产管理部项目经理', stepType: 'approval', approverName: '', status: 'skipped' }
+    ],
+    approvalHistory: [
+      {
+        id: 'AH-1201',
+        round: 1,
+        action: 'submitted',
+        roleName: '发起作业申请',
+        operatorName: '郑晓东',
+        time: '2026-11-11 13:22',
+        comment: '提交4#泵间集油井气割拆除作业申请。'
+      },
+      {
+        id: 'AH-1202',
+        round: 1,
+        action: 'approved',
+        roleName: '作业部门负责人',
+        operatorName: '张大勇',
+        time: '2026-11-11 13:30',
+        comment: '初审通过'
+      },
+      {
+        id: 'AH-1203',
+        round: 1,
+        action: 'refused',
+        roleName: '安全环保部区域安全员',
+        operatorName: '林海波 (区域安全主管)',
+        time: '2026-11-11 13:42',
+        rejectReason: '相邻舱室正在氮气试压且存在垂直交叉作业禁令，本次动火申请不予批准并终止流程',
+        comment: '流程终结拒绝：请待试压全部结束后重新复制新建择期申报。'
+      }
+    ],
+    refusalInfo: {
+      reason: '相邻舱室正在氮气试压且存在垂直交叉作业禁令，本次动火申请不予批准并终止流程',
+      operatorName: '林海波 (区域安全主管)',
+      roleName: '安全环保部区域安全员',
+      time: '2026-11-11 13:42'
+    },
+    status: 'refused',
+    isBoardHung: false,
+    enteredWorkerCount: 0,
+    interruptionMinutes: 0,
+    createdAt: '2026-11-11 13:22:00',
+    updatedAt: '2026-11-11 13:42:00'
+  },
+  // 13. 已作废状态示例（作业中由管理/安全方强制中止作废，必须留存作废/中止原因）
+  {
+    id: 'CSP-20261110-013',
+    permitNo: 'YXKJ-2026-1110-013',
+    confinedSpaceId: 'WF-2026-001',
+    confinedSpaceName: '双层底3号压载舱左舷分段',
+    confinedSpaceCode: 'WF-DB-03L',
+    projectId: 'PRJ-2026-LNG01',
+    projectName: '17.4万方大型LNG运输船',
+    modelLevelName: '双层底舱层',
+    dockingArea: '长乐基地 2号船坞',
+    applicant: '周海涛',
+    applicantPhone: '13788890011',
+    department: '机电分厂-电缆敷设组',
+    applyDate: '2026-11-10',
+    level: 'level_2',
+    levelReason: '双层底舱穿舱电缆桥架安装，属二级有限空间作业',
+    guardian: '周卫国 (专职安全监护员)',
+    guardianPhone: '13900011122',
+    workStartTime: '2026-11-10 13:00',
+    workEndTime: '2026-11-11 13:00',
+    hasSpecialOperations: false,
+    specialOperations: {
+      gasCutting: false,
+      manualArcWelding: false,
+      co2Welding: false,
+      argonArcWelding: false,
+      coating: false
+    },
+    workContent: '双层底3号压载舱左舷分段电缆桥架紧固作业（作业中因台风强对流预警已强制中止作废）。',
+    workers: ['周海涛', '刘洋'],
+    workerCount: 2,
+    capacityLimit: 6,
+    hazardIdentification: {
+      hypoxia: true,
+      gasAccumulation: false,
+      naturalGas: false,
+      coatingExhaust: false,
+      o2Abnormal: false,
+      h2s: false,
+      co: false,
+      co2: false,
+      dust: true,
+      otherHazards: '舱内临时通风设备停电风险'
+    },
+    safetyMeasures: {
+      instrumentReliable: true,
+      gasDustQualified: true,
+      ventilationGood: true,
+      hatchBoardHung: false,
+      lightingElectricityGood: true,
+      ppeProvided: true,
+      toolsIntact: true,
+      guardianInPlace: true
+    },
+    ventilationMinutes: 20,
+    ventilationStatus: 'completed',
+    gasChecks: [
+      {
+        id: 'GC-1301',
+        cabinName: '双层底3号左舷-主通道',
+        combustibleGasLel: 0,
+        o2Percent: 20.9,
+        h2sPpm: 0,
+        coPpm: 1,
+        testerName: '李建明',
+        testerRole: '现场安全员',
+        testTime: '2026-11-10 12:40',
+        conclusion: 'qualified',
+        instrumentNo: 'DET-GAS-4IN1-008',
+        checkType: 'initial'
+      }
+    ],
+    approvalSteps: [
+      { roleName: '作业部门负责人', stepType: 'approval', approverName: '赵工 (机电主管)', status: 'approved', comment: '同意作业', time: '2026-11-10 12:50' },
+      { roleName: '安全环保部区域安全员', stepType: 'cc', approverName: '李建明', status: 'approved', comment: '审批已通过，系统已自动抄送安全环保部区域安全员知会。', time: '2026-11-10 12:50' }
+    ],
+    approvalHistory: [
+      {
+        id: 'AH-1301',
+        round: 1,
+        action: 'submitted',
+        roleName: '发起作业申请',
+        operatorName: '周海涛',
+        time: '2026-11-10 12:35',
+        comment: '提交双层底电缆桥架紧固作业申请。'
+      },
+      {
+        id: 'AH-1302',
+        round: 1,
+        action: 'approved',
+        roleName: '作业部门负责人',
+        operatorName: '赵工 (机电主管)',
+        time: '2026-11-10 12:50',
+        comment: '同意作业'
+      },
+      {
+        id: 'AH-1303',
+        round: 1,
+        action: 'forced_stop',
+        roleName: '管理/安全方强制中止（作废）',
+        operatorName: '陈志强 (安全总监)',
+        time: '2026-11-10 15:18',
+        rejectReason: '船坞区域发布强对流暴雨预警并计划临时停电检修，现场安全员要求全员撤出并强制中止作废本作业票。',
+        comment: '已在作业中触发强制中止（作废），全员已安全撤离舱室。'
+      }
+    ],
+    cancellationInfo: {
+      reason: '船坞区域发布强对流暴雨预警并计划临时停电检修，现场安全员要求全员撤出并强制中止作废本作业票。',
+      operatorName: '陈志强 (安全总监)',
+      roleType: 'approver',
+      time: '2026-11-10 15:18',
+      fromStatus: 'working',
+      isForced: true
+    },
+    status: 'cancelled',
+    isBoardHung: false,
+    enteredWorkerCount: 0,
+    interruptionMinutes: 0,
+    createdAt: '2026-11-10 12:35:00',
+    updatedAt: '2026-11-10 15:18:00'
   }
 ];
 
@@ -1552,6 +2161,11 @@ function normalizeApprovalWorkflow(permits: ConfinedSpacePermit[]): {
   let changed = false;
   const list = permits.map(p => {
     const existing = p.approvalSteps || [];
+    // 若存在转审或加签记录，完整保留动态审批链路
+    if (existing.some(s => s.isCountersign || s.transferredFrom || s.transferredTo)) {
+      return p;
+    }
+
     if (p.level === 'level_1') {
       const targetRoles = [
         '作业部门负责人',
@@ -1582,7 +2196,7 @@ function normalizeApprovalWorkflow(permits: ConfinedSpacePermit[]): {
       });
       const nextStatus =
         p.status === 'pending_approval' && nextSteps.every(s => s.status === 'approved')
-          ? 'approved'
+          ? 'working'
           : p.status;
       return {
         ...p,
@@ -1628,7 +2242,7 @@ function normalizeApprovalWorkflow(permits: ConfinedSpacePermit[]): {
       }
     ];
     const nextStatus =
-      p.status === 'pending_approval' && firstApproved ? 'approved' : p.status;
+      p.status === 'pending_approval' && firstApproved ? 'working' : p.status;
     return {
       ...p,
       approvalSteps: nextSteps,
@@ -1739,16 +2353,28 @@ export function getStoredConfinedPermits(): ConfinedSpacePermit[] {
         const workflowNormalized = normalizeApprovalWorkflow(singleSpace).list;
         const merged = normalizeApprovalHistory(workflowNormalized).list;
         localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        localStorage.setItem('shipyard_permit_state_machine_v1', '1');
         return merged;
       }
       localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_CONFINED_PERMITS));
+      localStorage.setItem('shipyard_permit_state_machine_v1', '1');
       return INITIAL_CONFINED_PERMITS;
     }
-    const parsed: ConfinedSpacePermit[] = JSON.parse(raw);
+    let parsed: ConfinedSpacePermit[] = JSON.parse(raw);
+    let seedInjected = false;
+    if (!localStorage.getItem('shipyard_permit_state_machine_v1')) {
+      const existingIds = new Set(parsed.map(item => item.id));
+      const newStateSeeds = INITIAL_CONFINED_PERMITS.filter(seed => !existingIds.has(seed.id));
+      if (newStateSeeds.length > 0) {
+        parsed = [...parsed, ...newStateSeeds];
+        seedInjected = true;
+      }
+      localStorage.setItem('shipyard_permit_state_machine_v1', '1');
+    }
     const singleNormalized = normalizeSingleConfinedSpace(parsed);
     const workflowNormalized = normalizeApprovalWorkflow(singleNormalized.list);
     const historyNormalized = normalizeApprovalHistory(workflowNormalized.list);
-    if (singleNormalized.changed || workflowNormalized.changed || historyNormalized.changed) {
+    if (seedInjected || singleNormalized.changed || workflowNormalized.changed || historyNormalized.changed) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(historyNormalized.list));
       return historyNormalized.list;
     }
@@ -1945,4 +2571,100 @@ export function canApprovePermitStep(
   _stepIndex: number
 ): { allowed: boolean; status: PermitGasGateStatus; shortLabel: string; reason?: string } {
   return getPermitGasApprovalGate(permit);
+}
+
+// 判断有限空间是否处于“封舱 / 禁止进入”状态
+export function isConfinedSpaceSealed(wf?: WorkfaceRecord | null): boolean {
+  if (!wf) return false;
+  const s = String(wf.status || '').trim().toLowerCase();
+  return (
+    s === '禁止进入' ||
+    s === 'forbidden' ||
+    s === 'restricted' ||
+    s === '禁入中' ||
+    s === 'paused' ||
+    s === '封锁' ||
+    s === '封舱' ||
+    s === '已封舱' ||
+    s === 'sealed' ||
+    s === 'completed'
+  );
+}
+
+// 判断有限空间作业面是否归属于指定造船项目
+export function doesWorkfaceMatchProject(
+  wf: WorkfaceRecord,
+  project: CreatedProjectData
+): boolean {
+  const wfEquivIds = wf.projectId ? getEquivalentProjectIds(wf.projectId) : [];
+  if (wf.projectId && (wf.projectId === project.id || wfEquivIds.includes(project.id))) {
+    return true;
+  }
+  if (wf.linkedProjectIds?.includes(project.id)) {
+    return true;
+  }
+  if (project.shipCode && wf.shipCode && wf.shipCode === project.shipCode) {
+    return true;
+  }
+  if (
+    project.name &&
+    wf.projectName &&
+    (wf.projectName === project.name ||
+      wf.projectName.includes(project.name) ||
+      project.name.includes(wf.projectName))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+// 提交审核前实时校验：项目是否已竣工、有限空间是否已封舱/禁止进入
+export function validatePermitProjectAndSpace(params: {
+  projectId?: string;
+  projectName?: string;
+  spaceId?: string;
+  spaceCode?: string;
+  spaceName?: string;
+}): { valid: boolean; reason?: string } {
+  const liveProjects = getStoredProjects();
+  const liveWorkfaces = getAvailableConfinedWorkfaces();
+
+  const matchedSpace = liveWorkfaces.find(
+    wf =>
+      (params.spaceId && wf.id === params.spaceId) ||
+      (params.spaceCode && wf.code === params.spaceCode)
+  );
+
+  const equivIds = params.projectId ? getEquivalentProjectIds(params.projectId) : [];
+  const wfProjectIds = matchedSpace?.projectId ? getEquivalentProjectIds(matchedSpace.projectId) : [];
+
+  const matchedProject = liveProjects.find(p => {
+    if (params.projectId && (p.id === params.projectId || equivIds.includes(p.id))) return true;
+    if (matchedSpace?.projectId && (p.id === matchedSpace.projectId || wfProjectIds.includes(p.id))) return true;
+    if (
+      params.projectName &&
+      (p.name === params.projectName ||
+        p.name.includes(params.projectName) ||
+        params.projectName.includes(p.name))
+    ) {
+      return true;
+    }
+    return false;
+  });
+
+  if (matchedProject && matchedProject.status === 'completed') {
+    return {
+      valid: false,
+      reason: `所选项目「${matchedProject.name}」已处于竣工状态，不允许提交有限空间作业审核！`
+    };
+  }
+
+  if (matchedSpace && isConfinedSpaceSealed(matchedSpace)) {
+    return {
+      valid: false,
+      reason: `所选有限空间「${matchedSpace.name}」已处于封舱/禁止进入状态，不允许提交作业申请审核！`
+    };
+  }
+
+  return { valid: true };
 }

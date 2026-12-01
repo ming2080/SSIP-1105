@@ -70,9 +70,9 @@ const LEVEL_COLORS: Record<Exclude<ShipModelLevelId, 'all'>, number> = {
 };
 
 export function resolveShipKindFromProject(projectId: string): ShipHullKind {
-  if (projectId.includes('VLCC')) return 'tanker18500';
+  if (projectId.includes('VLCC') || projectId.includes('TANK')) return 'tanker18500';
   if (projectId.includes('LNG')) return 'lng';
-  if (projectId.includes('CTN')) return 'container';
+  if (projectId.includes('CTN') || projectId.includes('BOX')) return 'container';
   if (projectId.includes('PCTC')) return 'pctc';
   if (projectId.includes('WIND')) return 'wind';
   if (projectId.includes('BULK')) return 'bulk';

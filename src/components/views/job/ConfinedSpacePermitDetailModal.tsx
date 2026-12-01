@@ -37,7 +37,13 @@ import {
   HardHat,
   UserCheck,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Send,
+  XCircle,
+  Forward,
+  UserPlus,
+  Copy,
+  Undo2
 } from 'lucide-react';
 import { 
   ConfinedSpacePermit, 
@@ -47,8 +53,18 @@ import {
   canApprovePermitStep,
   evaluateLatestGasChecks,
   getPermitApprovalHistory,
-  formatLocalDateTime
+  formatLocalDateTime,
+  validatePermitProjectAndSpace
 } from '@/src/data/confinedSpacePermitData';
+import {
+  PermitRolePerspective,
+  PERMIT_STATE_META,
+  normalizePermitState,
+  getPermitCountdownInfo,
+  canExecutePermitAction,
+  transitionWithdrawPending,
+  transitionCancelPermit
+} from '@/src/data/permitStateMachine';
 import { getStoredWorkfaces, WorkfaceRecord, WorkfacePersonnel } from '@/src/data/workfaceData';
 import { MOCK_PERSONNEL_LIST } from '@/src/data/mockPersonnel';
 import { getStoredTags, LocationTagItem } from '@/src/data/tagData';
@@ -79,6 +95,9 @@ interface ConfinedSpacePermitDetailModalProps {
   approvalTabLabel?: string;
   showApprovalHistoryMode?: boolean;
   currentUser?: { username: string; role: string; name: string };
+  rolePerspective?: PermitRolePerspective;
+  onCopyCreate?: (permit: ConfinedSpacePermit) => void;
+  enableDetailLifecycleActions?: boolean;
 }
 
 export function ConfinedSpacePermitDetailModal({
@@ -92,7 +111,10 @@ export function ConfinedSpacePermitDetailModal({
   hideClosureTab = false,
   approvalTabLabel = '审批流转',
   showApprovalHistoryMode = true,
-  currentUser
+  currentUser,
+  rolePerspective = 'approver',
+  onCopyCreate,
+  enableDetailLifecycleActions = false
 }: ConfinedSpacePermitDetailModalProps) {
   const [activeTab, setActiveTab] = useState<ConfinedSpaceDetailTab>(initialTab || 'overview');
   const [isAllSpacesExpanded, setIsAllSpacesExpanded] = useState<boolean>(false);
@@ -113,6 +135,7 @@ export function ConfinedSpacePermitDetailModal({
   // 完工验收闭环表单
   const [showCloseModal, setShowCloseModal] = useState<boolean>(false);
   const [isCustomConfirmer, setIsCustomConfirmer] = useState<boolean>(false);
+  const [closeError, setCloseError] = useState<string>('');
   const [closeChecks, setCloseChecks] = useState({
     toolsCleared: true,
     cablesPipesRemoved: true,
@@ -121,6 +144,16 @@ export function ConfinedSpacePermitDetailModal({
     boardRemoved: true,
     confirmerName: ''
   });
+
+  // 详情页状态流转弹窗（撤回 / 申请作废 / 作废）
+  const [detailTransitionDialog, setDetailTransitionDialog] = useState<
+    | { type: 'withdraw_pending' }
+    | { type: 'cancel_permit'; requireReason: boolean; title: string }
+    | null
+  >(null);
+  const [detailTransitionInput, setDetailTransitionInput] = useState<string>('');
+  const [detailTransitionError, setDetailTransitionError] = useState<string>('');
+  const [detailActionError, setDetailActionError] = useState<string>('');
 
   // 读取当前登录用户身份（优先 props，其次本地会话）
   const activeUser = useMemo(() => {
@@ -137,6 +170,13 @@ export function ConfinedSpacePermitDetailModal({
     return null;
   }, [currentUser]);
 
+  const detailOperatorName = useMemo(() => {
+    if (activeUser?.name) {
+      return activeUser.role ? `${activeUser.name} (${activeUser.role})` : activeUser.name;
+    }
+    return rolePerspective === 'initiator' ? '作业方发起人' : '安全管理审核员';
+  }, [activeUser, rolePerspective]);
+
   const defaultConfirmerName = useMemo(() => {
     if (activeUser?.name) {
       return activeUser.role ? `${activeUser.name} (${activeUser.role})` : activeUser.name;
@@ -152,17 +192,31 @@ export function ConfinedSpacePermitDetailModal({
       setActiveTab(initialTab || 'overview');
       setIsAllSpacesExpanded(false);
       setIsCustomConfirmer(false);
+      setCloseError('');
+      setDetailTransitionDialog(null);
+      setDetailTransitionInput('');
+      setDetailTransitionError('');
+      setDetailActionError('');
       setCloseChecks(prev => ({
         ...prev,
         confirmerName: defaultConfirmerName
       }));
-      if (autoOpenCloseModal && permit?.status === 'working' && !isReadOnly) {
+      const canonical = permit ? normalizePermitState(permit.status) : null;
+      if (
+        autoOpenCloseModal &&
+        (canonical === 'pending_acceptance' || canonical === 'working') &&
+        !isReadOnly
+      ) {
         setShowCloseModal(true);
       } else {
         setShowCloseModal(false);
       }
     } else {
       setShowCloseModal(false);
+      setCloseError('');
+      setDetailTransitionDialog(null);
+      setDetailTransitionError('');
+      setDetailActionError('');
     }
   }, [isOpen, initialTab, permit?.id, defaultConfirmerName, autoOpenCloseModal, permit?.status, isReadOnly]);
 
@@ -680,29 +734,63 @@ export function ConfinedSpacePermitDetailModal({
         ? '✕ 存在超标点位，严禁入舱'
         : (hasFixedGasDetector ? '● 固定探头与采样均合格' : '● 便携仪采样检测合格');
 
-    switch (permit.status) {
+    const canonicalState = normalizePermitState(permit.status);
+
+    switch (canonicalState) {
+      case 'draft':
+        return {
+          hatchBoard: '○ 草稿暂存 (未提交审批)',
+          hatchBoardClass: 'text-slate-500',
+          iotTitle: '【草稿暂存】表单可自由修改 · 仅发起人可见，未进入审批队列',
+          iotBadge: '✎ 草稿编辑中',
+          iotBadgeClass: 'bg-slate-500/20 text-slate-300 border border-slate-400/30',
+          fanStatus: ventQualified ? `预配置通风 ${permit.ventilationMinutes} 分钟` : '待落实通风措施',
+          fanSub: '提交审批前可自由调整作业参数与入舱名单',
+          gasSub: dynamicGasSub,
+          vitalText: `未进舱 (草稿拟定 ${requiredWorkerCount} 人)`,
+          vitalSub: '仅发起人可见 · 审批方不可见',
+          retestText: '审批开工后启用',
+          retestSub: '草稿可直接提交审批或物理删除',
+          personnelTitle: '拟申请入舱作业人员名册 (草稿)'
+        };
       case 'completed':
         return {
           hatchBoard: '✓ 标牌已安全收回 (闭环)',
           hatchBoardClass: 'text-slate-400',
-          iotTitle: '【完工闭环与归档核验】全员出舱销号、设施带出与防爆清场',
-          iotBadge: '✓ 完工撤离核销完成',
-          iotBadgeClass: 'bg-slate-500/30 text-slate-300 border border-slate-500/40',
+          iotTitle: '【已验收（已关闭）】最终归档态 · 全员出舱销号、设施带出与安全台账永久留存',
+          iotBadge: '✓ 已验收归档',
+          iotBadgeClass: 'bg-teal-500/30 text-teal-200 border border-teal-400/40',
           fanStatus: `已完工撤除 (曾通风 ${permit.ventilationMinutes} 分钟)`,
           fanSub: '作业结束已停止通风并撤除设备',
           gasSub: hasGasChecks ? '✓ 完工终检合格 (无气体积聚)' : '✓ 施工已闭环归档',
           vitalText: '已全员撤出 (0 人在舱)',
           vitalSub: `清点 ${requiredWorkerCount} 人全部安全离舱`,
           retestText: `共复测 ${routineChecksCount} 次 (已归档)`,
-          retestSub: '复测台账已随审批表归档',
-          personnelTitle: '作业人员离舱与完工清点名册 (三联闭环销号归档)'
+          retestSub: '全字段只读 · 作为安全合规台账永久留存',
+          personnelTitle: '作业人员离舱与完工清点名册 (已验收闭环归档)'
+        };
+      case 'pending_acceptance':
+        return {
+          hatchBoard: '● 报验核验中 (待现场确认验收)',
+          hatchBoardClass: 'text-indigo-700',
+          iotTitle: '【待验收核验】作业方已提交确认验收 · 请验收人核验现场后确认验收或退回整改',
+          iotBadge: '⏳ 待现场验收',
+          iotBadgeClass: 'bg-indigo-500/25 text-indigo-200 border border-indigo-400/40',
+          fanStatus: `完工清场确认中 (通风 ${permit.ventilationMinutes} 分钟)`,
+          fanSub: '表单只读 · 需核验人员撤离、工器具清理与标牌收回',
+          gasSub: hasGasChecks ? '● 过程检测已记录 · 待现场验收确认' : '○ 待现场验收核查',
+          vitalText: `待验收清点 (在舱 ${onDutyCount} / 申请 ${requiredWorkerCount} 人)`,
+          vitalSub: onDutyCount > 0 ? '▲ 尚有定位标签显示在舱 · 请确认清场' : '定位监测在舱人数已归零',
+          retestText: `共复测 ${routineChecksCount} 次`,
+          retestSub: '若核验不合格可执行“验收退回”至作业中',
+          personnelTitle: '确认验收离舱清点名册 (待验收)'
         };
       case 'working':
         return {
           hatchBoard: '● 悬挂“舱内有人施工”牌',
           hatchBoardClass: 'text-emerald-700',
-          iotTitle: '【施工中现场安全核验】在舱人数、气体检测与通风监护状态',
-          iotBadge: hasFixedGasDetector ? '● 固定探头+标签联锁' : '● 定位标签核验中',
+          iotTitle: '【作业中（已通过）】审批内容完全只读 · 作业票有效倒计时管控中',
+          iotBadge: hasFixedGasDetector ? '● 作业中 · 固定探头+标签联锁' : '● 作业中 · 有效倒计时管控',
           iotBadgeClass: 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30',
           fanStatus: ventQualified ? `持续通风中 (预置换 ${permit.ventilationMinutes} 分钟)` : '通风措施未落实',
           fanSub: ventQualified ? `保持机械通风 (标准 ≥${minVentMinutes} 分钟)` : '请立即核查通风设备状态',
@@ -715,52 +803,84 @@ export function ConfinedSpacePermitDetailModal({
           retestSub: permit.lastRoutineCheckTime ? `最近复测: ${permit.lastRoutineCheckTime.substring(5)}` : '连续作业每2小时需按时复测',
           personnelTitle: '施工中在舱作业人员名册 (定位标签进出舱核验)'
         };
-      case 'approved':
-        return {
-          hatchBoard: '○ 标牌已就绪 (待开工挂牌)',
-          hatchBoardClass: 'text-blue-700',
-          iotTitle: '【开工准入前核验】舱口设施就绪、准入名册与通风气检核验',
-          iotBadge: '○ 开工就绪待挂牌',
-          iotBadgeClass: 'bg-blue-500/20 text-blue-300 border border-blue-400/30',
-          fanStatus: ventQualified ? `已预通风 ${permit.ventilationMinutes} 分钟` : '通风措施未落实',
-          fanSub: ventQualified ? `满足进舱前通风要求 (≥${minVentMinutes}分钟)` : '开工前必须完成机械强制通风',
-          gasSub: hasGasChecks && isGasQualified ? (hasFixedGasDetector ? '● 固定探头+初检合格' : '● 便携仪初检合格 (具备准入)') : dynamicGasSub,
-          vitalText: `未进舱 (0 / ${permit.capacityLimit} 人)`,
-          vitalSub: `申请 ${requiredWorkerCount} 人 · 标签在线 ${tagOnlineCount} 人`,
-          retestText: '开工后每2小时复测',
-          retestSub: '作业中每2小时按时复测达标',
-          personnelTitle: '核准准入作业人员名册 (具备入舱条件)'
-        };
       case 'rejected':
         return {
-          hatchBoard: '✕ 标牌被撤回 (被驳回整改)',
-          hatchBoardClass: 'text-red-600',
-          iotTitle: '【驳回整改中】现场隐患排查·禁止人员进舱',
-          iotBadge: '✕ 审批被驳回',
-          iotBadgeClass: 'bg-red-500/20 text-red-300 border border-red-400/30',
-          fanStatus: `曾通风 ${permit.ventilationMinutes} 分钟 (未达标)`,
-          fanSub: '需整改并重新强制通风置换',
-          gasSub: '✕ 需整改后重新采样检测',
+          hatchBoard: '✕ 标牌未悬挂 (审批已驳回)',
+          hatchBoardClass: 'text-orange-700',
+          iotTitle: '【已驳回】禁止物理删除 · 发起人可编辑重提（保留驳回记录）或作废/复制新建',
+          iotBadge: '✕ 已驳回整改',
+          iotBadgeClass: 'bg-orange-500/20 text-orange-200 border border-orange-400/40',
+          fanStatus: `曾通风 ${permit.ventilationMinutes} 分钟 (待整改复核)`,
+          fanSub: '需整改并重新核查通风与气体条件',
+          gasSub: '✕ 需按驳回意见核查后重新提交',
           vitalText: '禁止入舱 (0 人在舱)',
-          vitalSub: `申请 ${requiredWorkerCount} 人 · 严禁人员进入`,
-          retestText: '暂停复测 (整改中)',
-          retestSub: '整改重新送审合格后恢复',
-          personnelTitle: '入舱作业人员名册 (已驳回整改 · 禁止入舱)'
+          vitalSub: `申请 ${requiredWorkerCount} 人 · 驳回期间严禁进舱`,
+          retestText: '暂停复测 (驳回整改中)',
+          retestSub: '重新提交审批需完整保留历史驳回记录',
+          personnelTitle: '入舱作业人员名册 (已驳回 · 禁止入舱)'
+        };
+      case 'withdrawn':
+        return {
+          hatchBoard: '○ 标牌未悬挂 (发起人已撤回)',
+          hatchBoardClass: 'text-sky-700',
+          iotTitle: '【已撤回】发起人主动撤回 · 禁止物理删除，支持编辑重提、作废或复制新建',
+          iotBadge: '↺ 发起人已撤回',
+          iotBadgeClass: 'bg-sky-500/20 text-sky-200 border border-sky-400/40',
+          fanStatus: `预置通风 ${permit.ventilationMinutes} 分钟`,
+          fanSub: '撤回修改期间不得擅自入舱作业',
+          gasSub: dynamicGasSub,
+          vitalText: '未进舱 (0 人在舱)',
+          vitalSub: `申请 ${requiredWorkerCount} 人 · 撤回待调整重提`,
+          retestText: '暂停 (待重新送审)',
+          retestSub: '逻辑同已驳回 · 审批方仅可查看历史记录',
+          personnelTitle: '入舱作业人员名册 (已撤回 · 暂未生效)'
+        };
+      case 'refused':
+        return {
+          hatchBoard: '✕ 标牌禁挂 (流程已拒绝终结)',
+          hatchBoardClass: 'text-red-700',
+          iotTitle: '【已拒绝】流程彻底终结 · 全字段只读，不可编辑与重提，仅可复制内容新建单据',
+          iotBadge: '⛔ 已拒绝终结',
+          iotBadgeClass: 'bg-red-500/25 text-red-200 border border-red-400/40',
+          fanStatus: '审批已彻底拒绝终结',
+          fanSub: '严禁任何人员进入该受限空间作业',
+          gasSub: '⛔ 流程终结 · 不再流转',
+          vitalText: '严禁入舱 (流程已终结)',
+          vitalSub: '审批方永久拒绝签发本作业票',
+          retestText: '已终止',
+          retestSub: '如需重新申报请使用“复制新建”生成新单据',
+          personnelTitle: '入舱作业人员名册 (已拒绝 · 流程彻底终结)'
+        };
+      case 'cancelled':
+        return {
+          hatchBoard: '○ 标牌已作废回收',
+          hatchBoardClass: 'text-zinc-600',
+          iotTitle: '【已作废】终态归档，不可恢复 · 全字段只读，仅可查看或复制新建',
+          iotBadge: '⊘ 已作废归档',
+          iotBadgeClass: 'bg-zinc-500/25 text-zinc-200 border border-zinc-400/40',
+          fanStatus: '单据已作废停止执行',
+          fanSub: permit.cancellationInfo?.reason ? `作废原因：${permit.cancellationInfo.reason}` : '单据已作废归档',
+          gasSub: '⊘ 作业取消/已中止',
+          vitalText: '禁止入舱 (已作废)',
+          vitalSub: '终态归档，不可恢复执行',
+          retestText: '已停止',
+          retestSub: '如需重新作业请使用“复制新建”',
+          personnelTitle: '入舱作业人员名册 (已作废归档)'
         };
       default:
         return {
-          hatchBoard: '○ 标牌未悬挂',
+          hatchBoard: '○ 标牌未悬挂 (审批中)',
           hatchBoardClass: 'text-slate-500',
-          iotTitle: '【作业前安全核验与会签】申报人员名册与通风/气检条件预审',
-          iotBadge: '⏳ 会签流转中',
+          iotTitle: '【审批中】表单已锁定不可编辑 · 若已有节点审理通过，禁止发起人撤回',
+          iotBadge: '⏳ 审批流转中',
           iotBadgeClass: 'bg-amber-500/20 text-amber-300 border border-amber-400/30',
           fanStatus: ventQualified ? `预通风 ${permit.ventilationMinutes} 分钟` : '通风措施未落实',
           fanSub: ventQualified ? `已确认通风排气良好 (≥${minVentMinutes}分钟)` : '待落实进舱前机械强制通风',
           gasSub: dynamicGasSub,
           vitalText: `未进舱 (申请 ${requiredWorkerCount} 人)`,
           vitalSub: `核定上限 ${permit.capacityLimit} 人 · 审批中`,
-          retestText: '审批开工后启用',
-          retestSub: '规程要求每2小时复测1次',
+          retestText: '审批通过生效后启用',
+          retestSub: '支持审批人同意、驳回、拒绝、转审、加签',
           personnelTitle: '入舱作业人员名册 (会签审批中)'
         };
     }
@@ -827,13 +947,22 @@ export function ConfinedSpacePermitDetailModal({
     ];
 
     let newStatus = permit.status;
+    let countdownEndTime = permit.countdownEndTime;
+    let isBoardHung = permit.isBoardHung;
+    let lastRoutineCheckTime = permit.lastRoutineCheckTime;
+
     if (decision === 'rejected') {
       newStatus = 'rejected';
     } else {
       const approvalOnly = updatedSteps.filter(st => st.stepType !== 'cc');
       const allApproved = approvalOnly.every(st => st.status === 'approved');
       if (allApproved) {
-        newStatus = 'approved';
+        // 全部节点审批通过 -> 自动流转至【作业中（已通过）】，开启 24 小时有效倒计时
+        newStatus = 'working';
+        isBoardHung = true;
+        lastRoutineCheckTime = lastRoutineCheckTime || nowTimeStr;
+        countdownEndTime =
+          permit.workEndTime || formatLocalDateTime(new Date(Date.now() + 24 * 3600000));
         updatedSteps = updatedSteps.map(s =>
           s.stepType === 'cc'
             ? {
@@ -868,6 +997,9 @@ export function ConfinedSpacePermitDetailModal({
       approvalSteps: updatedSteps,
       approvalHistory: appendedHistory,
       status: newStatus,
+      isBoardHung,
+      lastRoutineCheckTime,
+      countdownEndTime,
       updatedAt: nowTimeStr + ':00'
     };
     onUpdatePermit(updated);
@@ -934,6 +1066,26 @@ export function ConfinedSpacePermitDetailModal({
   const handleConfirmClose = (e: React.FormEvent) => {
     e.preventDefault();
     if (!permit) return;
+    if (
+      !closeChecks.toolsCleared ||
+      !closeChecks.cablesPipesRemoved ||
+      !closeChecks.fireExtinguished ||
+      !closeChecks.personnelCleared ||
+      !closeChecks.boardRemoved
+    ) {
+      setCloseError('请验收人核验现场并全部勾选确认 5 项安全清场条件后，方可签署确认验收');
+      return;
+    }
+    if (!closeChecks.confirmerName.trim()) {
+      setCloseError('请选择或填写确认验收人姓名及岗位身份');
+      return;
+    }
+    setCloseError('');
+
+    const nowTimeStr = formatLocalDateTime(new Date());
+    const prevHistory = getPermitApprovalHistory(permit);
+    const maxRound = prevHistory.reduce((max, item) => Math.max(max, item.round || 1), 1);
+
     const updated: ConfinedSpacePermit = {
       ...permit,
       status: 'completed',
@@ -941,7 +1093,7 @@ export function ConfinedSpacePermitDetailModal({
       enteredWorkerCount: 0,
       closeConfirmation: {
         confirmerName: closeChecks.confirmerName,
-        confirmTime: new Date().toISOString().replace('T', ' ').substring(0, 16),
+        confirmTime: nowTimeStr,
         toolsCleared: closeChecks.toolsCleared,
         cablesPipesRemoved: closeChecks.cablesPipesRemoved,
         fireExtinguished: closeChecks.fireExtinguished,
@@ -950,7 +1102,19 @@ export function ConfinedSpacePermitDetailModal({
         signatureText: `${closeChecks.confirmerName} (已全舱核验，无人员滞留，三联审批表分送完毕)`,
         archiveType: '三联归档完成 (白:申请部门 / 红:安环部 / 蓝:劳务公司)'
       },
-      updatedAt: new Date().toISOString().replace('T', ' ').substring(0, 19)
+      approvalHistory: [
+        ...prevHistory,
+        {
+          id: `AH-${Date.now()}-accept`,
+          round: maxRound,
+          action: 'accepted',
+          roleName: '现场核验确认验收（已关闭）',
+          operatorName: closeChecks.confirmerName,
+          time: nowTimeStr,
+          comment: '已完成现场 5 项清场与人员撤离核验，确认验收并进入最终合规台账归档。'
+        }
+      ],
+      updatedAt: `${nowTimeStr}:00`
     };
 
     onUpdatePermit(updated);
@@ -962,6 +1126,7 @@ export function ConfinedSpacePermitDetailModal({
 
   const handleDismissCloseModal = () => {
     setShowCloseModal(false);
+    setCloseError('');
     if (autoOpenCloseModal) {
       onClose();
     }
@@ -975,6 +1140,16 @@ export function ConfinedSpacePermitDetailModal({
   // React 19: All hooks called unconditionally before early return
   if (!isOpen || !permit) return null;
 
+  const canonicalState = normalizePermitState(permit.status);
+  const stateMeta = PERMIT_STATE_META[canonicalState];
+  const countdownInfo = getPermitCountdownInfo(permit);
+  const allCloseChecked =
+    closeChecks.toolsCleared &&
+    closeChecks.cablesPipesRemoved &&
+    closeChecks.fireExtinguished &&
+    closeChecks.personnelCleared &&
+    closeChecks.boardRemoved;
+
   const isStandaloneCloseMode = Boolean(autoOpenCloseModal && !isReadOnly);
 
   const renderCloseAcceptanceModal = () => (
@@ -983,7 +1158,7 @@ export function ConfinedSpacePermitDetailModal({
         <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
           <span className="font-bold text-xs flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-            <span>有限空间作业结束确认验收与三联归档销号</span>
+            <span>有限空间作业结束现场核验与确认验收</span>
           </span>
           <button 
             type="button" 
@@ -995,6 +1170,58 @@ export function ConfinedSpacePermitDetailModal({
         </div>
 
         <form onSubmit={handleConfirmClose} className="p-5 space-y-3.5 text-xs">
+          {permit.completionReport && (
+            <div className="p-2.5 bg-indigo-50 border border-indigo-200 rounded-lg text-[11px] text-indigo-900 space-y-1">
+              <div className="font-bold flex items-center justify-between">
+                <span>发起人确认验收信息</span>
+                <span className="font-mono text-indigo-600">{permit.completionReport.reportTime}</span>
+              </div>
+              <div>报验人：{permit.completionReport.reporterName}</div>
+              {permit.completionReport.note && (
+                <div className="text-indigo-800">报验说明：{permit.completionReport.note}</div>
+              )}
+            </div>
+          )}
+
+          {/* 现场核验 5 项清场检查 */}
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-bold text-slate-700 flex items-center justify-between">
+              <span>现场核验清场清单（全部核验合格后方可确认验收）</span>
+              <span className={`font-mono ${allCloseChecked ? 'text-emerald-600' : 'text-amber-600'}`}>
+                {[closeChecks.toolsCleared, closeChecks.cablesPipesRemoved, closeChecks.fireExtinguished, closeChecks.personnelCleared, closeChecks.boardRemoved].filter(Boolean).length}/5 项
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5 p-2.5 bg-slate-50 rounded-lg border border-slate-200">
+              {[
+                { key: 'personnelCleared' as const, label: '1. 作业人员已全部撤离出舱（在舱人数清零无滞留）' },
+                { key: 'toolsCleared' as const, label: '2. 随身工器具、备品备件及剩余物料已全部带出' },
+                { key: 'cablesPipesRemoved' as const, label: '3. 临时照明电缆、焊割皮带及通风管道已拆除整理' },
+                { key: 'fireExtinguished' as const, label: '4. 动火余烬、焊渣已彻底熄灭清理，无复燃隐患' },
+                { key: 'boardRemoved' as const, label: '5. 舱口“舱内有人施工”警示标牌已安全收回' }
+              ].map(item => (
+                <label
+                  key={item.key}
+                  className={`flex items-center gap-2 p-1.5 rounded border cursor-pointer transition-colors ${
+                    closeChecks[item.key]
+                      ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+                      : 'bg-white border-slate-200 text-slate-700'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={closeChecks[item.key]}
+                    onChange={e => {
+                      setCloseError('');
+                      setCloseChecks(c => ({ ...c, [item.key]: e.target.checked }));
+                    }}
+                    className="rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                  />
+                  <span className="text-[11px] font-medium">{item.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block text-[11px] text-slate-600 font-semibold">
@@ -1093,6 +1320,13 @@ export function ConfinedSpacePermitDetailModal({
             )}
           </div>
 
+          {closeError && (
+            <div className="p-2 bg-red-50 border border-red-200 rounded text-[11px] font-semibold text-red-700 flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>{closeError}</span>
+            </div>
+          )}
+
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
             <button
               type="button"
@@ -1103,9 +1337,10 @@ export function ConfinedSpacePermitDetailModal({
             </button>
             <button
               type="submit"
-              className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded shadow-xs cursor-pointer"
+              disabled={!allCloseChecked}
+              className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed rounded shadow-xs cursor-pointer"
             >
-              签署确认并安全闭环
+              确认验收并永久归档
             </button>
           </div>
         </form>
@@ -1127,7 +1362,7 @@ export function ConfinedSpacePermitDetailModal({
               <FileCheck2 className="w-5 h-5 text-white" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-base font-bold tracking-tight">
                   作业票详情
                 </span>
@@ -1141,6 +1376,20 @@ export function ConfinedSpacePermitDetailModal({
                 }`}>
                   {permit.level === 'level_1' ? '一级有限空间作业' : '二级有限空间作业'}
                 </span>
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border inline-flex items-center gap-1.5 ${stateMeta.badgeClass}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${stateMeta.dotClass}`} />
+                  <span>{stateMeta.label}</span>
+                </span>
+                {countdownInfo && (
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border inline-flex items-center gap-1 ${
+                    countdownInfo.isExpired
+                      ? 'bg-red-500/20 text-red-200 border-red-400/50'
+                      : 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
+                  }`}>
+                    <Clock className="w-3 h-3" />
+                    <span>{countdownInfo.label}</span>
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
                 项目编码: <span className="font-mono text-slate-300">{permit.projectId}</span> · {permit.projectName}
@@ -1261,6 +1510,70 @@ export function ConfinedSpacePermitDetailModal({
 
             return (
               <div className="space-y-4">
+                {/* 单据状态机约束与流转轨迹提示横幅 */}
+                <div className={`px-4 py-3 rounded-xl border text-xs flex flex-col gap-1.5 ${stateMeta.badgeClass}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold flex items-center gap-1.5">
+                      <span className={`w-2 h-2 rounded-full ${stateMeta.dotClass}`} />
+                      <span>当前状态：{stateMeta.label}</span>
+                      {stateMeta.isFormLocked && (
+                        <span className="px-1.5 py-0.2 rounded bg-white/70 border border-current/20 text-[10px] font-semibold">
+                          表单锁定只读
+                        </span>
+                      )}
+                      {stateMeta.isTerminal && (
+                        <span className="px-1.5 py-0.2 rounded bg-white/70 border border-current/20 text-[10px] font-semibold">
+                          终态归档
+                        </span>
+                      )}
+                    </div>
+                    {countdownInfo && (
+                      <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-white/80 border border-emerald-300 text-emerald-800">
+                        {countdownInfo.label} · {countdownInfo.remainingText}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] opacity-90">{stateMeta.constraintText}</div>
+
+                  {canonicalState === 'withdrawn' && permit.withdrawInfo && (
+                    <div className="mt-1 px-3 py-1.5 rounded-lg bg-white/80 border border-sky-200 text-sky-900 text-[11px]">
+                      <strong>撤回说明（{permit.withdrawInfo.operatorName} · {permit.withdrawInfo.time}）：</strong>
+                      {permit.withdrawInfo.reason}
+                    </div>
+                  )}
+
+                  {canonicalState === 'working' && permit.acceptanceReturnReason && (
+                    <div className="mt-1 px-3 py-1.5 rounded-lg bg-orange-50 border border-orange-300 text-orange-900 text-[11px]">
+                      <strong>验收退回整改要求：</strong>
+                      {permit.acceptanceReturnReason}
+                    </div>
+                  )}
+
+                  {canonicalState === 'pending_acceptance' && permit.completionReport && (
+                    <div className="mt-1 px-3 py-1.5 rounded-lg bg-white/85 border border-indigo-200 text-indigo-900 text-[11px]">
+                      <strong>确认验收（{permit.completionReport.reporterName} · {permit.completionReport.reportTime}）：</strong>
+                      {permit.completionReport.note || '已完成现场施工清场，提请安全/验收方核验。'}
+                    </div>
+                  )}
+
+                  {canonicalState === 'refused' && permit.refusalInfo && (
+                    <div className="mt-1 px-3 py-1.5 rounded-lg bg-white/90 border border-red-300 text-red-900 text-[11px]">
+                      <strong>拒绝终结原因（{permit.refusalInfo.roleName} · {permit.refusalInfo.operatorName} · {permit.refusalInfo.time}）：</strong>
+                      {permit.refusalInfo.reason}
+                    </div>
+                  )}
+
+                  {canonicalState === 'cancelled' && permit.cancellationInfo && (
+                    <div className="mt-1 px-3 py-1.5 rounded-lg bg-white/90 border border-zinc-300 text-zinc-900 text-[11px]">
+                      <strong>
+                        {permit.cancellationInfo.isForced ? '强制中止（作废）原因' : '作废原因'}
+                        （{permit.cancellationInfo.operatorName} · {permit.cancellationInfo.time}）：
+                      </strong>
+                      {permit.cancellationInfo.reason}
+                    </div>
+                  )}
+                </div>
+
                 {/* 卡片 1：关联项目与有限空间信息 */}
                 <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
                   <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
@@ -1844,44 +2157,126 @@ export function ConfinedSpacePermitDetailModal({
                         </div>
                       </div>
 
-                      {/* 审批往来全过程历史卡片列表（含提交、审批通过、驳回、修改重提、再次审批） */}
+                      {/* 审批往来全过程历史卡片列表（覆盖草稿、提交、同意、驳回、撤回、拒绝、转审、加签、报验、退回、验收、作废/中止） */}
                       <div className="space-y-3">
                         {historyItems.map((item, idx) => {
-                          const isSubmitted = item.action === 'submitted';
-                          const isResubmitted = item.action === 'resubmitted';
-                          const isApproved = item.action === 'approved';
-                          const isRejected = item.action === 'rejected';
-                          const isCc = item.action === 'cc';
-
-                          const cardStyle = isRejected
-                            ? 'bg-red-50/70 border-red-300 shadow-2xs'
-                            : isApproved
-                              ? 'bg-white border-emerald-200'
-                              : isResubmitted
-                                ? 'bg-amber-50/35 border-amber-300'
-                                : isSubmitted
-                                  ? 'bg-white border-blue-200'
-                                  : 'bg-cyan-50/50 border-cyan-200';
-
-                          const badgeStyle = isCc
-                            ? 'px-1.5 bg-cyan-600 text-white text-[10px]'
-                            : isRejected
-                              ? 'w-5 bg-red-600 text-white'
-                              : isApproved
-                                ? 'w-5 bg-emerald-600 text-white'
-                                : isResubmitted
-                                  ? 'w-5 bg-amber-500 text-white'
-                                  : 'w-5 bg-blue-600 text-white';
+                          const actionType = item.action;
+                          const actionBadgeMap: Record<string, { label: string; card: string; numBg: string; pill: string }> = {
+                            draft_saved: {
+                              label: '保存草稿',
+                              card: 'bg-slate-50/70 border-slate-300',
+                              numBg: 'w-5 bg-slate-500 text-white',
+                              pill: 'bg-slate-100 text-slate-700 border-slate-300'
+                            },
+                            submitted: {
+                              label: '已提交',
+                              card: 'bg-white border-blue-200',
+                              numBg: 'w-5 bg-blue-600 text-white',
+                              pill: 'bg-blue-50 text-blue-700 border-blue-200'
+                            },
+                            resubmitted: {
+                              label: '修改重提',
+                              card: 'bg-amber-50/35 border-amber-300',
+                              numBg: 'w-5 bg-amber-500 text-white',
+                              pill: 'bg-amber-100 text-amber-800 border-amber-300'
+                            },
+                            approved: {
+                              label: '已通过',
+                              card: 'bg-white border-emerald-200',
+                              numBg: 'w-5 bg-emerald-600 text-white',
+                              pill: 'bg-emerald-100 text-emerald-700 border-emerald-300'
+                            },
+                            rejected: {
+                              label: '已驳回',
+                              card: 'bg-orange-50/70 border-orange-300 shadow-2xs',
+                              numBg: 'w-5 bg-orange-600 text-white',
+                              pill: 'bg-orange-100 text-orange-800 border-orange-300'
+                            },
+                            withdrawn: {
+                              label: '已撤回',
+                              card: 'bg-sky-50/60 border-sky-300',
+                              numBg: 'w-5 bg-sky-600 text-white',
+                              pill: 'bg-sky-100 text-sky-800 border-sky-300'
+                            },
+                            transferred: {
+                              label: '已转审',
+                              card: 'bg-indigo-50/50 border-indigo-200',
+                              numBg: 'w-5 bg-indigo-600 text-white',
+                              pill: 'bg-indigo-100 text-indigo-800 border-indigo-300'
+                            },
+                            countersigned: {
+                              label: '已加签',
+                              card: 'bg-violet-50/50 border-violet-200',
+                              numBg: 'w-5 bg-violet-600 text-white',
+                              pill: 'bg-violet-100 text-violet-800 border-violet-300'
+                            },
+                            refused: {
+                              label: '已拒绝（终结）',
+                              card: 'bg-red-50/80 border-red-300 shadow-2xs',
+                              numBg: 'w-5 bg-red-600 text-white',
+                              pill: 'bg-red-100 text-red-800 border-red-300'
+                            },
+                            reported_completion: {
+                              label: '确认验收',
+                              card: 'bg-indigo-50/40 border-indigo-200',
+                              numBg: 'w-5 bg-indigo-600 text-white',
+                              pill: 'bg-indigo-100 text-indigo-800 border-indigo-300'
+                            },
+                            withdrawn_acceptance: {
+                              label: '撤回报验',
+                              card: 'bg-sky-50/50 border-sky-200',
+                              numBg: 'w-5 bg-sky-600 text-white',
+                              pill: 'bg-sky-100 text-sky-800 border-sky-300'
+                            },
+                            acceptance_returned: {
+                              label: '验收退回',
+                              card: 'bg-amber-50/60 border-amber-300',
+                              numBg: 'w-5 bg-amber-600 text-white',
+                              pill: 'bg-amber-100 text-amber-800 border-amber-300'
+                            },
+                            accepted: {
+                              label: '确认验收',
+                              card: 'bg-teal-50/60 border-teal-300',
+                              numBg: 'w-5 bg-teal-600 text-white',
+                              pill: 'bg-teal-100 text-teal-800 border-teal-300'
+                            },
+                            cancelled: {
+                              label: '已作废',
+                              card: 'bg-zinc-100/80 border-zinc-300',
+                              numBg: 'w-5 bg-zinc-600 text-white',
+                              pill: 'bg-zinc-200 text-zinc-800 border-zinc-300'
+                            },
+                            forced_stop: {
+                              label: '强制中止（作废）',
+                              card: 'bg-red-50/75 border-red-300',
+                              numBg: 'w-5 bg-red-700 text-white',
+                              pill: 'bg-red-100 text-red-800 border-red-300'
+                            },
+                            cc: {
+                              label: '已抄送',
+                              card: 'bg-cyan-50/50 border-cyan-200',
+                              numBg: 'px-1.5 bg-cyan-600 text-white text-[10px]',
+                              pill: 'bg-cyan-100 text-cyan-800 border-cyan-300'
+                            }
+                          };
+                          const styleCfg = actionBadgeMap[actionType] || actionBadgeMap.submitted;
+                          const isCc = actionType === 'cc';
+                          const isNegativeNotice =
+                            actionType === 'rejected' ||
+                            actionType === 'refused' ||
+                            actionType === 'forced_stop' ||
+                            actionType === 'cancelled' ||
+                            actionType === 'acceptance_returned';
 
                           return (
                             <div
                               key={item.id || `${item.roleName}-${idx}`}
-                              className={`p-4 rounded-xl border space-y-2.5 transition-colors ${cardStyle}`}
+                              className={`p-4 rounded-xl border space-y-2.5 transition-colors ${styleCfg.card}`}
                             >
                               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <span
-                                    className={`h-5 rounded-full text-[11px] font-bold font-mono flex items-center justify-center shrink-0 ${badgeStyle}`}
+                                    className={`h-5 rounded-full text-[11px] font-bold font-mono flex items-center justify-center shrink-0 ${styleCfg.numBg}`}
                                   >
                                     {isCc ? '抄送' : idx + 1}
                                   </span>
@@ -1893,108 +2288,52 @@ export function ConfinedSpacePermitDetailModal({
                                   )}
                                 </div>
 
-                                {isCc ? (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-cyan-100 text-cyan-800 border border-cyan-300">
-                                    <Check className="w-3 h-3" />
-                                    <span>已抄送</span>
-                                  </span>
-                                ) : isRejected ? (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-red-100 text-red-700 border border-red-300">
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border ${styleCfg.pill}`}>
+                                  {isNegativeNotice ? (
                                     <Ban className="w-3 h-3" />
-                                    <span>已驳回</span>
-                                  </span>
-                                ) : isApproved ? (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-300">
+                                  ) : actionType === 'approved' || actionType === 'accepted' || isCc ? (
                                     <Check className="w-3 h-3" />
-                                    <span>已通过</span>
-                                  </span>
-                                ) : isResubmitted ? (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                  ) : actionType === 'resubmitted' || actionType === 'withdrawn' || actionType === 'withdrawn_acceptance' ? (
                                     <RotateCcw className="w-3 h-3" />
-                                    <span>修改重提</span>
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                  ) : (
                                     <FileCheck2 className="w-3 h-3" />
-                                    <span>已提交</span>
-                                  </span>
-                                )}
+                                  )}
+                                  <span>{styleCfg.label}</span>
+                                </span>
                               </div>
 
-                              {isRejected ? (
-                                <div className="space-y-2">
-                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
-                                    <span>
-                                      驳回人：<strong className="text-slate-900">{item.operatorName || '岗位授权人'}</strong>
-                                    </span>
-                                    <span className="font-mono text-slate-500 flex items-center gap-1">
-                                      <Clock className="w-3 h-3" />
-                                      审批时间：{item.time || '-'}
-                                    </span>
-                                  </div>
+                              <div className="space-y-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                                  <span>
+                                    操作人：<strong className="text-slate-900">{item.operatorName || permit.applicant}</strong>
+                                  </span>
+                                  <span className="font-mono text-slate-500 flex items-center gap-1">
+                                    <Clock className="w-3 h-3" />
+                                    记录时间：{item.time || '-'}
+                                  </span>
+                                </div>
+
+                                {item.rejectReason ? (
                                   <div className="p-3 bg-white rounded-lg border border-red-200 space-y-1">
                                     <div className="text-[11px] font-bold text-red-700 flex items-center gap-1">
                                       <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                                      <span>驳回理由与整改要求</span>
+                                      <span>原因 / 整改与中止说明</span>
                                     </div>
                                     <p className="text-xs text-red-900 font-medium leading-relaxed whitespace-pre-wrap break-words">
-                                      {item.rejectReason || item.comment || '审批未通过，请核查作业区域、安全措施及作业内容后重新提交。'}
+                                      {item.rejectReason}
                                     </p>
-                                    {item.rejectReason && item.comment && item.comment !== item.rejectReason && (
+                                    {item.comment && item.comment !== item.rejectReason && (
                                       <p className="text-[11px] text-red-700 pt-1 border-t border-red-100 whitespace-pre-wrap break-words">
-                                        审批备注：{item.comment}
+                                        备注：{item.comment}
                                       </p>
                                     )}
                                   </div>
-                                </div>
-                              ) : isApproved ? (
-                                <div className="space-y-1.5">
-                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
-                                    <span>
-                                      审批人：<strong className="text-slate-900">{item.operatorName || '岗位授权人'}</strong>
-                                    </span>
-                                    <span className="font-mono text-slate-500 flex items-center gap-1">
-                                      <Clock className="w-3 h-3" />
-                                      审批时间：{item.time || '-'}
-                                    </span>
-                                  </div>
+                                ) : (
                                   <div className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">
-                                    审批意见：{item.comment || '同意'}
+                                    说明：{item.comment || styleCfg.label}
                                   </div>
-                                </div>
-                              ) : isCc ? (
-                                <div className="space-y-1.5 text-[11px] text-slate-600">
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span>
-                                      抄送对象：<strong className="text-slate-900">{item.operatorName || item.roleName}</strong>
-                                    </span>
-                                    <span className="font-mono text-slate-500 flex items-center gap-1">
-                                      <Clock className="w-3 h-3" />
-                                      抄送时间：{item.time || '-'}
-                                    </span>
-                                  </div>
-                                  <div className="text-xs text-slate-700 leading-relaxed">
-                                    抄送说明：{item.comment || '审批已通过，系统已自动抄送知会。'}
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="space-y-1.5">
-                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
-                                    <span>
-                                      {isResubmitted ? '修改提交人：' : '申请人：'}
-                                      <strong className="text-slate-900">{item.operatorName || permit.applicant}</strong>
-                                    </span>
-                                    <span className="font-mono text-slate-500 flex items-center gap-1">
-                                      <Clock className="w-3 h-3" />
-                                      提交时间：{item.time || '-'}
-                                    </span>
-                                  </div>
-                                  <div className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">
-                                    {isResubmitted ? '整改修改说明：' : '申请说明：'}
-                                    {item.comment || (isResubmitted ? '已按整改要求修改后重新提交审批。' : '提交有限空间作业审批申请。')}
-                                  </div>
-                                </div>
-                              )}
+                                )}
+                              </div>
                             </div>
                           );
                         })}
@@ -2250,12 +2589,37 @@ export function ConfinedSpacePermitDetailModal({
               <div className="flex items-center justify-between text-xs font-bold text-slate-900 border-b border-slate-100 pb-2">
                 <span className="flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>完工验收</span>
+                  <span>完工验收与闭环归档</span>
+                </span>
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${stateMeta.badgeClass}`}>
+                  {stateMeta.label}
                 </span>
               </div>
 
+              {permit.completionReport && (
+                <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl text-xs space-y-1">
+                  <div className="flex items-center justify-between font-bold text-indigo-900">
+                    <span>发起人确认验收记录</span>
+                    <span className="font-mono text-[11px] text-indigo-700">{permit.completionReport.reportTime}</span>
+                  </div>
+                  <div className="text-indigo-800">报验提交人：{permit.completionReport.reporterName}</div>
+                  {permit.completionReport.note && (
+                    <div className="text-indigo-900 bg-white/70 px-2.5 py-1.5 rounded border border-indigo-200/70">
+                      {permit.completionReport.note}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {permit.acceptanceReturnReason && canonicalState === 'working' && (
+                <div className="p-3 bg-orange-50 border border-orange-200 rounded-xl text-xs text-orange-900">
+                  <span className="font-bold">最近一次验收退回说明：</span>
+                  <span>{permit.acceptanceReturnReason}</span>
+                </div>
+              )}
+
               {permit.closeConfirmation ? (
-                <div className="bg-emerald-50/70 p-4 rounded-xl border border-emerald-200 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="bg-teal-50/70 p-4 rounded-xl border border-teal-200 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                   <div>
                     <span className="text-slate-500 block text-[11px] mb-1">验收时间</span>
                     <span className="font-mono font-bold text-slate-900 text-sm">
@@ -2268,19 +2632,38 @@ export function ConfinedSpacePermitDetailModal({
                       {permit.closeConfirmation.confirmerName}
                     </span>
                   </div>
+                  <div className="sm:col-span-2 pt-2 border-t border-teal-200/70 text-[11px] text-teal-900 font-medium">
+                    归档凭证：{permit.closeConfirmation.archiveType} · {permit.closeConfirmation.signatureText}
+                  </div>
+                </div>
+              ) : canonicalState === 'cancelled' || canonicalState === 'refused' ? (
+                <div className="p-6 text-center text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-300 space-y-2">
+                  <Ban className="w-7 h-7 text-slate-400 mx-auto" />
+                  <div className="text-xs font-bold text-slate-700">
+                    单据处于「{stateMeta.label}」终态，不进入完工验收闭环
+                  </div>
+                  {(permit.cancellationInfo?.reason || permit.refusalInfo?.reason) && (
+                    <div className="text-[11px] text-slate-600 max-w-md mx-auto">
+                      原因：{permit.cancellationInfo?.reason || permit.refusalInfo?.reason}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="p-6 text-center text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-300 space-y-3">
                   <ShieldCheck className="w-7 h-7 text-slate-400 mx-auto" />
-                  <div className="text-xs font-semibold text-slate-600">暂未完成完工验收</div>
-                  {!isReadOnly && permit.status === 'working' && (
+                  <div className="text-xs font-semibold text-slate-600">
+                    {canonicalState === 'pending_acceptance'
+                      ? '已提交确认验收，等待验收人核验现场后执行“确认验收”或“验收退回”'
+                      : '暂未完成完工验收'}
+                  </div>
+                  {!isReadOnly && canExecutePermitAction(permit, 'confirm_acceptance', rolePerspective).allowed && (
                     <button
                       type="button"
                       onClick={() => setShowCloseModal(true)}
                       className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg transition-colors cursor-pointer shadow-2xs inline-flex items-center gap-1.5"
                     >
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>确认完工验收</span>
+                      <span>现场核验 · 确认验收</span>
                     </button>
                   )}
                 </div>
@@ -2290,134 +2673,226 @@ export function ConfinedSpacePermitDetailModal({
         </div>
 
         {/* 底部业务流转按钮 */}
-        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
-          <div className="text-[11px] text-slate-500">
-            {isReadOnly ? (
-              <span className="text-slate-600 font-semibold flex items-center gap-1">
-                <Info className="w-3.5 h-3.5 text-blue-600" />
-                <span>当前为详情预览模式 · 遵循“先检测后审批”顺序：检测维护请前往【气体检测管理】，签批审核请前往【作业票审批】，完工验收请在列表点击【确认验收】</span>
-              </span>
-            ) : (
-              <>
-                {permit.status === 'pending_approval' && '请相关部门责任人签署审核意见'}
-                {permit.status === 'rejected' && '已驳回整改，需整改落实并重新检测后再次送审'}
-                {permit.status === 'approved' && '现场确认通风及防护后，进舱挂牌开工'}
-                {permit.status === 'working' && '作业进行中，督促落实一舱一人专职监护与出入牌'}
-                {permit.status === 'completed' && '本单已安全完工闭环归档'}
-              </>
-            )}
-          </div>
+        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-col gap-2 shrink-0">
+          {detailActionError && (
+            <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+              <span>{detailActionError}</span>
+            </div>
+          )}
 
-          <div className="flex items-center gap-2.5">
-            {!isReadOnly && (
-              <>
-                {/* 1. 待审批状态：弹出当前待审节点审批窗口 */}
-                {permit.status === 'pending_approval' && (() => {
-                  const targetIdx = firstPendingStepIndex >= 0 ? firstPendingStepIndex : 0;
-                  const footerGate = canApprovePermitStep(permit, targetIdx);
-                  return (
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="text-[11px] text-slate-500 flex-1 min-w-[220px]">
+              {isReadOnly ? (
+                <span className="text-slate-600 font-semibold flex items-center gap-1">
+                  <Info className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <span>
+                    {enableDetailLifecycleActions
+                      ? `${stateMeta.label}：${stateMeta.constraintText}`
+                      : `当前为详情只读视图（${stateMeta.label}）：${stateMeta.constraintText}`}
+                  </span>
+                </span>
+              ) : (
+                <span>
+                  {stateMeta.label}：{stateMeta.constraintText}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+              {!isReadOnly && (
+                <>
+                  {/* 审批中 -> 审批方签署 / 驳回 / 拒绝 / 转审 / 加签 */}
+                  {canonicalState === 'pending_approval' && canExecutePermitAction(permit, 'approve', rolePerspective).visible && (() => {
+                    const targetIdx = firstPendingStepIndex >= 0 ? firstPendingStepIndex : 0;
+                    const footerGate = canApprovePermitStep(permit, targetIdx);
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setApprovingStepIndex(targetIdx)}
+                        title={footerGate.allowed ? '执行同意、驳回、拒绝、转审或加签' : footerGate.reason}
+                        className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                      >
+                        <FileSignature className="w-3.5 h-3.5" />
+                        <span>
+                          {firstPendingStepIndex >= 0
+                            ? `审批处理：${permit.approvalSteps[firstPendingStepIndex]?.roleName}`
+                            : '审批处理'}
+                        </span>
+                      </button>
+                    );
+                  })()}
+
+                  {/* 待验收 -> 验收方现场核验确认验收 */}
+                  {canonicalState === 'pending_acceptance' && canExecutePermitAction(permit, 'confirm_acceptance', rolePerspective).allowed && (
                     <button
                       type="button"
-                      disabled={!footerGate.allowed}
-                      onClick={() => {
-                        if (footerGate.allowed) {
-                          setApprovingStepIndex(targetIdx);
-                        }
-                      }}
-                      title={footerGate.allowed ? undefined : footerGate.reason}
-                      className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed rounded-lg shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                      onClick={() => setShowCloseModal(true)}
+                      className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
                     >
-                      <FileSignature className="w-3.5 h-3.5" />
-                      <span>
-                        {!footerGate.allowed
-                          ? footerGate.shortLabel
-                          : firstPendingStepIndex >= 0
-                            ? `签署审核：${permit.approvalSteps[firstPendingStepIndex]?.roleName}`
-                            : '签署会审意见'}
-                      </span>
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>现场核验 · 确认验收</span>
                     </button>
-                  );
-                })()}
+                  )}
+                </>
+              )}
 
-                {/* 2. 被驳回状态：整改完毕重新提交审查 */}
-                {permit.status === 'rejected' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nowTimeStr = formatLocalDateTime(new Date());
-                      const resetSteps = permit.approvalSteps.map(s => 
-                        s.status === 'rejected' ? { ...s, status: 'pending' as const, rejectReason: undefined } : s
+              {/* 详情页生命周期操作按钮：撤回 / 申请作废 / 作废 / 重新提交 */}
+              {(!isReadOnly || enableDetailLifecycleActions) && (
+                <>
+                  {/* 审批中 · 发起人：撤回（有条件） */}
+                  {canonicalState === 'pending_approval' &&
+                    canExecutePermitAction(permit, 'withdraw', rolePerspective).visible && (() => {
+                      const withdrawPerm = canExecutePermitAction(permit, 'withdraw', rolePerspective);
+                      return (
+                        <button
+                          type="button"
+                          disabled={!withdrawPerm.allowed}
+                          onClick={() => {
+                            if (withdrawPerm.allowed) {
+                              setDetailActionError('');
+                              setDetailTransitionInput('');
+                              setDetailTransitionError('');
+                              setDetailTransitionDialog({ type: 'withdraw_pending' });
+                            }
+                          }}
+                          title={withdrawPerm.reason || '节点未审批前可主动撤回'}
+                          className="px-4 py-2 text-xs font-bold text-sky-700 bg-sky-50 hover:bg-sky-100 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed border border-sky-200 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Undo2 className="w-3.5 h-3.5" />
+                          <span>{withdrawPerm.allowed ? '撤回' : '禁止撤回'}</span>
+                        </button>
                       );
-                      const prevHistory = getPermitApprovalHistory(permit);
-                      const maxRound = prevHistory.reduce((max, item) => Math.max(max, item.round || 1), 1);
-                      const nextHistory: ApprovalHistoryItem[] = [
-                        ...prevHistory,
-                        {
-                          id: `AH-${Date.now()}-resubmit`,
-                          round: maxRound + 1,
-                          action: 'resubmitted',
-                          roleName: '修改后重新提交审批',
-                          operatorName: currentUser?.name || permit.applicant,
-                          time: nowTimeStr,
-                          comment: '整改措施已落实完毕，重新提交审批复核。'
+                    })()}
+
+                  {/* 作业中 · 发起人：申请作废 */}
+                  {canonicalState === 'working' &&
+                    canExecutePermitAction(permit, 'apply_cancel', rolePerspective).allowed && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailActionError('');
+                        setDetailTransitionInput('');
+                        setDetailTransitionError('');
+                        setDetailTransitionDialog({
+                          type: 'cancel_permit',
+                          requireReason: true,
+                          title: '申请作废作业票'
+                        });
+                      }}
+                      className="px-4 py-2 text-xs font-bold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
+                      title="在作业中申请作废必须填写作废原因"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>申请作废</span>
+                    </button>
+                  )}
+
+                  {/* 已驳回/已撤回 · 发起人：作废 */}
+                  {(canonicalState === 'rejected' || canonicalState === 'withdrawn') &&
+                    canExecutePermitAction(permit, 'cancel', rolePerspective).allowed && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailActionError('');
+                        setDetailTransitionInput('');
+                        setDetailTransitionError('');
+                        setDetailTransitionDialog({
+                          type: 'cancel_permit',
+                          requireReason: false,
+                          title: '单据作废确认'
+                        });
+                      }}
+                      className="px-4 py-2 text-xs font-bold text-zinc-700 bg-zinc-100 hover:bg-zinc-200 border border-zinc-300 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>作废</span>
+                    </button>
+                  )}
+
+                  {/* 已驳回/已撤回 · 发起人：重新提交（保留历史记录） */}
+                  {(canonicalState === 'rejected' || canonicalState === 'withdrawn') &&
+                    canExecutePermitAction(permit, 'resubmit', rolePerspective).allowed && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailActionError('');
+                        const check = validatePermitProjectAndSpace({
+                          projectId: permit.projectId,
+                          projectName: permit.projectName,
+                          spaceId: permit.confinedSpaceId || permit.confinedSpaceIds?.[0],
+                          spaceCode: permit.confinedSpaceCode,
+                          spaceName: permit.confinedSpaceName
+                        });
+                        if (!check.valid) {
+                          setDetailActionError(check.reason || '当前项目已竣工或有限空间已封舱，禁止重新提交审核！');
+                          return;
                         }
-                      ];
-                      const updated: ConfinedSpacePermit = {
-                        ...permit,
-                        approvalSteps: resetSteps,
-                        approvalHistory: nextHistory,
-                        status: 'pending_approval',
-                        updatedAt: nowTimeStr + ':00'
-                      };
-                      onUpdatePermit(updated);
-                      const firstPending = resetSteps.findIndex(s => s.stepType !== 'cc' && s.status === 'pending');
-                      setApprovingStepIndex(firstPending >= 0 ? firstPending : 0);
-                    }}
-                    className="px-4 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>整改已落实 · 重新审查</span>
-                  </button>
-                )}
+                        const nowTimeStr = formatLocalDateTime(new Date());
+                        const resetSteps = permit.approvalSteps.map(s =>
+                          s.status === 'rejected' || s.status === 'skipped'
+                            ? { ...s, status: 'pending' as const, rejectReason: undefined }
+                            : s
+                        );
+                        const prevHistory = getPermitApprovalHistory(permit);
+                        const maxRound = prevHistory.reduce((max, item) => Math.max(max, item.round || 1), 1);
+                        const nextHistory: ApprovalHistoryItem[] = [
+                          ...prevHistory,
+                          {
+                            id: `AH-${Date.now()}-resubmit`,
+                            round: maxRound + 1,
+                            action: 'resubmitted',
+                            roleName: '修改后重新提交审批',
+                            operatorName: currentUser?.name || permit.applicant,
+                            time: nowTimeStr,
+                            comment: '已核查整改要求并重新提交审批复核（完整保留历史记录）。'
+                          }
+                        ];
+                        const updated: ConfinedSpacePermit = {
+                          ...permit,
+                          approvalSteps: resetSteps,
+                          approvalHistory: nextHistory,
+                          status: 'pending_approval',
+                          updatedAt: nowTimeStr + ':00'
+                        };
+                        onUpdatePermit(updated);
+                      }}
+                      className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>重新提交</span>
+                    </button>
+                  )}
+                </>
+              )}
 
-                {/* 3. 审批通过：挂牌开工 */}
-                {permit.status === 'approved' && (
-                  <button
-                    type="button"
-                    onClick={handleStartWork}
-                    className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>舱口挂牌 · 专人监护进舱开工</span>
-                  </button>
-                )}
+              {onCopyCreate && canExecutePermitAction(permit, 'copy_create', rolePerspective).allowed && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onCopyCreate(permit);
+                  }}
+                  className="px-3.5 py-2 text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>复制新建</span>
+                </button>
+              )}
 
-                {/* 4. 作业中：完工闭环核验 */}
-                {permit.status === 'working' && (
-                  <button
-                    type="button"
-                    onClick={() => setShowCloseModal(true)}
-                    className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>作业结束 · 全员清点闭环验收</span>
-                  </button>
-                )}
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-            >
-              {isReadOnly ? '关闭' : '取消'}
-            </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+              >
+                {isReadOnly ? '关闭' : '取消'}
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* 弹窗 A：逐级审批签署弹窗 (带有合规要点勾选 + 意见填写/常用语 + 电子签名/驳回) */}
+      {/* 弹窗 A：逐级审批签署弹窗 (支持同意/驳回/拒绝/转审/加签) */}
       {approvingStepIndex !== null && permit.approvalSteps[approvingStepIndex] && (
         <StepApprovalModal
           isOpen={approvingStepIndex !== null}
@@ -2426,6 +2901,10 @@ export function ConfinedSpacePermitDetailModal({
           currentUser={currentUser}
           onClose={() => setApprovingStepIndex(null)}
           onSubmitApproval={handleStepApprovalSubmit}
+          onExtendedAction={(updatedPermit) => {
+            onUpdatePermit(updatedPermit);
+            setApprovingStepIndex(null);
+          }}
         />
       )}
 
@@ -2526,6 +3005,125 @@ export function ConfinedSpacePermitDetailModal({
 
       {/* 弹窗 D：完工闭环验收核验弹窗 */}
       {showCloseModal && renderCloseAcceptanceModal()}
+
+      {/* 弹窗 E：详情页状态流转操作（撤回 / 申请作废 / 作废） */}
+      {detailTransitionDialog && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-card-entrance">
+            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-bold">
+                <AlertTriangle className="w-4 h-4 text-amber-400" />
+                <span>
+                  {detailTransitionDialog.type === 'withdraw_pending'
+                    ? '发起人撤回审批申请'
+                    : detailTransitionDialog.title}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailTransitionDialog(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = detailTransitionInput.trim();
+                if (detailTransitionDialog.type === 'withdraw_pending') {
+                  const updated = transitionWithdrawPending(permit, detailOperatorName, trimmed);
+                  onUpdatePermit(updated);
+                  setDetailTransitionDialog(null);
+                  return;
+                }
+                if (detailTransitionDialog.type === 'cancel_permit') {
+                  if (detailTransitionDialog.requireReason && !trimmed) {
+                    setDetailTransitionError('处于“作业中”的单据申请作废，必须填写明确的作废原因');
+                    return;
+                  }
+                  const updated = transitionCancelPermit(
+                    permit,
+                    detailOperatorName,
+                    rolePerspective,
+                    trimmed || '发起人主动取消作废单据',
+                    false
+                  );
+                  onUpdatePermit(updated);
+                  setDetailTransitionDialog(null);
+                }
+              }}
+              className="p-5 space-y-3.5 text-xs"
+            >
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                <div className="font-mono font-bold text-slate-900">{permit.permitNo}</div>
+                <div className="text-slate-600">{permit.confinedSpaceName} · {permit.projectName}</div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block font-bold text-slate-700">
+                  {detailTransitionDialog.type === 'withdraw_pending' ? (
+                    '撤回原因（选填，将记录到流转历史）'
+                  ) : (
+                    <>
+                      作废原因
+                      {detailTransitionDialog.requireReason ? (
+                        <span className="text-red-500"> *（作业中作废必填）</span>
+                      ) : (
+                        '（选填）'
+                      )}
+                    </>
+                  )}
+                </label>
+                <textarea
+                  rows={3}
+                  value={detailTransitionInput}
+                  onChange={(e) => {
+                    setDetailTransitionError('');
+                    setDetailTransitionInput(e.target.value);
+                  }}
+                  placeholder={
+                    detailTransitionDialog.type === 'withdraw_pending'
+                      ? '请输入撤回说明（选填）...'
+                      : detailTransitionDialog.requireReason
+                        ? '请必填作业中申请作废的具体原因...'
+                        : '请输入作废说明（选填）...'
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              {detailTransitionError && (
+                <div className="p-2 rounded bg-red-50 border border-red-200 text-red-700 text-[11px] font-semibold flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{detailTransitionError}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setDetailTransitionDialog(null)}
+                  className="px-3.5 py-1.5 text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 font-semibold cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className={`px-4 py-1.5 text-white rounded-lg font-bold shadow-2xs cursor-pointer ${
+                    detailTransitionDialog.type === 'cancel_permit'
+                      ? 'bg-red-600 hover:bg-red-700'
+                      : 'bg-blue-600 hover:bg-blue-700'
+                  }`}
+                >
+                  确认执行
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

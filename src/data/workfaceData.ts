@@ -1129,6 +1129,8 @@ export function getStoredWorkfaces(): WorkfaceRecord[] {
 export function saveStoredWorkfaces(list: WorkfaceRecord[]) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    window.dispatchEvent(new CustomEvent('workfaces_updated', { detail: list }));
+    window.dispatchEvent(new CustomEvent('shipyard_workfaces_changed', { detail: list }));
   } catch (e) {
     console.error('Failed to save workfaces to localStorage', e);
   }

@@ -157,7 +157,6 @@ export function GasMonitoringModal({
       if (permit && p.id === permit.id) return true;
       if (selectedPermitId && p.id === selectedPermitId) return true;
       const isActive =
-        p.status === 'draft' ||
         p.status === 'pending_approval' ||
         p.status === 'approved' ||
         p.status === 'working';

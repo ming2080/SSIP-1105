@@ -47,8 +47,6 @@ export interface BoardingPointConfigItem {
   sequenceWindowSec: number; // 配对顺序触发有效时间窗（秒）
   groundDeviceIds: string[]; // 地面点位关联的激励器设备ID列表
   shipDeviceIds: string[];   // 船上点位关联的激励器设备ID列表
-  cameraAssistEnabled?: boolean; // 是否启用摄像头辅助点人数
-  cameraDeviceIds?: string[];    // 关联的摄像头设备ID列表
   updatedAt: string;
 }
 
@@ -385,8 +383,8 @@ export const getAllAvailableCameraDevices = (): BoardingCameraOption[] => {
               id: item.id,
               code: item.code || item.id,
               name: item.name || `摄像头 ${item.id}`,
-              location: locParts.length > 0 ? locParts.join(' · ') : '未填写安装位置',
-              modelCategory: item.modelCategory || 'AI视频监控',
+              location: locParts.length > 0 ? locParts.join(' · ') : (item.ipAddress ? `IP: ${item.ipAddress}` : '监控点位'),
+              modelCategory: item.modelCategory || '视频监控流',
               status: item.isStreaming === false ? '离线' : '在线',
               projectId: item.projectId,
               projectName: item.project
@@ -440,8 +438,6 @@ export const INITIAL_PROJECT_BOARDING_POINTS: Record<string, BoardingPointConfig
       sequenceWindowSec: 30,
       groundDeviceIds: ['EX-04'],
       shipDeviceIds: ['EX-03'],
-      cameraAssistEnabled: true,
-      cameraDeviceIds: ['CAM-BP-01'],
       updatedAt: '2026-10-29 17:20:00'
     },
     {
@@ -455,8 +451,6 @@ export const INITIAL_PROJECT_BOARDING_POINTS: Record<string, BoardingPointConfig
       sequenceWindowSec: 30,
       groundDeviceIds: ['EX-BP-03'],
       shipDeviceIds: ['EX-BP-04'],
-      cameraAssistEnabled: false,
-      cameraDeviceIds: [],
       updatedAt: '2026-10-29 17:25:00'
     }
   ],
@@ -472,8 +466,6 @@ export const INITIAL_PROJECT_BOARDING_POINTS: Record<string, BoardingPointConfig
       sequenceWindowSec: 30,
       groundDeviceIds: ['EX-BP-07'],
       shipDeviceIds: ['EX-BP-08'],
-      cameraAssistEnabled: true,
-      cameraDeviceIds: ['CAM-BP-03'],
       updatedAt: '2026-10-29 16:40:00'
     }
   ],
@@ -489,8 +481,6 @@ export const INITIAL_PROJECT_BOARDING_POINTS: Record<string, BoardingPointConfig
       sequenceWindowSec: 30,
       groundDeviceIds: ['EX-BP-09'],
       shipDeviceIds: ['EX-BP-10'],
-      cameraAssistEnabled: true,
-      cameraDeviceIds: ['CAM-BP-04'],
       updatedAt: '2026-10-29 16:15:00'
     }
   ]
@@ -499,9 +489,7 @@ export const INITIAL_PROJECT_BOARDING_POINTS: Record<string, BoardingPointConfig
 const normalizePointItem = (item: BoardingPointConfigItem): BoardingPointConfigItem => ({
   ...item,
   groundDeviceIds: Array.isArray(item.groundDeviceIds) ? [...item.groundDeviceIds] : [],
-  shipDeviceIds: Array.isArray(item.shipDeviceIds) ? [...item.shipDeviceIds] : [],
-  cameraAssistEnabled: Boolean(item.cameraAssistEnabled),
-  cameraDeviceIds: Array.isArray(item.cameraDeviceIds) ? [...item.cameraDeviceIds] : []
+  shipDeviceIds: Array.isArray(item.shipDeviceIds) ? [...item.shipDeviceIds] : []
 });
 
 // 读取指定船舶项目的登船点配置列表
@@ -534,8 +522,6 @@ export const getStoredBoardingPoints = (projectId: string): BoardingPointConfigI
       sequenceWindowSec: 30,
       groundDeviceIds: ['EX-BP-05'],
       shipDeviceIds: ['EX-BP-06'],
-      cameraAssistEnabled: false,
-      cameraDeviceIds: [],
       updatedAt: new Date().toISOString().replace('T', ' ').substring(0, 19)
     }
   ];

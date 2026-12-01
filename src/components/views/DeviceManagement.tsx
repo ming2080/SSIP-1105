@@ -12,7 +12,6 @@ import {
   Calendar,
   Layers,
   Cpu,
-  Tv,
   AlertTriangle,
   Ship,
   Info,
@@ -22,11 +21,25 @@ import {
   Compass,
   Check,
   Link,
-  ShieldAlert
+  ShieldAlert,
+  Eye,
+  EyeOff,
+  Globe,
+  Lock,
+  RefreshCw,
+  Shield,
+  Zap,
+  Gauge,
+  CheckCircle2,
+  Tag
 } from 'lucide-react';
 import { MOCK_PROJECTS } from '@/src/data/mockProjects';
 import { getStoredWorkfaces, WorkfaceRecord } from '@/src/data/workfaceData';
 import { syncExcitersToSharedStorage, syncCamerasToSharedStorage } from '@/src/data/boardingPointData';
+import { Shipyard3DScene, YardCameraPreset } from './Shipyard3DScene';
+import { ShipModelLevel, SHIP_MODEL_LEVELS } from './Dashboard';
+import { getShipFloorsForProject } from './shipyard3d/shipyardVessels';
+import { useShipyard3DQuality } from './shipyard3d/shipyardQuality';
 
 export type DeviceTab = 'main_station' | 'exciter' | 'gas_detector' | 'alarm' | 'camera';
 
@@ -232,27 +245,19 @@ export interface AlarmDevice {
 export interface CameraDevice {
   id: string;
   seq: number;
-  code: string;            // 设备编码 (如 test-003)
-  name: string;            // 设备名称 (如 香烟识别摄像头)
-  modelCategory: string;   // 模型类别 (如 --)
-  apiUrl: string;          // API接口
-  associationType?: 'global' | 'project'; // 关联模式: 全厂通用设备 | 造船项目
-  projectId?: string;     // 项目ID
-  project: string;         // 所属项目或全厂通用
-  modelLevel?: string;    // 模型分层
-  modelLevelName?: string;// 模型分层名称
-  workfaceId?: string;    // 关联作业面ID (全厂通用设备)
-  workfaceName?: string;  // 关联作业面名称
-  confinedSpaceName?: string; // 关联有限空间名称
-  associatedWorkfaces?: DeviceAssociatedWorkface[]; // 扩展多作业面/有限空间关联列表
+  code: string;            // 设备编码 (如 CAM-SEC-01)
+  name: string;            // 设备名称 (如 总组平台一防爆全景球机)
+  ipAddress: string;       // 摄像头IP地址
+  port?: string;           // 端口 (默认 554)
+  username?: string;       // 登录用户名
+  password?: string;       // 登录密码
+  streamProtocol?: string; // 拉流协议 (RTSP / RTMP / HLS / GB28181)
+  rtspUrl: string;         // 拉流串 (如 rtsp://admin:123456@192.168.205.110:554/h264/ch1/main/av_stream)
+  apiUrl?: string;         // API接口 (可选)
   createdAt: string;       // 创建时间
-  isStreaming: boolean;    // 推流状态 (true: 推流中, false: 停止推流)
-  rtspUrl?: string;        // RTSP视频流
   positionX?: number;
   positionY?: number;
   positionZ?: number;
-  installationSite?: string;
-  electricFence?: string;
 }
 
 // 激励器设备类型 (与主基站业务要素一致)
@@ -630,13 +635,13 @@ const initialAlarms: AlarmDevice[] = [
   { id: 'AL-10', seq: 10, createdAt: '2026-08-19 14:49:25', sn: '867655086345926', name: '涂装防爆车间溶剂超标联动器', associationType: 'global', projectId: '', project: '全厂通用设备', workfaceId: 'WF-YARD-002', workfaceName: '5071㎡涂装车间密闭喷砂除锈特涂面', location: '涂装车间', floor: '', positionX: 410.20, positionY: 2.50, positionZ: -310.80, electricFence: 'EF-SEC-02' }
 ];
 
-// 初始数据：摄像头 (包含地图三维坐标与关联作业面/工程项目)
+// 初始数据：摄像头 (包含流配置与三维坐标)
 const initialCameras: CameraDevice[] = [
-  { id: 'CAM-01', seq: 1, code: 'CAM-SEC-01', name: '总组平台一AI防爆全景球机', modelCategory: '违章吸烟与火灾检测', apiUrl: 'http://192.168.205.110:7571', associationType: 'global', projectId: '', project: '全厂通用设备', workfaceId: 'WF-YARD-001', workfaceName: '总组装焊平台一巨型分段拼对总组面', createdAt: '2026-06-10 16:49:35', isStreaming: true, rtspUrl: 'rtsp://192.168.205.110:554/live/smoke_01', positionX: 380.50, positionY: 0.02, positionZ: -260.40, electricFence: 'EF-SEC-01' },
-  { id: 'CAM-02', seq: 2, code: 'CAM-LNG-02', name: '1#液货舱绝热合拢高点监控球机', modelCategory: '安全帽/劳保穿戴识别', apiUrl: 'http://192.168.205.110:7570', associationType: 'project', projectId: 'PRJ-2026-LNG01', project: '17.4万m³ 薄膜型大型LNG船 1号舰', modelLevel: 'middle', modelLevelName: '中舱层', createdAt: '2026-05-13 13:47:20', isStreaming: true, rtspUrl: 'rtsp://192.168.205.110:554/live/helmet_01', positionX: 350.20, positionY: 10.10, positionZ: -150.40, electricFence: 'EF-LNG-CS01' },
-  { id: 'CAM-03', seq: 3, code: 'CAM-SEC-03', name: '128船台滑道搭载高清监控枪机', modelCategory: '手机违规使用抓拍', apiUrl: 'http://192.168.205.110:7572', associationType: 'global', projectId: '', project: '全厂通用设备', workfaceId: 'WF-YARD-003', workfaceName: '128船台滑道搭载总装作业面', createdAt: '2026-05-13 13:47:04', isStreaming: true, rtspUrl: 'rtsp://192.168.205.110:554/live/phone_01', positionX: 290.00, positionY: 0.05, positionZ: -180.00, electricFence: 'EF-SEC-03' },
-  { id: 'CAM-04', seq: 4, code: 'CAM-BOX-04', name: '10#箱位下部受限空间红外布控球', modelCategory: '未穿戴防护检测', apiUrl: 'http://192.168.205.110:7573', associationType: 'project', projectId: 'PRJ-2026-BOX12', project: '24,000 TEU 超大型集装箱船', modelLevel: 'bottom', modelLevelName: '底舱层', createdAt: '2026-05-10 11:20:15', isStreaming: true, rtspUrl: 'rtsp://192.168.205.110:554/live/vest_01', positionX: 260.00, positionY: 3.50, positionZ: -140.00, electricFence: 'EF-BOX-CS01' },
-  { id: 'CAM-05', seq: 5, code: 'CAM-PAINT-05', name: '涂装车间密闭防爆烟火识别摄像机', modelCategory: '火灾烟雾识别', apiUrl: 'http://192.168.205.110:7574', associationType: 'global', projectId: '', project: '全厂通用设备', workfaceId: 'WF-YARD-002', workfaceName: '5071㎡涂装车间密闭喷砂除锈特涂面', createdAt: '2026-04-28 09:30:00', isStreaming: false, rtspUrl: 'rtsp://192.168.205.110:554/live/fire_01', positionX: 410.20, positionY: 2.50, positionZ: -310.80, electricFence: 'EF-SEC-02' }
+  { id: 'CAM-01', seq: 1, code: 'CAM-SEC-01', name: '总组平台一防爆全景球机', ipAddress: '192.168.205.110', port: '554', username: 'admin', password: 'Ship@2026', streamProtocol: 'RTSP', rtspUrl: 'rtsp://admin:Ship@2026@192.168.205.110:554/h264/ch1/main/av_stream', apiUrl: 'http://192.168.205.110:7571', createdAt: '2026-06-10 16:49:35', positionX: 380.50, positionY: 0.02, positionZ: -260.40 },
+  { id: 'CAM-02', seq: 2, code: 'CAM-LNG-02', name: '1#液货舱绝热合拢高点监控球机', ipAddress: '192.168.205.111', port: '554', username: 'admin', password: 'Ship@2026', streamProtocol: 'RTSP', rtspUrl: 'rtsp://admin:Ship@2026@192.168.205.111:554/h264/ch1/main/av_stream', apiUrl: 'http://192.168.205.111:7570', createdAt: '2026-05-13 13:47:20', positionX: 350.20, positionY: 10.10, positionZ: -150.40 },
+  { id: 'CAM-03', seq: 3, code: 'CAM-SEC-03', name: '128船台滑道搭载高清监控枪机', ipAddress: '192.168.205.112', port: '554', username: 'operator', password: 'Sec#2026', streamProtocol: 'RTSP', rtspUrl: 'rtsp://operator:Sec#2026@192.168.205.112:554/Streaming/Channels/101', apiUrl: 'http://192.168.205.112:7572', createdAt: '2026-05-13 13:47:04', positionX: 290.00, positionY: 0.05, positionZ: -180.00 },
+  { id: 'CAM-04', seq: 4, code: 'CAM-BOX-04', name: '10#箱位下部受限空间红外布控球', ipAddress: '192.168.205.113', port: '554', username: 'admin', password: 'Box@2026', streamProtocol: 'RTSP', rtspUrl: 'rtsp://admin:Box@2026@192.168.205.113:554/cam/realmonitor?channel=1&subtype=0', apiUrl: 'http://192.168.205.113:7573', createdAt: '2026-05-10 11:20:15', positionX: 260.00, positionY: 3.50, positionZ: -140.00 },
+  { id: 'CAM-05', seq: 5, code: 'CAM-PAINT-05', name: '涂装车间密闭防爆监控摄像机', ipAddress: '192.168.205.114', port: '554', username: 'admin', password: 'Paint@2026', streamProtocol: 'RTSP', rtspUrl: 'rtsp://admin:Paint@2026@192.168.205.114:554/live/cam_05', apiUrl: 'http://192.168.205.114:7574', createdAt: '2026-04-28 09:30:00', positionX: 410.20, positionY: 2.50, positionZ: -310.80 }
 ];
 
 export function DeviceManagement() {
@@ -676,17 +681,104 @@ export function DeviceManagement() {
   });
 
   // 模态框与选中的设备
-  const [modalMode, setModalMode] = useState<'create' | 'edit' | 'detail' | 'preview' | null>(null);
+  const [modalMode, setModalMode] = useState<'create' | 'edit' | 'detail' | null>(null);
   const [selectedDevice, setSelectedDevice] = useState<any>(null);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [isMapPickerOpen, setIsMapPickerOpen] = useState<boolean>(false);
   const [mapViewDevice, setMapViewDevice] = useState<any | null>(null);
+  const [showCameraPassword, setShowCameraPassword] = useState<boolean>(false);
+  const [showDetailCameraPassword, setShowDetailCameraPassword] = useState<boolean>(false);
+
+  // 驾驶舱同步 3D 坐标拾取器状态
+  const [qualityMode, setQualityMode] = useShipyard3DQuality();
+  const [pickerViewScope, setPickerViewScope] = useState<'yard' | 'project'>('yard');
+  const [pickerProjectId, setPickerProjectId] = useState<string>(MOCK_PROJECTS[0].id);
+  const [pickerModelLevel, setPickerModelLevel] = useState<ShipModelLevel>('all');
+  const [pickerFloor, setPickerFloor] = useState<number | 'all'>('all');
+  const [pickerCameraPreset, setPickerCameraPreset] = useState<YardCameraPreset>('overview');
+  const [pickerPresetVersion, setPickerPresetVersion] = useState<number>(0);
+  const [pickerShowFenceLayer, setPickerShowFenceLayer] = useState<boolean>(true);
+  const [pickerShowLabels, setPickerShowLabels] = useState<boolean>(true);
+  const [tempPickCoords, setTempPickCoords] = useState<{ x: number; y: number; z: number } | null>(null);
+
+  // 驾驶舱同步 3D 详情查看视角状态
+  const [viewModalCameraPreset, setViewModalCameraPreset] = useState<YardCameraPreset>('overview');
+  const [viewModalPresetVersion, setViewModalPresetVersion] = useState<number>(0);
+  const [viewModalShowFenceLayer, setViewModalShowFenceLayer] = useState<boolean>(true);
+  const [viewModalShowLabels, setViewModalShowLabels] = useState<boolean>(true);
+  const [viewModalModelLevel, setViewModalModelLevel] = useState<ShipModelLevel>('all');
+
+  React.useEffect(() => {
+    if (!mapViewDevice) return;
+    setViewModalCameraPreset('overview');
+    setViewModalPresetVersion((v) => v + 1);
+    setViewModalShowFenceLayer(true);
+    setViewModalShowLabels(true);
+    const isCam = activeTab === 'camera' || 'rtspUrl' in mapViewDevice;
+    if (isCam || mapViewDevice.associationType === 'global' || mapViewDevice.project === '全厂通用设备') {
+      setViewModalModelLevel('all');
+    } else {
+      const lvl = (mapViewDevice.modelLevel as ShipModelLevel) || 'all';
+      setViewModalModelLevel(
+        ['all', 'deck', 'middle', 'bottom', 'engine', 'bridge'].includes(lvl) ? lvl : 'all'
+      );
+    }
+  }, [mapViewDevice, activeTab]);
 
   // 表单校验与提示状态
   const [formError, setFormError] = useState<string | null>(null);
 
   // 表单临时编辑状态
   const [formFields, setFormFields] = useState<Record<string, any>>({});
+
+  const openMapPicker = () => {
+    const useYard = activeTab === 'camera' || formFields.associationType === 'global';
+    const matchedPrjId =
+      formFields.projectId ||
+      MOCK_PROJECTS.find((p) => p.name === formFields.project)?.id ||
+      MOCK_PROJECTS[0].id;
+    const rawLevel = formFields.modelLevel as ShipModelLevel | undefined;
+    const validLevel: ShipModelLevel =
+      !useYard && rawLevel && ['all', 'deck', 'middle', 'bottom', 'engine', 'bridge'].includes(rawLevel)
+        ? rawLevel
+        : 'all';
+
+    setPickerViewScope(useYard ? 'yard' : 'project');
+    setPickerProjectId(matchedPrjId);
+    setPickerModelLevel(validLevel);
+    setPickerFloor('all');
+    setPickerCameraPreset('overview');
+    setPickerPresetVersion((v) => v + 1);
+
+    const hasExisting =
+      formFields.positionX !== null &&
+      formFields.positionX !== undefined &&
+      formFields.positionX !== '' &&
+      !isNaN(Number(formFields.positionX));
+    setTempPickCoords(
+      hasExisting
+        ? {
+            x: Number(Number(formFields.positionX).toFixed(2)),
+            y: Number(Number(formFields.positionY ?? 0).toFixed(2)),
+            z: Number(Number(formFields.positionZ ?? 0).toFixed(2)),
+          }
+        : null
+    );
+    setIsMapPickerOpen(true);
+  };
+
+  const confirmMapPicker = () => {
+    if (tempPickCoords) {
+      setFormFields((prev) => ({
+        ...prev,
+        positionX: tempPickCoords.x,
+        positionY: tempPickCoords.y,
+        positionZ: tempPickCoords.z,
+      }));
+      setFormError(null);
+    }
+    setIsMapPickerOpen(false);
+  };
 
   // 实时同步加载系统作业面数据
   const [storedWorkfaces, setStoredWorkfaces] = useState<WorkfaceRecord[]>(() => {
@@ -962,32 +1054,26 @@ export function DeviceManagement() {
   // 过滤后的摄像头数据
   const filteredCameras = useMemo(() => {
     return cameras.filter(d => {
-      const matchName = !activeQuery.code || 
-        d.name.toLowerCase().includes(activeQuery.code.toLowerCase()) || 
-        d.code.toLowerCase().includes(activeQuery.code.toLowerCase());
-      const matchProject = !activeQuery.project || 
-        d.project === activeQuery.project || 
-        d.projectId === activeQuery.project ||
-        d.associatedWorkfaces?.some(a => a.projectName === activeQuery.project || a.projectId === activeQuery.project);
-      const matchModelLevel = !activeQuery.modelLevel || 
-        d.modelLevel === activeQuery.modelLevel ||
-        d.associatedWorkfaces?.some(a => a.modelLevel === activeQuery.modelLevel);
+      const kw = activeQuery.code.toLowerCase();
+      const matchName = !kw || 
+        d.name.toLowerCase().includes(kw) || 
+        d.code.toLowerCase().includes(kw) ||
+        (d.ipAddress || '').toLowerCase().includes(kw) ||
+        (d.rtspUrl || '').toLowerCase().includes(kw);
       let matchDate = true;
       if (activeQuery.startDate && d.createdAt < activeQuery.startDate) matchDate = false;
       if (activeQuery.endDate && d.createdAt > activeQuery.endDate + ' 23:59:59') matchDate = false;
-      return matchName && matchProject && matchModelLevel && matchDate;
+      return matchName && matchDate;
     });
   }, [cameras, activeQuery]);
 
   // 切换分类 Tab
   const handleTabChange = (tab: DeviceTab) => {
     setActiveTab(tab);
+    setMapViewDevice(null);
+    setShowCameraPassword(false);
+    setShowDetailCameraPassword(false);
     handleReset();
-  };
-
-  // 切换推流状态
-  const toggleCameraStreaming = (camId: string) => {
-    setCameras(prev => prev.map(c => c.id === camId ? { ...c, isStreaming: !c.isStreaming } : c));
   };
 
   // 打开新增模态框
@@ -1066,16 +1152,22 @@ export function DeviceManagement() {
         floor: '2'
       });
     } else if (activeTab === 'camera') {
+      const nextIp = `192.168.205.${110 + cameras.length}`;
+      setShowCameraPassword(false);
       setFormFields({
-        ...commonBase,
-        code: `CAM-AI-${1000 + cameras.length + 1}`,
-        name: '人员出入AI识别布控球',
-        modelCategory: '安全帽/劳保穿戴识别',
-        apiUrl: `http://192.168.205.110:${7570 + cameras.length}`,
+        code: `CAM-${1000 + cameras.length + 1}`,
+        name: '高清监控布控球机',
+        ipAddress: nextIp,
+        port: '554',
+        username: 'admin',
+        password: '',
+        streamProtocol: 'RTSP',
+        rtspUrl: `rtsp://admin@${nextIp}:554/h264/ch1/main/av_stream`,
+        apiUrl: `http://${nextIp}:7570`,
         createdAt: timeStr,
-        isStreaming: true,
-        rtspUrl: `rtsp://192.168.205.110:554/live/cam_${cameras.length + 1}`,
-        location: '1#液货舱舱口平台'
+        positionX: 350.20,
+        positionY: 10.10,
+        positionZ: -150.40
       });
     }
     setModalMode('create');
@@ -1087,6 +1179,29 @@ export function DeviceManagement() {
     setIsAddingAssoc(false);
     setNewSpaceName('');
     setSelectedDevice(item);
+    setShowCameraPassword(false);
+
+    if (activeTab === 'camera') {
+      setFormFields({
+        id: item.id,
+        seq: item.seq,
+        code: item.code ?? '',
+        name: item.name ?? '',
+        ipAddress: item.ipAddress ?? '',
+        port: item.port ?? '554',
+        username: item.username ?? '',
+        password: item.password ?? '',
+        streamProtocol: item.streamProtocol ?? 'RTSP',
+        rtspUrl: item.rtspUrl ?? '',
+        apiUrl: item.apiUrl ?? '',
+        createdAt: item.createdAt ?? '',
+        positionX: item.positionX ?? 350.20,
+        positionY: item.positionY ?? 10.10,
+        positionZ: item.positionZ ?? -150.40
+      });
+      setModalMode('edit');
+      return;
+    }
 
     const isGlobal = item.associationType === 'global' || item.project === '全厂通用设备';
     const targetPrjId = item.projectId || (MOCK_PROJECTS.find(p => p.name === item.project)?.id || MOCK_PROJECTS[0].id);
@@ -1150,10 +1265,7 @@ export function DeviceManagement() {
       installationSite: item.installationSite ?? '舱内',
       auxPositioning: item.auxPositioning ?? '否',
       electricFence: item.electricFence || (isGlobal ? 'EF-SEC-01' : 'EF-LNG-01'),
-      sn: item.sn ?? '',
-      modelCategory: item.modelCategory ?? '--',
-      apiUrl: item.apiUrl ?? '',
-      rtspUrl: item.rtspUrl ?? ''
+      sn: item.sn ?? ''
     });
     setModalMode('edit');
   };
@@ -1177,7 +1289,11 @@ export function DeviceManagement() {
       isNaN(Number(formFields.positionX)) || isNaN(Number(formFields.positionY)) || isNaN(Number(formFields.positionZ));
 
     if (isCoordsEmpty) {
-      setFormError('⚠️ 关联造船工程项目或船型分层变更后坐标已清空，需要重新采集坐标信息！请点击“地图添加/更新关联 (坐标)”在地图上进行定位采集。');
+      setFormError(
+        activeTab === 'camera'
+          ? '⚠️ 三维空间坐标不能为空，请先填写或点击“地图拾取/更新坐标”采集坐标信息！'
+          : '⚠️ 关联造船工程项目或船型分层变更后坐标已清空，需要重新采集坐标信息！请点击“地图添加/更新关联 (坐标)”在地图上进行定位采集。'
+      );
       return;
     }
     
@@ -1392,46 +1508,36 @@ export function DeviceManagement() {
         const newItem: CameraDevice = {
           id: `CAM-${Date.now().toString().slice(-4)}`,
           seq: cameras.length + 1,
-          code: formFields.code || '',
-          name: formFields.name || '',
-          modelCategory: formFields.modelCategory || '--',
-          apiUrl: formFields.apiUrl || '',
-          associationType: assocType,
-          projectId: finalProjectId,
-          project: finalProjectName,
-          modelLevel: finalModelLevel,
-          modelLevelName: finalModelLevelName,
-          workfaceId: finalWorkfaceId,
-          workfaceName: finalWorkfaceName,
-          confinedSpaceName: finalConfinedSpaceName,
-          associatedWorkfaces: finalAssocs,
+          code: (formFields.code || '').trim(),
+          name: (formFields.name || '').trim(),
+          ipAddress: (formFields.ipAddress || '').trim(),
+          port: (formFields.port || '554').trim(),
+          username: (formFields.username || '').trim(),
+          password: formFields.password || '',
+          streamProtocol: formFields.streamProtocol || 'RTSP',
+          rtspUrl: (formFields.rtspUrl || '').trim(),
+          apiUrl: (formFields.apiUrl || '').trim(),
           createdAt: formFields.createdAt || new Date().toISOString().replace('T', ' ').substring(0, 19),
-          isStreaming: formFields.isStreaming !== undefined ? formFields.isStreaming : true,
-          rtspUrl: formFields.rtspUrl || '',
           positionX: Number(formFields.positionX ?? 350.20),
           positionY: Number(formFields.positionY ?? 10.10),
-          positionZ: Number(formFields.positionZ ?? -150.40),
-          installationSite: formFields.installationSite || '舱内',
-          electricFence: finalElectricFence
+          positionZ: Number(formFields.positionZ ?? -150.40)
         };
         setCameras([newItem, ...cameras]);
       } else if (modalMode === 'edit' && selectedDevice) {
-        setCameras(prev => prev.map(d => d.id === selectedDevice.id ? { 
-          ...d, 
-          ...formFields, 
-          associationType: assocType, 
-          projectId: finalProjectId,
-          project: finalProjectName,
-          modelLevel: finalModelLevel,
-          modelLevelName: finalModelLevelName,
-          workfaceId: finalWorkfaceId,
-          workfaceName: finalWorkfaceName,
-          confinedSpaceName: finalConfinedSpaceName,
-          associatedWorkfaces: finalAssocs,
+        setCameras(prev => prev.map(d => d.id === selectedDevice.id ? {
+          ...d,
+          code: (formFields.code || '').trim(),
+          name: (formFields.name || '').trim(),
+          ipAddress: (formFields.ipAddress || '').trim(),
+          port: (formFields.port || '554').trim(),
+          username: (formFields.username || '').trim(),
+          password: formFields.password || '',
+          streamProtocol: formFields.streamProtocol || 'RTSP',
+          rtspUrl: (formFields.rtspUrl || '').trim(),
+          apiUrl: (formFields.apiUrl || '').trim(),
           positionX: Number(formFields.positionX ?? 350.20),
           positionY: Number(formFields.positionY ?? 10.10),
-          positionZ: Number(formFields.positionZ ?? -150.40),
-          electricFence: finalElectricFence
+          positionZ: Number(formFields.positionZ ?? -150.40)
         } : d));
       }
     }
@@ -1602,14 +1708,14 @@ export function DeviceManagement() {
       <div className="bg-white border border-slate-200/90 rounded-lg p-3.5 shadow-2xs flex flex-wrap items-center gap-4 justify-between">
         <div className="flex flex-wrap items-center gap-5 text-xs text-slate-700">
           
-          {/* 条件 1：编码/SN/设备名称 */}
+          {/* 条件 1：编码/SN/设备名称/IP */}
           <div className="flex items-center gap-2">
             <span className="text-slate-600 font-medium whitespace-nowrap">
               {activeTab === 'main_station' && '设备编码'}
               {activeTab === 'exciter' && '设备编码'}
               {activeTab === 'gas_detector' && '设备SN'}
               {activeTab === 'alarm' && '设备SN'}
-              {activeTab === 'camera' && '设备名称'}
+              {activeTab === 'camera' && '设备名称/IP'}
             </span>
             <input 
               type="text" 
@@ -1620,43 +1726,47 @@ export function DeviceManagement() {
                 activeTab === 'main_station' ? '请输入设备编码' :
                 activeTab === 'exciter' ? '请输入设备编码' :
                 activeTab === 'gas_detector' ? '请输入设备SN' :
-                activeTab === 'alarm' ? '请输入设备SN' : '请输入设备名称'
+                activeTab === 'alarm' ? '请输入设备SN' : '请输入设备名称、编码或IP'
               }
               className="w-48 px-3 py-1.5 border border-slate-300 rounded text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 bg-white transition-all"
             />
           </div>
 
-          {/* 条件 2：所属项目 */}
-          <div className="flex items-center gap-2">
-            <span className="text-slate-600 font-medium whitespace-nowrap">所属项目</span>
-            <select
-              value={selectedProject}
-              onChange={(e) => setSelectedProject(e.target.value)}
-              className="w-48 px-3 py-1.5 border border-slate-300 rounded text-xs text-slate-800 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 bg-white transition-all cursor-pointer"
-            >
-              <option value="">全部造船项目</option>
-              {projectOptions.map(p => (
-                <option key={p} value={p}>{p}</option>
-              ))}
-            </select>
-          </div>
+          {activeTab !== 'camera' && (
+            <>
+              {/* 条件 2：所属项目 */}
+              <div className="flex items-center gap-2">
+                <span className="text-slate-600 font-medium whitespace-nowrap">所属项目</span>
+                <select
+                  value={selectedProject}
+                  onChange={(e) => setSelectedProject(e.target.value)}
+                  className="w-48 px-3 py-1.5 border border-slate-300 rounded text-xs text-slate-800 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 bg-white transition-all cursor-pointer"
+                >
+                  <option value="">全部造船项目</option>
+                  {projectOptions.map(p => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              </div>
 
-          {/* 条件 3：模型分层（新增精准分层筛选） */}
-          <div className="flex items-center gap-2">
-            <span className="text-slate-600 font-medium whitespace-nowrap">模型分层</span>
-            <select
-              value={selectedModelLevel}
-              onChange={(e) => setSelectedModelLevel(e.target.value)}
-              className="w-48 px-3 py-1.5 border border-slate-300 rounded text-xs text-slate-800 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 bg-white transition-all cursor-pointer"
-            >
-              <option value="">全部模型分层</option>
-              {MODEL_LAYER_OPTIONS.map(l => (
-                <option key={l.id} value={l.id}>
-                  📐 {l.fullName}
-                </option>
-              ))}
-            </select>
-          </div>
+              {/* 条件 3：模型分层（新增精准分层筛选） */}
+              <div className="flex items-center gap-2">
+                <span className="text-slate-600 font-medium whitespace-nowrap">模型分层</span>
+                <select
+                  value={selectedModelLevel}
+                  onChange={(e) => setSelectedModelLevel(e.target.value)}
+                  className="w-48 px-3 py-1.5 border border-slate-300 rounded text-xs text-slate-800 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 bg-white transition-all cursor-pointer"
+                >
+                  <option value="">全部模型分层</option>
+                  {MODEL_LAYER_OPTIONS.map(l => (
+                    <option key={l.id} value={l.id}>
+                      📐 {l.fullName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
 
           {/* 条件 4：创建时间（摄像头Tab专属） */}
           {activeTab === 'camera' && (
@@ -1734,15 +1844,6 @@ export function DeviceManagement() {
               <span className="hidden sm:inline flex items-center gap-1">
                 <span className="w-2 h-2 rounded-full bg-rose-500 inline-block"></span>
                 离线: {activeTab === 'main_station' ? filteredBaseStations.filter(d => d.status === '离线').length : filteredExciters.filter(d => d.status === '离线').length}
-              </span>
-            </>
-          )}
-          {activeTab === 'camera' && (
-            <>
-              <span className="hidden sm:inline">|</span>
-              <span className="hidden sm:inline flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
-                推流中: {filteredCameras.filter(d => d.isStreaming).length}
               </span>
             </>
           )}
@@ -1999,18 +2100,17 @@ export function DeviceManagement() {
                   <th className="py-2.5 px-2 text-center whitespace-nowrap w-12 border-r border-slate-100">序号</th>
                   <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100">设备编码</th>
                   <th className="py-2.5 px-4 text-center whitespace-nowrap border-r border-slate-100">设备名称</th>
-                  <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100">AI模型类别</th>
-                  <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100 min-w-[160px]">厂区通用/关联项目</th>
-                  <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100 min-w-[100px]">船型分层</th>
-                  <th className="py-2.5 px-4 text-center whitespace-nowrap border-r border-slate-100">API接口</th>
+                  <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100">摄像头 IP</th>
+                  <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100">用户名</th>
+                  <th className="py-2.5 px-4 text-center whitespace-nowrap border-r border-slate-100 min-w-[220px]">拉流串</th>
                   <th className="py-2.5 px-4 text-center whitespace-nowrap border-r border-slate-100">创建时间</th>
-                  <th className="py-2.5 px-4 text-center whitespace-nowrap min-w-[200px]">操作</th>
+                  <th className="py-2.5 px-4 text-center whitespace-nowrap min-w-[140px]">操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700 bg-white">
                 {filteredCameras.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-slate-400">
+                    <td colSpan={8} className="py-12 text-center text-slate-400">
                       暂无摄像头设备记录
                     </td>
                   </tr>
@@ -2020,29 +2120,32 @@ export function DeviceManagement() {
                       <td className="py-2.5 px-2 text-center text-slate-500 font-mono text-[11px] border-r border-slate-50">{idx + 1}</td>
                       <td className="py-2.5 px-3 text-center font-mono text-slate-800 text-[11px] whitespace-nowrap border-r border-slate-50">{device.code}</td>
                       <td className="py-2.5 px-4 text-center text-slate-800 font-medium whitespace-nowrap border-r border-slate-50">{device.name}</td>
-                      <td className="py-2.5 px-3 text-center text-slate-600 font-mono text-[11px] whitespace-nowrap border-r border-slate-50">{device.modelCategory}</td>
-                      <td className="py-2.5 px-3 text-center border-r border-slate-50">
-                        {renderProjectCell(device)}
+                      <td className="py-2.5 px-3 text-center font-mono text-slate-700 text-[11px] whitespace-nowrap border-r border-slate-50">
+                        <span>{device.ipAddress || '-'}</span>
+                        {device.port && <span className="text-slate-400">:{device.port}</span>}
                       </td>
-                      <td className="py-2.5 px-3 text-center border-r border-slate-50">
-                        {renderLayerCell(device)}
+                      <td className="py-2.5 px-3 text-center font-mono text-slate-600 text-[11px] whitespace-nowrap border-r border-slate-50">
+                        {device.username || '-'}
                       </td>
-                      <td className="py-2.5 px-4 text-center font-mono text-sky-700 text-[11px] whitespace-nowrap border-r border-slate-50">{device.apiUrl}</td>
+                      <td className="py-2.5 px-4 text-center font-mono text-sky-700 text-[11px] border-r border-slate-50 max-w-[260px]">
+                        <div className="truncate mx-auto" title={device.rtspUrl || '-'}>
+                          {device.rtspUrl || '-'}
+                        </div>
+                      </td>
                       <td className="py-2.5 px-4 text-center font-mono text-slate-600 text-[11px] whitespace-nowrap border-r border-slate-50">{device.createdAt}</td>
                       <td className="py-2.5 px-4 text-center whitespace-nowrap">
-                        <div className="flex items-center justify-center gap-2">
-                          <button onClick={() => { setSelectedDevice(device); setModalMode('preview'); }} className="text-sky-600 hover:text-sky-800 font-medium hover:underline text-[11px] cursor-pointer">画面</button>
-                          <button 
-                            onClick={() => toggleCameraStreaming(device.id)} 
-                            className={`${device.isStreaming ? 'text-amber-500 hover:text-amber-600' : 'text-emerald-600 hover:text-emerald-700'} font-medium hover:underline text-[11px] cursor-pointer`}
+                        <div className="flex items-center justify-center gap-2.5">
+                          <button
+                            onClick={() => {
+                              setShowDetailCameraPassword(false);
+                              setMapViewDevice(device);
+                            }}
+                            className="text-emerald-600 hover:text-emerald-800 font-bold hover:underline text-[11px] cursor-pointer inline-flex items-center gap-0.5"
                           >
-                            {device.isStreaming ? '停止推流' : '开启推流'}
-                          </button>
-                          <button onClick={() => handleOpenEdit(device)} className="text-sky-600 hover:text-sky-800 font-medium hover:underline text-[11px] cursor-pointer">编辑</button>
-                          <button onClick={() => setMapViewDevice(device)} className="text-emerald-600 hover:text-emerald-800 font-bold hover:underline text-[11px] cursor-pointer inline-flex items-center gap-0.5">
                             <MapPin className="w-3 h-3 text-emerald-600" />
                             <span>查看</span>
                           </button>
+                          <button onClick={() => handleOpenEdit(device)} className="text-sky-600 hover:text-sky-800 font-medium hover:underline text-[11px] cursor-pointer">编辑</button>
                           <button onClick={() => setDeleteTargetId(device.id)} className="text-rose-500 hover:text-rose-700 font-medium hover:underline text-[11px] cursor-pointer">删除</button>
                         </div>
                       </td>
@@ -2107,7 +2210,8 @@ export function DeviceManagement() {
 
             <form onSubmit={handleSaveForm} className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
               
-              {/* [可扩展关联作业面与船舶有限空间管理区] */}
+              {/* [可扩展关联作业面与船舶有限空间管理区] (摄像头不关联作业面/有限空间) */}
+              {activeTab !== 'camera' && (
               <div className="bg-slate-50/90 rounded-xl border border-slate-200/90 p-3.5 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -2364,6 +2468,7 @@ export function DeviceManagement() {
                   )}
                 </div>
               </div>
+              )}
 
               {/* [模态表单 1] 主基站 / 激励器 特定属性 */}
               {(activeTab === 'main_station' || activeTab === 'exciter') && (
@@ -2658,7 +2763,7 @@ export function DeviceManagement() {
                         required
                         value={formFields.code || ''}
                         onChange={(e) => setFormFields({ ...formFields, code: e.target.value })}
-                        placeholder="如: test-003"
+                        placeholder="如: CAM-SEC-01"
                         className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs focus:outline-none focus:border-blue-500 font-mono"
                       />
                     </div>
@@ -2671,41 +2776,145 @@ export function DeviceManagement() {
                         required
                         value={formFields.name || ''}
                         onChange={(e) => setFormFields({ ...formFields, name: e.target.value })}
-                        placeholder="如: 香烟识别摄像头"
+                        placeholder="如: 总组平台一防爆全景球机"
                         className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs focus:outline-none focus:border-blue-500"
                       />
                     </div>
-                    <div>
-                      <label className="block text-slate-700 font-semibold mb-1">AI模型类别</label>
-                      <input
-                        type="text"
-                        value={formFields.modelCategory || ''}
-                        onChange={(e) => setFormFields({ ...formFields, modelCategory: e.target.value })}
-                        placeholder="如: 未穿戴防护检测 / 吸烟识别"
-                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs focus:outline-none focus:border-blue-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-700 font-semibold mb-1">安装具体位置</label>
-                      <input
-                        type="text"
-                        value={formFields.location || ''}
-                        onChange={(e) => setFormFields({ ...formFields, location: e.target.value })}
-                        placeholder="如: 1#液货舱人孔口"
-                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs focus:outline-none focus:border-blue-500"
-                      />
-                    </div>
-                    <div className="col-span-2">
-                      <label className="block text-slate-700 font-semibold mb-1">API接口URL</label>
-                      <input
-                        type="text"
-                        value={formFields.apiUrl || ''}
-                        onChange={(e) => setFormFields({ ...formFields, apiUrl: e.target.value })}
-                        placeholder="如: http://192.168.205.110:7571"
-                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs focus:outline-none focus:border-blue-500 font-mono"
-                      />
+                  </div>
+
+                  {/* 摄像头流配置 */}
+                  <div className="bg-slate-50/90 rounded-xl border border-slate-200/90 p-3.5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="p-1 rounded-md bg-sky-100 text-sky-700">
+                          <Globe className="w-4 h-4" />
+                        </span>
+                        <div>
+                          <div className="text-slate-800 font-bold text-xs">摄像头流配置</div>
+                          <p className="text-[10px] text-slate-500">配置摄像头设备网络 IP、鉴权账号密码及视频拉流地址</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const proto = (formFields.streamProtocol || 'RTSP').toLowerCase();
+                          const ip = (formFields.ipAddress || '192.168.205.110').trim();
+                          const port = (formFields.port || '554').trim();
+                          const user = (formFields.username || '').trim();
+                          const pwd = formFields.password || '';
+                          const auth = user ? (pwd ? `${user}:${pwd}@` : `${user}@`) : '';
+                          const scheme = proto === 'rtmp' ? 'rtmp' : proto === 'hls' ? 'http' : 'rtsp';
+                          const suffix = proto === 'hls' ? 'live/stream.m3u8' : proto === 'rtmp' ? 'live/stream' : 'h264/ch1/main/av_stream';
+                          setFormFields({
+                            ...formFields,
+                            rtspUrl: `${scheme}://${auth}${ip}${port ? `:${port}` : ''}/${suffix}`
+                          });
+                        }}
+                        className="px-2.5 py-1 bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 rounded text-[11px] font-semibold flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>按配置生成拉流串</span>
+                      </button>
                     </div>
 
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-slate-700 font-semibold mb-1">
+                          摄像头 IP <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={formFields.ipAddress || ''}
+                          onChange={(e) => setFormFields({ ...formFields, ipAddress: e.target.value })}
+                          placeholder="如: 192.168.205.110"
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs focus:outline-none focus:border-blue-500 font-mono bg-white"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-slate-700 font-semibold mb-1">端口</label>
+                          <input
+                            type="text"
+                            value={formFields.port || ''}
+                            onChange={(e) => setFormFields({ ...formFields, port: e.target.value })}
+                            placeholder="554"
+                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs focus:outline-none focus:border-blue-500 font-mono bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-700 font-semibold mb-1">流协议</label>
+                          <select
+                            value={formFields.streamProtocol || 'RTSP'}
+                            onChange={(e) => setFormFields({ ...formFields, streamProtocol: e.target.value })}
+                            className="w-full px-2 py-1.5 border border-slate-300 rounded text-xs focus:outline-none focus:border-blue-500 bg-white cursor-pointer font-mono"
+                          >
+                            <option value="RTSP">RTSP</option>
+                            <option value="RTMP">RTMP</option>
+                            <option value="HLS">HLS</option>
+                            <option value="GB28181">GB28181</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-700 font-semibold mb-1">用户名</label>
+                        <input
+                          type="text"
+                          value={formFields.username || ''}
+                          onChange={(e) => setFormFields({ ...formFields, username: e.target.value })}
+                          placeholder="如: admin"
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs focus:outline-none focus:border-blue-500 font-mono bg-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-700 font-semibold mb-1">密码</label>
+                        <div className="relative flex items-center">
+                          <input
+                            type={showCameraPassword ? 'text' : 'password'}
+                            value={formFields.password || ''}
+                            onChange={(e) => setFormFields({ ...formFields, password: e.target.value })}
+                            placeholder="请输入摄像头登录密码"
+                            className="w-full pl-2.5 pr-8 py-1.5 border border-slate-300 rounded text-xs focus:outline-none focus:border-blue-500 font-mono bg-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowCameraPassword(prev => !prev)}
+                            className="absolute right-2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                            title={showCameraPassword ? '隐藏密码' : '显示密码'}
+                          >
+                            {showCameraPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="col-span-2">
+                        <label className="block text-slate-700 font-semibold mb-1">
+                          拉流串 <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={formFields.rtspUrl || ''}
+                          onChange={(e) => setFormFields({ ...formFields, rtspUrl: e.target.value })}
+                          placeholder="如: rtsp://admin:123456@192.168.205.110:554/h264/ch1/main/av_stream"
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs focus:outline-none focus:border-blue-500 font-mono bg-white"
+                        />
+                      </div>
+
+                      <div className="col-span-2">
+                        <label className="block text-slate-700 font-semibold mb-1">API 接口 URL (选填)</label>
+                        <input
+                          type="text"
+                          value={formFields.apiUrl || ''}
+                          onChange={(e) => setFormFields({ ...formFields, apiUrl: e.target.value })}
+                          placeholder="如: http://192.168.205.110:7571"
+                          className="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs focus:outline-none focus:border-blue-500 font-mono bg-white"
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
@@ -2715,17 +2924,17 @@ export function DeviceManagement() {
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => setIsMapPickerOpen(true)}
+                    onClick={openMapPicker}
                     className="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded text-[11px] font-bold transition-all shadow-md flex items-center gap-1.5 cursor-pointer ring-1 ring-cyan-400/50 hover:ring-cyan-300"
                   >
                     <MapPin className="w-3.5 h-3.5 text-cyan-200" />
-                    <span>🗺️ 点击地图添加/更新关联 (坐标)</span>
+                    <span>{activeTab === 'camera' ? '🗺️ 点击三维模型拾取/更新坐标' : '🗺️ 点击三维模型添加/更新关联 (坐标)'}</span>
                   </button>
 
                   {(formFields.positionX !== null && formFields.positionX !== undefined) && (
                     <span className="text-emerald-300 text-[11px] font-medium flex items-center gap-1.5 bg-emerald-950/80 px-2.5 py-1 rounded-md border border-emerald-700/60">
                       <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-                      <span>已关联定位坐标信息</span>
+                      <span>{activeTab === 'camera' ? '已设置定位坐标信息' : '已关联定位坐标信息'}</span>
                     </span>
                   )}
                 </div>
@@ -2780,7 +2989,8 @@ export function DeviceManagement() {
                   </div>
                 </div>
 
-                {/* 点击地图添加/返回后展示关联的作业面/工程项目与电子围栏信息 (纯信息展示) */}
+                {/* 点击地图添加/返回后展示关联的作业面/工程项目与电子围栏信息 (摄像头不显示此关联信息) */}
+                {activeTab !== 'camera' && (
                 <div className="pt-2 border-t border-cyan-900/60 grid grid-cols-2 gap-2 text-xs">
                   <div className="flex items-center gap-1.5 bg-slate-950/80 px-3 py-1.5 rounded-lg border border-slate-800">
                     <span className="text-slate-400 text-[11px] shrink-0">关联作业面/工程:</span>
@@ -2797,6 +3007,7 @@ export function DeviceManagement() {
                     </span>
                   </div>
                 </div>
+                )}
 
 
               </div>
@@ -2809,10 +3020,10 @@ export function DeviceManagement() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setIsMapPickerOpen(true)}
-                    className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded font-bold text-[11px] shrink-0 transition-colors shadow-2xs"
+                    onClick={openMapPicker}
+                    className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded font-bold text-[11px] shrink-0 transition-colors shadow-2xs cursor-pointer"
                   >
-                    立即在地图采集坐标
+                    立即在三维模型采集坐标
                   </button>
                 </div>
               )}
@@ -2876,7 +3087,8 @@ export function DeviceManagement() {
                 </div>
               </div>
 
-              {/* 造船工程项目与空间关联卡片 (支持多作业面/有限空间清单展示) */}
+              {/* 造船工程项目与空间关联卡片 (支持多作业面/有限空间清单展示，摄像头不显示) */}
+              {activeTab !== 'camera' && (
               <div className="p-3 bg-gradient-to-br from-slate-50 to-blue-50/30 rounded-lg border border-slate-200/90 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between pb-1.5 border-b border-slate-200/60">
                   <span className="font-bold text-slate-800 flex items-center gap-1.5">
@@ -3005,6 +3217,7 @@ export function DeviceManagement() {
                   </span>
                 </div>
               </div>
+              )}
 
               {/* 其他补充参数 */}
               <div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
@@ -3033,9 +3246,13 @@ export function DeviceManagement() {
 
                 {activeTab === 'camera' && (
                   <>
-                    <div className="flex justify-between border-b border-slate-100 pb-1.5"><span className="text-slate-500">模型类别：</span><span className="font-mono text-slate-800">{selectedDevice.modelCategory}</span></div>
-                    <div className="flex justify-between border-b border-slate-100 pb-1.5"><span className="text-slate-500">推流状态：</span><span className={`font-bold ${selectedDevice.isStreaming ? 'text-emerald-600' : 'text-slate-400'}`}>{selectedDevice.isStreaming ? '推流中' : '已停止'}</span></div>
-                    <div className="flex justify-between border-b border-slate-100 pb-1.5 col-span-2"><span className="text-slate-500">API接口：</span><span className="font-mono text-sky-700">{selectedDevice.apiUrl}</span></div>
+                    <div className="flex justify-between border-b border-slate-100 pb-1.5"><span className="text-slate-500">摄像头 IP：</span><span className="font-mono text-slate-800">{selectedDevice.ipAddress || '-'}{selectedDevice.port ? `:${selectedDevice.port}` : ''}</span></div>
+                    <div className="flex justify-between border-b border-slate-100 pb-1.5"><span className="text-slate-500">流协议：</span><span className="font-mono text-slate-800">{selectedDevice.streamProtocol || 'RTSP'}</span></div>
+                    <div className="flex justify-between border-b border-slate-100 pb-1.5"><span className="text-slate-500">用户名：</span><span className="font-mono text-slate-800">{selectedDevice.username || '-'}</span></div>
+                    <div className="flex justify-between border-b border-slate-100 pb-1.5"><span className="text-slate-500">密码：</span><span className="font-mono text-slate-800">{selectedDevice.password ? '••••••' : '-'}</span></div>
+                    <div className="flex justify-between border-b border-slate-100 pb-1.5 col-span-2 gap-2"><span className="text-slate-500 shrink-0">拉流串：</span><span className="font-mono text-sky-700 break-all text-right">{selectedDevice.rtspUrl || '-'}</span></div>
+                    <div className="flex justify-between border-b border-slate-100 pb-1.5 col-span-2"><span className="text-slate-500">API接口：</span><span className="font-mono text-sky-700">{selectedDevice.apiUrl || '-'}</span></div>
+                    <div className="flex justify-between border-b border-slate-100 pb-1.5 col-span-2"><span className="text-slate-500">物理三维坐标：</span><span className="font-mono text-cyan-700 font-bold">X: {selectedDevice.positionX ?? 350.2}, Y: {selectedDevice.positionY ?? 10.1}, Z: {selectedDevice.positionZ ?? -150.4}</span></div>
                   </>
                 )}
               </div>
@@ -3063,63 +3280,6 @@ export function DeviceManagement() {
                     关闭窗口
                   </button>
                 </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 7. 摄像头视频流预览 Preview 模态框 */}
-      {modalMode === 'preview' && selectedDevice && (
-        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-slate-950 rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden border border-slate-800 text-white animate-in fade-in zoom-in-95 duration-150">
-            <div className="px-5 py-3.5 bg-slate-900 border-b border-slate-800 flex justify-between items-center">
-              <div className="flex items-center gap-2">
-                <Tv className="w-4.5 h-4.5 text-sky-400 animate-pulse" />
-                <span className="font-bold text-sm">{selectedDevice.name} - 实时画质画面</span>
-                <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[10px] font-mono border border-emerald-500/30">
-                  1080P / 60fps
-                </span>
-              </div>
-              <button 
-                onClick={() => setModalMode(null)}
-                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-3">
-              <div className="relative aspect-video bg-black rounded-lg overflow-hidden border border-slate-800 flex items-center justify-center group">
-                <div className="absolute inset-0 bg-gradient-to-tr from-slate-900 via-sky-950 to-slate-900 flex flex-col items-center justify-center">
-                  <div className="w-full h-full opacity-30 bg-[radial-gradient(#38bdf8_1px,transparent_1px)] [background-size:16px_16px]"></div>
-                </div>
-
-                <div className="absolute top-1/4 left-1/3 w-36 h-36 border-2 border-emerald-400 rounded bg-emerald-500/10 flex flex-col justify-between p-1">
-                  <span className="text-[10px] bg-emerald-600 text-white font-mono px-1 rounded self-start">
-                    {selectedDevice.name.includes('香烟') ? '吸烟检测 98%' : selectedDevice.name.includes('安全帽') ? '安全帽佩戴 OK' : '目标AI追踪中'}
-                  </span>
-                  <span className="text-[9px] text-emerald-300 font-mono self-end">ID: 8092</span>
-                </div>
-
-                <div className="absolute top-3 left-3 bg-black/60 px-2.5 py-1 rounded text-[11px] font-mono text-slate-300 flex items-center gap-2 backdrop-blur-xs">
-                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
-                  <span>REC | {new Date().toISOString().replace('T', ' ').substring(0, 19)}</span>
-                </div>
-
-                <div className="absolute bottom-3 left-3 bg-black/60 px-2.5 py-1 rounded text-[11px] font-mono text-slate-300 backdrop-blur-xs">
-                  {selectedDevice.apiUrl}
-                </div>
-              </div>
-
-              <div className="flex justify-between items-center text-xs text-slate-400 font-mono pt-1">
-                <span>RTSP: {selectedDevice.rtspUrl || 'rtsp://192.168.205.110:554/live/stream'}</span>
-                <button
-                  onClick={() => setModalMode(null)}
-                  className="px-4 py-1.5 bg-sky-600 hover:bg-sky-500 text-white font-sans rounded text-xs transition-colors cursor-pointer"
-                >
-                  退出预览
-                </button>
               </div>
             </div>
           </div>
@@ -3158,334 +3318,295 @@ export function DeviceManagement() {
         </div>
       )}
 
-      {/* 9. 可视化定位设备安装位置地图拾取器 Modal (调整为全屏 100vw * 100vh) */}
-      {isMapPickerOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col w-screen h-screen overflow-hidden animate-in fade-in duration-200">
-          <div className="bg-slate-950 w-full h-full flex flex-col overflow-hidden">
+      {/* 9. 同步驾驶舱三维模型的可视化设备坐标拾取器 Modal (全屏 100vw * 100vh) */}
+      {isMapPickerOpen && (() => {
+        const pickerFloors = getShipFloorsForProject(pickerProjectId);
+        const pickerProjectObj = MOCK_PROJECTS.find((p) => p.id === pickerProjectId) || MOCK_PROJECTS[0];
+        const cameraPresets = pickerViewScope === 'yard'
+          ? ([
+              { id: 'overview', label: '全景鸟瞰' },
+              { id: 'slipway', label: '船台重吊' },
+              { id: 'pier', label: '舾装码头' },
+              { id: 'top', label: '正顶俯视' },
+            ] as { id: YardCameraPreset; label: string }[])
+          : ([
+              { id: 'overview', label: '标准轴测' },
+              { id: 'side', label: '左舷平视' },
+              { id: 'top', label: '俯视甲板' },
+              { id: 'stern', label: '机舱艉部' },
+            ] as { id: YardCameraPreset; label: string }[]);
+
+        return (
+        <div className="fixed inset-0 z-50 bg-[#020b18] flex flex-col w-screen h-screen overflow-hidden animate-in fade-in duration-200">
+          <div className="bg-[#020b18] w-full h-full flex flex-col overflow-hidden">
             {/* 顶栏 Header */}
-            <div className="px-6 py-3.5 bg-slate-900 border-b border-cyan-900/80 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-cyan-500/10 border border-cyan-500/40 rounded-xl text-cyan-400">
-                  <Crosshair className="w-5 h-5 animate-spin" style={{ animationDuration: '10s' }} />
+            <div className="px-6 py-3 bg-[#04142b] border-b border-cyan-900/80 flex items-center justify-between shrink-0 gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2 bg-cyan-500/10 border border-cyan-500/40 rounded-xl text-cyan-400 shrink-0">
+                  <Crosshair className="w-5 h-5" />
                 </div>
-                <div>
-                  <h3 className="text-white font-bold text-base flex items-center gap-2.5">
-                    可视化设备坐标拾取器
+                <div className="min-w-0">
+                  <h3 className="text-white font-bold text-base flex items-center gap-2.5 flex-wrap">
+                    <span>驾驶舱同步三维模型坐标拾取器</span>
                     <span className="text-xs font-mono px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-semibold">
-                      {formFields.associationType === 'global' ? '全厂场景 / 船厂地图' : '造船项目 / 船型模型'}
+                      {pickerViewScope === 'yard' ? '全厂3D全景模型' : `造船项目3D模型 · ${pickerProjectObj.name}`}
                     </span>
                   </h3>
-                  <p className="text-slate-400 text-xs mt-0.5">在 {formFields.associationType === 'global' ? '东南造船厂厂区地图' : `[${formFields.project || '造船项目'}] 3D/2D 船型视角`} 任意位置点击即可拾取 X, Y, Z 三维坐标</p>
+                  <p className="text-slate-400 text-xs mt-0.5 truncate">
+                    左键旋转视角、右键平移、滚轮缩放；在三维船厂或船体分层模型任意位置左键单击，即可精确拾取 X / Y / Z 空间坐标并返回表单
+                  </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={confirmMapPicker}
+                  disabled={!tempPickCoords}
+                  className={`px-5 py-2 font-bold rounded-lg text-xs transition-all flex items-center gap-1.5 ${
+                    tempPickCoords
+                      ? 'bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer shadow-lg shadow-cyan-600/30'
+                      : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>确认采用当前三维坐标</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setIsMapPickerOpen(false)}
-                  className="px-5 py-2 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-lg text-xs cursor-pointer shadow-lg shadow-cyan-600/30 transition-all flex items-center gap-1.5"
+                  className="text-slate-400 hover:text-white p-2 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+                  title="关闭并取消"
                 >
-                  <MapPin className="w-4 h-4" />
-                  <span>确认采用当前地图坐标</span>
-                </button>
-                <button
-                  onClick={() => setIsMapPickerOpen(false)}
-                  className="text-slate-400 hover:text-white p-2 rounded-lg hover:bg-slate-800 transition-colors"
-                >
-                  <X className="w-6 h-6" />
+                  <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
 
-            {/* 拾取控制及信息栏 */}
-            <div className="px-6 py-2.5 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4 text-xs shrink-0">
-              <div className="flex items-center flex-wrap gap-4">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-slate-400">关联场景模式:</span>
-                  <span className={`font-bold px-2.5 py-1 rounded border ${formFields.associationType === 'global' ? 'bg-purple-950 text-purple-300 border-purple-800' : 'bg-cyan-950 text-cyan-300 border-cyan-800'}`}>
-                    {formFields.associationType === 'global' ? '🏢 全厂场景 (厂区平面图)' : '🚢 造船工程项目 (船型3D/2D模型)'}
-                  </span>
+            {/* 同步驾驶舱三维控制与实时坐标栏 */}
+            <div className="px-6 py-2.5 bg-[#061833] border-b border-[#1f4a7c]/70 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
+              <div className="flex items-center flex-wrap gap-2.5">
+                {/* 场景切换：全厂全景 vs 单船模型 */}
+                <div className="inline-flex items-center bg-[#031024] p-0.5 rounded-lg border border-[#1f4a7c]/80">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickerViewScope('yard');
+                      setPickerCameraPreset('overview');
+                      setPickerPresetVersion((v) => v + 1);
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
+                      pickerViewScope === 'yard'
+                        ? 'bg-cyan-600 text-white shadow-xs'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>全厂3D全景</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickerViewScope('project');
+                      setPickerCameraPreset('overview');
+                      setPickerPresetVersion((v) => v + 1);
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
+                      pickerViewScope === 'project'
+                        ? 'bg-cyan-600 text-white shadow-xs'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Ship className="w-3.5 h-3.5" />
+                    <span>造船项目3D模型</span>
+                  </button>
                 </div>
-                {formFields.associationType === 'global' ? (
+
+                {/* 单船模型项目、分层与楼层联动选择器 */}
+                {pickerViewScope === 'project' && (
                   <>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-slate-400">关联作业面:</span>
-                      <span className="font-bold text-purple-300 bg-slate-950 px-2.5 py-1 rounded border border-purple-900">
-                        {formFields.workfaceName || YARD_WORKFACE_OPTIONS[0].name}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-slate-400">联动电子围栏:</span>
-                      <span className="font-mono font-bold text-emerald-400 bg-slate-950 px-2.5 py-1 rounded border border-emerald-900">
-                        🛡️ {formFields.electricFence || 'EF-SEC-01'}
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-slate-400">绑定造船工程:</span>
-                      <span className="font-bold text-sky-300 bg-slate-950 px-2.5 py-1 rounded border border-slate-800">
-                        {formFields.project || '517-9号 13000TEU集装箱船'}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-slate-400">BIM分层:</span>
-                      <span className="font-bold text-amber-300 bg-slate-950 px-2.5 py-1 rounded border border-slate-800">
-                        {formFields.modelLevelName || '甲板层'}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-slate-400">联动电子围栏:</span>
-                      <span className="font-mono font-bold text-emerald-400 bg-slate-950 px-2.5 py-1 rounded border border-emerald-900">
-                        🛡️ {formFields.electricFence || 'EF-LNG-CS01'}
-                      </span>
-                    </div>
+                    <select
+                      value={pickerProjectId}
+                      onChange={(e) => {
+                        setPickerProjectId(e.target.value);
+                        setPickerFloor('all');
+                        setPickerCameraPreset('overview');
+                        setPickerPresetVersion((v) => v + 1);
+                      }}
+                      className="px-2.5 py-1 bg-[#031024] border border-[#1f4a7c] rounded-lg text-cyan-200 text-xs font-medium focus:outline-none focus:border-cyan-400 cursor-pointer"
+                    >
+                      {MOCK_PROJECTS.map((prj) => (
+                        <option key={prj.id} value={prj.id}>
+                          {prj.name}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={pickerModelLevel}
+                      onChange={(e) => {
+                        setPickerModelLevel(e.target.value as ShipModelLevel);
+                        setPickerFloor('all');
+                      }}
+                      className="px-2.5 py-1 bg-[#031024] border border-[#1f4a7c] rounded-lg text-amber-300 text-xs font-medium focus:outline-none focus:border-cyan-400 cursor-pointer"
+                    >
+                      {SHIP_MODEL_LEVELS.map((lvl) => (
+                        <option key={lvl.id} value={lvl.id}>
+                          分层: {lvl.shortName}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={pickerFloor === 'all' ? 'all' : String(pickerFloor)}
+                      onChange={(e) =>
+                        setPickerFloor(e.target.value === 'all' ? 'all' : Number(e.target.value))
+                      }
+                      className="px-2.5 py-1 bg-[#031024] border border-[#1f4a7c] rounded-lg text-emerald-300 text-xs font-medium focus:outline-none focus:border-cyan-400 cursor-pointer"
+                    >
+                      <option value="all">全部楼层</option>
+                      {pickerFloors.map((f) => (
+                        <option key={f.floor} value={String(f.floor)}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
                   </>
                 )}
+
+                {/* 视角预设 */}
+                <div className="inline-flex items-center gap-1 bg-[#031024] px-1.5 py-0.5 rounded-lg border border-[#1f4a7c]/80">
+                  {cameraPresets.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setPickerCameraPreset(preset.id);
+                        setPickerPresetVersion((v) => v + 1);
+                      }}
+                      className={`px-2 py-1 rounded text-[11px] font-medium cursor-pointer transition-colors ${
+                        pickerCameraPreset === preset.id
+                          ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/60'
+                          : 'text-slate-300 hover:text-white hover:bg-white/5 border border-transparent'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickerCameraPreset('overview');
+                      setPickerPresetVersion((v) => v + 1);
+                    }}
+                    className="px-2 py-1 rounded text-[11px] text-slate-300 hover:text-cyan-200 hover:bg-white/5 cursor-pointer flex items-center gap-1"
+                    title="重置默认三维视角"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>重置</span>
+                  </button>
+                </div>
+
+                {/* 辅助图层开关 */}
+                <button
+                  type="button"
+                  onClick={() => setPickerShowFenceLayer((v) => !v)}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer flex items-center gap-1 transition-colors ${
+                    pickerShowFenceLayer
+                      ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300'
+                      : 'bg-[#031024] border-[#1f4a7c]/80 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  <span>电子围栏</span>
+                </button>
+
+                {pickerViewScope === 'yard' && (
+                  <button
+                    type="button"
+                    onClick={() => setPickerShowLabels((v) => !v)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer flex items-center gap-1 transition-colors ${
+                      pickerShowLabels
+                        ? 'bg-cyan-500/15 border-cyan-500/60 text-cyan-300'
+                        : 'bg-[#031024] border-[#1f4a7c]/80 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    <span>场景标注</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setQualityMode(qualityMode === 'low' ? 'standard' : 'low')}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer flex items-center gap-1 transition-colors ${
+                    qualityMode === 'low'
+                      ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300'
+                      : 'bg-[#031024] border-[#1f4a7c]/80 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {qualityMode === 'low' ? <Zap className="w-3.5 h-3.5" /> : <Gauge className="w-3.5 h-3.5" />}
+                  <span>{qualityMode === 'low' ? '低配流畅' : '标准画质'}</span>
+                </button>
               </div>
 
-              <div className="flex items-center gap-3 font-mono text-cyan-300 bg-slate-950 px-4 py-1.5 rounded-lg border border-cyan-900/80 shadow-inner">
-                <span className="text-slate-400 font-sans">抓取坐标:</span>
-                <span>X: <strong className="text-white text-sm">{formFields.positionX ?? 407.49}</strong></span>
-                <span>Y: <strong className="text-white text-sm">{formFields.positionY ?? 0.02}</strong></span>
-                <span>Z: <strong className="text-white text-sm">{formFields.positionZ ?? -296.85}</strong></span>
+              {/* 实时抓取坐标显示 */}
+              <div className="flex items-center gap-3 font-mono text-cyan-300 bg-[#031024] px-3.5 py-1.5 rounded-lg border border-cyan-700/70">
+                <span className="text-slate-400 font-sans">已拾取三维坐标:</span>
+                {tempPickCoords ? (
+                  <>
+                    <span>X: <strong className="text-white text-sm">{tempPickCoords.x}</strong></span>
+                    <span>Y: <strong className="text-white text-sm">{tempPickCoords.y}</strong></span>
+                    <span>Z: <strong className="text-white text-sm">{tempPickCoords.z}</strong></span>
+                  </>
+                ) : (
+                  <span className="text-amber-300 font-sans">请在下方三维模型上点击拾取</span>
+                )}
               </div>
             </div>
 
-            {/* 地图/模型 交互绘图视窗 */}
-            <div 
-              className="relative flex-1 bg-slate-950 overflow-hidden cursor-crosshair group flex items-center justify-center select-none"
-              onClick={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                const clickX = ((e.clientX - rect.left) - rect.width / 2) * 1.5;
-                const clickZ = ((e.clientY - rect.top) - rect.height / 2) * 1.5;
-                setFormFields({
-                  ...formFields,
-                  positionX: Number(clickX.toFixed(2)),
-                  positionY: Number((formFields.positionY || 0.02).toFixed(2)),
-                  positionZ: Number(clickZ.toFixed(2))
-                });
-              }}
-            >
-              {/* 3D 精细物理网格背景 */}
-              <div className="absolute inset-0 bg-[linear-gradient(to_right,#0f172a_1px,transparent_1px),linear-gradient(to_bottom,#0f172a_1px,transparent_1px)] bg-[size:32px_32px] opacity-60"></div>
-              <div className="absolute inset-0 bg-[linear-gradient(to_right,#1e293b_1px,transparent_1px),linear-gradient(to_bottom,#1e293b_1px,transparent_1px)] bg-[size:160px_160px] opacity-40"></div>
+            {/* 驾驶舱同源 Three.js 3D 交互拾取视窗 */}
+            <div className="relative flex-1 bg-[#0b1a2e] overflow-hidden select-none">
+              <Shipyard3DScene
+                viewScope={pickerViewScope}
+                projectId={pickerProjectId}
+                selectedModelLevel={pickerModelLevel}
+                selectedFloor={pickerFloor}
+                isPanelsVisible={false}
+                cameraPreset={pickerCameraPreset}
+                presetVersion={pickerPresetVersion}
+                autoRotate={false}
+                simulateTide={false}
+                showLabels={pickerShowLabels}
+                showPersonnelLayer={false}
+                showDeviceLayer={false}
+                showFenceLayer={pickerShowFenceLayer}
+                showShipDistributionLayer={false}
+                pickMode={true}
+                pickedPoint3d={tempPickCoords}
+                pickedLabel={formFields.name || (activeTab === 'camera' ? '摄像头点位' : '设备安装点位')}
+                onPickPosition3d={(pos) => setTempPickCoords(pos)}
+                qualityMode={qualityMode}
+              />
 
-              {/* 极坐标中心轴 */}
-              <div className="absolute inset-x-0 top-1/2 h-0.5 bg-cyan-500/20 pointer-events-none"></div>
-              <div className="absolute inset-y-0 left-1/2 w-0.5 bg-cyan-500/20 pointer-events-none"></div>
-
-              {/* ---------------- 场景 1: 全厂场景 - 船厂全景地图背景 ---------------- */}
-              {formFields.associationType === 'global' ? (
-                <div className="absolute inset-10 border border-emerald-500/30 rounded-3xl pointer-events-none overflow-hidden bg-slate-900/40 backdrop-blur-3xs flex flex-col justify-between p-6">
-                  {/* 厂区顶栏标识 */}
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2 bg-slate-900/90 border border-emerald-500/40 px-3 py-1.5 rounded-lg text-emerald-400 font-bold">
-                      <Building2 className="w-4 h-4" />
-                      <span>东南造船厂 - 厂区全景平面图 (全厂公共区域)</span>
-                    </div>
-                    <div className="text-[11px] font-mono text-slate-400 bg-slate-950/80 px-2.5 py-1 rounded border border-slate-800">
-                      比例尺 1:5000 | 覆盖面积 1,200,000 m²
-                    </div>
-                  </div>
-
-                  {/* 船厂各功能区矢量插图背景 */}
-                  <div className="relative flex-1 my-4 grid grid-cols-12 grid-rows-6 gap-3 opacity-80">
-                    {/* 海域 & 舾装码头 (左侧) */}
-                    <div className="col-span-3 row-span-6 bg-cyan-950/40 border border-cyan-800/60 rounded-xl p-3 flex flex-col justify-between relative overflow-hidden">
-                      <div className="absolute -right-10 top-1/2 -translate-y-1/2 text-cyan-900/30 font-black text-6xl rotate-90 select-none">
-                        OUT FITTING BERTH
-                      </div>
-                      <div>
-                        <div className="text-cyan-300 font-bold text-xs flex items-center gap-1">
-                          <Ship className="w-4 h-4 text-cyan-400" />
-                          <span>1#~4# 舾装码头 (海域)</span>
-                        </div>
-                        <p className="text-[10px] text-slate-400 mt-1">深水停泊区 | 浮吊作业点</p>
-                      </div>
-                      <div className="space-y-1.5 text-[10px] text-cyan-200/80 font-mono">
-                        <div className="p-1.5 bg-cyan-900/30 rounded border border-cyan-700/40">⚓ 1号泊位 (13000TEU靠泊中)</div>
-                        <div className="p-1.5 bg-cyan-900/30 rounded border border-cyan-700/40">⚓ 2号泊位 (散货船舾装中)</div>
-                        <div className="p-1.5 bg-cyan-900/30 rounded border border-cyan-700/40">⚓ 3号/4号 备用码头</div>
-                      </div>
-                    </div>
-
-                    {/* 船坞区 (中部) */}
-                    <div className="col-span-5 row-span-4 bg-slate-800/50 border border-slate-700 rounded-xl p-3 flex flex-col justify-between">
-                      <div className="flex items-center justify-between">
-                        <span className="text-amber-300 font-bold text-xs flex items-center gap-1">
-                          <Compass className="w-4 h-4 text-amber-400" />
-                          1号/2号 船坞总装区 (Dry Dock)
-                        </span>
-                        <span className="text-[10px] text-amber-400 bg-amber-950/60 px-1.5 py-0.5 rounded border border-amber-800">
-                          600t 龙门吊轨道覆盖
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 my-2">
-                        <div className="h-20 bg-slate-900/90 rounded border border-dashed border-amber-500/40 p-2 flex flex-col justify-between">
-                          <span className="text-[10px] text-amber-200 font-mono font-bold">1号大船坞 (30万吨)</span>
-                          <span className="text-[9px] text-slate-500">搭载合拢主战场</span>
-                        </div>
-                        <div className="h-20 bg-slate-900/90 rounded border border-dashed border-amber-500/40 p-2 flex flex-col justify-between">
-                          <span className="text-[10px] text-amber-200 font-mono font-bold">2号中船坞 (15万吨)</span>
-                          <span className="text-[9px] text-slate-500">半潜浮箱阶段</span>
-                        </div>
-                      </div>
-                      <span className="text-[10px] text-slate-400">包含主基站BS-001/002基站分布区</span>
-                    </div>
-
-                    {/* 加工及涂装车间 (右侧) */}
-                    <div className="col-span-4 row-span-6 bg-slate-850/60 border border-slate-700/80 rounded-xl p-3 flex flex-col justify-between">
-                      <div>
-                        <div className="text-indigo-300 font-bold text-xs flex items-center gap-1">
-                          <Building2 className="w-4 h-4 text-indigo-400" />
-                          制造加工与涂装车间群
-                        </div>
-                        <p className="text-[10px] text-slate-400 mt-1">钢材下料 / 小组立 / 喷砂涂装区</p>
-                      </div>
-
-                      <div className="space-y-1.5 text-[10px] text-slate-300">
-                        <div className="p-2 bg-slate-900/80 rounded border border-slate-700">🏭 钢材切割加工车间 (1号楼)</div>
-                        <div className="p-2 bg-slate-900/80 rounded border border-slate-700">🎨 封闭式喷砂涂装车间 (2号楼)</div>
-                        <div className="p-2 bg-slate-900/80 rounded border border-slate-700">📦 舾装件及管件仓库 (3号楼)</div>
-                        <div className="p-2 bg-slate-900/80 rounded border border-slate-700">🏢 厂区综合行政办公楼</div>
-                      </div>
-                      <div className="text-[10px] text-slate-500 font-mono">厂区北门入口 / 围栏隔离网</div>
-                    </div>
-
-                    {/* 厂区道路网 (下方) */}
-                    <div className="col-span-5 row-span-2 bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between">
-                      <div className="space-y-0.5">
-                        <span className="text-slate-300 font-bold text-xs">厂区交通主干道 & 运输轨道</span>
-                        <p className="text-[10px] text-slate-500">平板运输车 / 模块车通行主通道</p>
-                      </div>
-                      <span className="text-xs font-mono text-emerald-400 font-bold">R-ROAD-01</span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-800 pt-2">
-                    <span className="flex items-center gap-1 text-emerald-400">
-                      <MapPin className="w-3.5 h-3.5" />
-                      全厂场景模式：点击厂区图任意位置定位设备
-                    </span>
-                    <span className="font-mono text-slate-500">东南造船厂 3D 智慧物联网基座</span>
-                  </div>
-                </div>
-              ) : (
-                /* ---------------- 场景 2: 造船工程项目 - 船型结构 3D/2D CAD 模型图背景 ---------------- */
-                <div className="absolute inset-10 border border-cyan-500/30 rounded-3xl pointer-events-none overflow-hidden bg-slate-900/40 backdrop-blur-3xs flex flex-col justify-between p-6">
-                  {/* 船舶项目顶栏标识 */}
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2 bg-slate-900/90 border border-cyan-500/40 px-3 py-1.5 rounded-lg text-cyan-300 font-bold">
-                      <Ship className="w-4 h-4 text-cyan-400" />
-                      <span>{formFields.project || '517-9号 13000TEU集装箱船'} - 3D CAD 数字孪生船型模型</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-mono text-amber-300 bg-amber-950/80 px-2.5 py-1 rounded border border-amber-800 font-bold">
-                        当前分层: {formFields.modelLevelName || '甲板层'}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* 船体矢量 Blueprint 结构背景 */}
-                  <div className="relative flex-1 my-4 flex items-center justify-center">
-                    {/* 船外形线 (Bulbous Bow -> Stern) */}
-                    <div className="w-full h-48 border-2 border-cyan-400/50 rounded-[120px_20px_20px_100px] bg-cyan-950/20 backdrop-blur-2xs relative p-4 flex flex-col justify-between overflow-hidden shadow-[0_0_50px_rgba(6,182,212,0.15)]">
-                      {/* 船头 (Bow) */}
-                      <div className="absolute left-3 top-1/2 -translate-y-1/2 text-cyan-400 font-bold text-xs font-mono rotate-90">
-                        ◀ 球鼻艏 (BOW) #240
-                      </div>
-
-                      {/* 船尾 (Stern) */}
-                      <div className="absolute right-3 top-1/2 -translate-y-1/2 text-cyan-400 font-bold text-xs font-mono -rotate-90">
-                        船艉 (STERN) #0 ▶
-                      </div>
-
-                      {/* 肋骨编号网格线 */}
-                      <div className="absolute inset-x-12 inset-y-0 flex justify-between opacity-30 pointer-events-none">
-                        {Array.from({ length: 12 }, (_, i) => (
-                          <div key={i} className="h-full border-r border-dashed border-cyan-400 flex flex-col justify-between text-[8px] font-mono text-cyan-300 pl-0.5 pt-1">
-                            <span>#{220 - i * 20}</span>
-                            <span>FR-{i + 1}</span>
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* 货舱及舱室划分 */}
-                      <div className="relative z-10 grid grid-cols-6 gap-2 my-auto px-10">
-                        <div className="h-24 bg-slate-900/80 rounded border border-cyan-500/30 p-2 flex flex-col justify-between text-center">
-                          <span className="text-[10px] font-bold text-cyan-300">1# 货舱区</span>
-                          <span className="text-[9px] text-slate-500">HOLD 01</span>
-                        </div>
-                        <div className="h-24 bg-slate-900/80 rounded border border-cyan-500/30 p-2 flex flex-col justify-between text-center">
-                          <span className="text-[10px] font-bold text-cyan-300">2# 货舱区</span>
-                          <span className="text-[9px] text-slate-500">HOLD 02</span>
-                        </div>
-                        <div className="h-24 bg-slate-900/80 rounded border border-cyan-500/30 p-2 flex flex-col justify-between text-center">
-                          <span className="text-[10px] font-bold text-cyan-300">3# 货舱区</span>
-                          <span className="text-[9px] text-slate-500">HOLD 03</span>
-                        </div>
-                        <div className="h-24 bg-amber-950/40 rounded border border-amber-500/50 p-2 flex flex-col justify-between text-center">
-                          <span className="text-[10px] font-bold text-amber-300">驾驶楼/上层建筑</span>
-                          <span className="text-[9px] text-amber-200/80">BRIDGE DECK</span>
-                        </div>
-                        <div className="h-24 bg-slate-900/80 rounded border border-cyan-500/30 p-2 flex flex-col justify-between text-center">
-                          <span className="text-[10px] font-bold text-cyan-300">4# 货舱区</span>
-                          <span className="text-[9px] text-slate-500">HOLD 04</span>
-                        </div>
-                        <div className="h-24 bg-slate-900/80 rounded border border-cyan-500/30 p-2 flex flex-col justify-between text-center">
-                          <span className="text-[10px] font-bold text-rose-300">机舱 (ENGINE)</span>
-                          <span className="text-[9px] text-rose-400">ME-01</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-800 pt-2">
-                    <span className="flex items-center gap-1 text-cyan-400">
-                      <MapPin className="w-3.5 h-3.5" />
-                      船模型视角：点击船体区域拾取分层具体安装坐标
-                    </span>
-                    <span className="font-mono text-slate-500">LOA: 335m | Beam: 51m | Depth: 30m</span>
-                  </div>
-                </div>
-              )}
-
-              {/* 点击高亮指针标记 */}
-              <div 
-                className="absolute z-30 transition-all duration-150 transform -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-                style={{
-                  left: `calc(50% + ${(formFields.positionX ?? 407.49) / 1.5}px)`,
-                  top: `calc(50% + ${(formFields.positionZ ?? -296.85) / 1.5}px)`
-                }}
-              >
-                <div className="relative flex flex-col items-center">
-                  <div className="w-10 h-10 rounded-full bg-cyan-500/30 border-2 border-cyan-400 animate-ping absolute -inset-1"></div>
-                  <div className="w-8 h-8 rounded-full bg-cyan-500 border-2 border-white flex items-center justify-center shadow-[0_0_20px_#06b6d4]">
-                    <MapPin className="w-4 h-4 text-white" />
-                  </div>
-                  <div className="mt-1.5 bg-slate-900/95 text-cyan-300 border border-cyan-500/70 text-xs font-mono font-bold px-3 py-1.5 rounded-lg shadow-2xl whitespace-nowrap flex flex-col items-center gap-0.5">
-                    <div>X: {formFields.positionX ?? 407.49}, Y: {formFields.positionY ?? 0.02}, Z: {formFields.positionZ ?? -296.85}</div>
-                    <div className="text-[10px] text-amber-300 font-sans font-medium flex items-center gap-1.5">
-                      <span>{formFields.associationType === 'global' ? `🏢 ${formFields.workfaceName || '全厂通用作业面'}` : `🚢 ${formFields.project || '造船工程项目'}`}</span>
-                      <span className="text-slate-500">|</span>
-                      <span className="text-emerald-400 font-mono">🛡️ {formFields.electricFence || (formFields.associationType === 'global' ? 'EF-SEC-01' : 'EF-PRJ-01')}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="absolute bottom-4 left-6 bg-slate-900/90 px-4 py-2 rounded-xl border border-slate-800 text-xs text-slate-300 font-mono shadow-xl pointer-events-none flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                <span>💡 提示：点击上图任意位置可精准抓取设备安装坐标 (X, Y, Z)</span>
+              {/* 左下角操作指引 */}
+              <div className="absolute bottom-4 left-6 z-20 bg-[#041731]/92 px-4 py-2 rounded-xl border border-[#1f4a7c] text-xs text-slate-200 font-mono shadow-xl pointer-events-none flex items-center gap-2">
+                <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span>左键单击船厂设施或船体分层表面精准拾取 (X, Y, Z) 坐标 · 拖拽旋转/右键平移/滚轮缩放</span>
               </div>
             </div>
 
             {/* 底部确认栏 */}
-            <div className="px-6 py-3 bg-slate-900 border-t border-slate-800 flex justify-between items-center shrink-0 text-xs">
+            <div className="px-6 py-3 bg-[#04142b] border-t border-slate-800 flex justify-between items-center shrink-0 text-xs">
               <span className="text-slate-400">
-                当前准备更新三维定位坐标: <strong className="text-cyan-300 font-mono">X={formFields.positionX ?? 407.49}, Y={formFields.positionY ?? 0.02}, Z={formFields.positionZ ?? -296.85}</strong>
+                当前待返回三维定位坐标:{' '}
+                {tempPickCoords ? (
+                  <strong className="text-cyan-300 font-mono">
+                    X={tempPickCoords.x}, Y={tempPickCoords.y}, Z={tempPickCoords.z}
+                  </strong>
+                ) : (
+                  <strong className="text-amber-300">尚未在三维模型中选点</strong>
+                )}
               </span>
               <div className="flex gap-3">
                 <button
@@ -3497,192 +3618,184 @@ export function DeviceManagement() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setIsMapPickerOpen(false)}
-                  className="px-6 py-2 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-lg text-xs cursor-pointer shadow-lg shadow-cyan-600/30 transition-all"
+                  onClick={confirmMapPicker}
+                  disabled={!tempPickCoords}
+                  className={`px-6 py-2 font-bold rounded-lg text-xs transition-all ${
+                    tempPickCoords
+                      ? 'bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer shadow-lg shadow-cyan-600/30'
+                      : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
+                  }`}
                 >
-                  确认保存当前地图坐标
+                  确认保存并返回坐标
                 </button>
               </div>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
-      {/* 10. 查看操作切换到地图界面 & 弹窗显示设备详细信息 */}
-      {mapViewDevice && (
-        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-slate-900 rounded-2xl shadow-2xl w-full max-w-5xl border border-sky-500/30 overflow-hidden flex flex-col h-[85vh]">
+      {/* 10. 查看操作切换到三维地图界面 & 弹窗显示设备详细信息 */}
+      {mapViewDevice && (() => {
+        const isMapViewCamera = activeTab === 'camera' || 'rtspUrl' in mapViewDevice;
+        const viewScopeMode: 'yard' | 'project' =
+          isMapViewCamera || mapViewDevice.associationType === 'global' || mapViewDevice.project === '全厂通用设备'
+            ? 'yard'
+            : 'project';
+        const viewProjectId =
+          mapViewDevice.projectId ||
+          MOCK_PROJECTS.find((p) => p.name === mapViewDevice.project)?.id ||
+          MOCK_PROJECTS[0].id;
+        const viewPointCoords =
+          mapViewDevice.positionX !== undefined && mapViewDevice.positionX !== null
+            ? {
+                x: Number(mapViewDevice.positionX),
+                y: Number(mapViewDevice.positionY ?? 0),
+                z: Number(mapViewDevice.positionZ ?? 0),
+              }
+            : null;
+        const viewPresets = viewScopeMode === 'yard'
+          ? ([
+              { id: 'overview', label: '全景' },
+              { id: 'slipway', label: '船台' },
+              { id: 'pier', label: '码头' },
+              { id: 'top', label: '俯视' },
+            ] as { id: YardCameraPreset; label: string }[])
+          : ([
+              { id: 'overview', label: '轴测' },
+              { id: 'side', label: '左舷' },
+              { id: 'top', label: '俯视' },
+              { id: 'stern', label: '艉部' },
+            ] as { id: YardCameraPreset; label: string }[]);
+
+        return (
+        <div className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="bg-slate-900 rounded-2xl shadow-2xl w-full max-w-6xl border border-sky-500/30 overflow-hidden flex flex-col h-[86vh]">
             {/* 地图驾驶舱顶部 Header */}
             <div className="px-6 py-3.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-blue-500/10 border border-blue-500/30 rounded-xl text-blue-400">
-                  <MapPin className="w-5 h-5 text-sky-400 animate-bounce" />
+                  <MapPin className="w-5 h-5 text-sky-400" />
                 </div>
                 <div>
                   <h3 className="text-white font-bold text-sm flex items-center gap-2">
-                    {mapViewDevice.name} — 地图物理关联视角
+                    {mapViewDevice.name} — {isMapViewCamera ? '摄像头三维点位与流配置详情' : '驾驶舱三维空间定位视角'}
                     <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[10px] font-mono border border-emerald-500/30">
-                      {mapViewDevice.status || '在线工作'}
+                      {isMapViewCamera ? (mapViewDevice.streamProtocol || 'RTSP') : (mapViewDevice.status || '在线工作')}
                     </span>
                   </h3>
-                  <p className="text-slate-400 text-xs">实时切换至地图界面，展示设备空间绝对坐标及绑定场景</p>
+                  <p className="text-slate-400 text-xs">
+                    {isMapViewCamera ? '同步驾驶舱三维模型展示摄像头安装点位及视频流接入参数' : '同步驾驶舱三维模型实时展示设备空间坐标及关联工程场景'}
+                  </p>
                 </div>
               </div>
 
               <button
+                type="button"
                 onClick={() => setMapViewDevice(null)}
-                className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition-colors"
+                className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* 主界面：双栏，左侧全景地图视角，右侧详细参数弹窗卡片 */}
+            {/* 主界面：双栏，左侧驾驶舱同源 3D 视角，右侧详细参数弹窗卡片 */}
             <div className="flex-1 flex overflow-hidden">
-              {/* 左侧：可视化 3D/2D 地图窗口 (与编辑/新增点位采集地图视角完全同步) */}
-              <div className="flex-1 relative bg-slate-950 border-r border-slate-800 overflow-hidden flex items-center justify-center select-none">
-                {/* 3D 网格透视底纹 */}
-                <div className="absolute inset-0 bg-[radial-gradient(#0284c7_1px,transparent_1px)] [background-size:20px_20px] opacity-20"></div>
-
-                {/* 视角与场景类型标识卡片 */}
-                <div className="absolute top-4 left-4 z-20 flex items-center gap-2">
-                  <div className="bg-slate-900/90 backdrop-blur-md px-3.5 py-1.5 rounded-xl border border-sky-500/40 text-xs font-mono text-cyan-300 shadow-xl flex items-center gap-2 flex-wrap">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-                    <span>🌐 模式: <strong className="text-white">{mapViewDevice.associationType === 'global' ? '全厂通用场景' : '造船项目场景'}</strong></span>
-                    <span className="text-slate-600">|</span>
-                    {mapViewDevice.associationType === 'global' ? (
+              {/* 左侧：驾驶舱同源 Three.js 3D 交互窗口 */}
+              <div className="flex-1 relative bg-[#0b1a2e] border-r border-slate-800 overflow-hidden select-none">
+                {/* 顶部悬浮场景信息与视角切换条 */}
+                <div className="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+                  <div className="pointer-events-auto bg-[#041731]/92 px-3 py-1.5 rounded-xl border border-sky-500/40 text-xs font-mono text-cyan-300 shadow-xl flex items-center gap-2 flex-wrap">
+                    {isMapViewCamera ? (
                       <>
-                        <span>作业面: <strong className="text-purple-300">{mapViewDevice.workfaceName || '全厂通用作业面'}</strong></span>
+                        <span>📹 <strong className="text-white">监控摄像头</strong></span>
                         <span className="text-slate-600">|</span>
-                        <span>围栏: <strong className="text-emerald-400 font-mono">🛡️ {mapViewDevice.electricFence || 'EF-SEC-01'}</strong></span>
+                        <span>IP: <strong className="text-cyan-300">{mapViewDevice.ipAddress || '-'}{mapViewDevice.port ? `:${mapViewDevice.port}` : ''}</strong></span>
+                        <span className="text-slate-600">|</span>
+                        <span>协议: <strong className="text-emerald-400">{mapViewDevice.streamProtocol || 'RTSP'}</strong></span>
                       </>
                     ) : (
                       <>
-                        <span>分层: <strong className="text-amber-300">{mapViewDevice.modelLevelName || '甲板层'}</strong></span>
+                        <span>🌐 模式: <strong className="text-white">{viewScopeMode === 'yard' ? '全厂3D全景' : '造船项目3D模型'}</strong></span>
                         <span className="text-slate-600">|</span>
-                        <span>有限空间: <strong className="text-rose-300">{mapViewDevice.confinedSpaceName || '受限密闭舱室'}</strong></span>
-                        <span className="text-slate-600">|</span>
-                        <span>围栏: <strong className="text-emerald-400 font-mono">🛡️ {mapViewDevice.electricFence || 'EF-LNG-CS01'}</strong></span>
+                        {viewScopeMode === 'yard' ? (
+                          <span>作业面: <strong className="text-purple-300">{mapViewDevice.workfaceName || '全厂通用作业面'}</strong></span>
+                        ) : (
+                          <span>分层: <strong className="text-amber-300">{mapViewDevice.modelLevelName || '甲板层'}</strong></span>
+                        )}
                       </>
+                    )}
+                  </div>
+
+                  <div className="pointer-events-auto flex items-center gap-1 bg-[#041731]/92 p-1 rounded-xl border border-[#1f4a7c] shadow-xl">
+                    {viewPresets.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          setViewModalCameraPreset(preset.id);
+                          setViewModalPresetVersion((v) => v + 1);
+                        }}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
+                          viewModalCameraPreset === preset.id
+                            ? 'bg-cyan-600 text-white'
+                            : 'text-slate-300 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setViewModalShowFenceLayer((v) => !v)}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
+                        viewModalShowFenceLayer
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      围栏
+                    </button>
+                    {viewScopeMode === 'yard' && (
+                      <button
+                        type="button"
+                        onClick={() => setViewModalShowLabels((v) => !v)}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
+                          viewModalShowLabels
+                            ? 'bg-cyan-500/20 text-cyan-300'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        标注
+                      </button>
                     )}
                   </div>
                 </div>
 
-                {/* 背景场景图 1: 全厂通用模式 -> 船厂全景平面图 */}
-                {(mapViewDevice.associationType === 'global' || mapViewDevice.project === '全厂通用设备') ? (
-                  <div className="relative w-[780px] h-[480px] border-2 border-purple-500/40 rounded-2xl bg-gradient-to-br from-slate-900 via-purple-950/20 to-slate-950 overflow-hidden shadow-2xl p-4 flex flex-col justify-between">
-                    {/* 厂区地图头部标语 */}
-                    <div className="flex justify-between items-center border-b border-purple-500/30 pb-2">
-                      <div className="flex items-center gap-2 text-purple-300 font-bold text-xs">
-                        <Building2 className="w-4 h-4 text-purple-400" />
-                        <span>🏢 东南造船厂 - 厂区全景平面图 (全厂公共区域)</span>
-                      </div>
-                      <span className="text-[10px] font-mono text-purple-400/80">SCALE: 1:2000 | AREA: 1.2 km²</span>
-                    </div>
+                <Shipyard3DScene
+                  viewScope={viewScopeMode}
+                  projectId={viewProjectId}
+                  selectedModelLevel={viewModalModelLevel}
+                  selectedFloor="all"
+                  isPanelsVisible={false}
+                  cameraPreset={viewModalCameraPreset}
+                  presetVersion={viewModalPresetVersion}
+                  autoRotate={false}
+                  simulateTide={false}
+                  showLabels={viewModalShowLabels}
+                  showPersonnelLayer={false}
+                  showDeviceLayer={false}
+                  showFenceLayer={viewModalShowFenceLayer}
+                  showShipDistributionLayer={false}
+                  pickMode={false}
+                  pickedPoint3d={viewPointCoords}
+                  pickedLabel={mapViewDevice.name}
+                  qualityMode={qualityMode}
+                />
 
-                    {/* 厂区各功能区域简图 */}
-                    <div className="grid grid-cols-3 gap-3 flex-1 my-3 text-[11px] font-mono">
-                      <div className="bg-purple-900/10 border border-purple-500/20 rounded-lg p-2.5 flex flex-col justify-between text-purple-300/80">
-                        <span className="font-bold text-purple-300">1# ~ 4# 舾装码头区 (海域)</span>
-                        <div className="space-y-1 text-[10px] text-slate-400">
-                          <div>· 停泊船只: 517-9号 / 145-3号</div>
-                          <div>· 门座起重机 #1 ~ #4</div>
-                        </div>
-                      </div>
-                      <div className="bg-sky-900/10 border border-sky-500/20 rounded-lg p-2.5 flex flex-col justify-between text-sky-300/80">
-                        <span className="font-bold text-sky-300">1号/2号 船坞总装区 (Dry Dock)</span>
-                        <div className="space-y-1 text-[10px] text-slate-400">
-                          <div>· 龙门吊 (600T) 轨道覆盖</div>
-                          <div>· 坞门泵房控制中心</div>
-                        </div>
-                      </div>
-                      <div className="bg-emerald-900/10 border border-emerald-500/20 rounded-lg p-2.5 flex flex-col justify-between text-emerald-300/80">
-                        <span className="font-bold text-emerald-300">制造加工与涂装车间群</span>
-                        <div className="space-y-1 text-[10px] text-slate-400">
-                          <div>· 钢材切割加工厂</div>
-                          <div>· 自动化喷砂涂装车间</div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-purple-500/30 pt-2">
-                      <span className="flex items-center gap-1 text-purple-300">
-                        <MapPin className="w-3.5 h-3.5" />
-                        厂区平面图：展示全厂通用设备绝对位置标记
-                      </span>
-                      <span className="font-mono text-slate-500">SE SOUTHEAST SHIPYARD MAIN MAP</span>
-                    </div>
-                  </div>
-                ) : (
-                  /* 背景场景图 2: 造船项目模式 -> 3D CAD 船模型图 */
-                  <div className="relative w-[820px] h-[480px] border-2 border-sky-500/40 rounded-2xl bg-gradient-to-br from-slate-900 via-sky-950/30 to-slate-950 overflow-hidden shadow-2xl p-4 flex flex-col justify-between">
-                    {/* 船体 CAD 模型头部 */}
-                    <div className="flex justify-between items-center border-b border-sky-500/30 pb-2">
-                      <div className="flex items-center gap-2 text-sky-300 font-bold text-xs">
-                        <Ship className="w-4 h-4 text-cyan-400" />
-                        <span>🚢 3D CAD 数字孪生船型模型 — {mapViewDevice.project || MOCK_PROJECTS[0].name}</span>
-                      </div>
-                      <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-mono border border-sky-500/40">
-                        当前分层: {mapViewDevice.modelLevelName || '甲板层'}
-                      </span>
-                    </div>
-
-                    {/* 船型侧视三维网格骨架 */}
-                    <div className="relative flex-1 my-3 border border-sky-500/20 rounded-xl bg-slate-950/60 p-3 flex flex-col justify-between overflow-hidden">
-                      <div className="absolute inset-0 bg-[linear-gradient(to_right,#0284c715_1px,transparent_1px),linear-gradient(to_bottom,#0284c715_1px,transparent_1px)] bg-[size:28px_28px]"></div>
-
-                      {/* 船头/船尾/舱室 结构分布 */}
-                      <div className="relative z-10 flex justify-between items-center h-full text-[10px] font-mono">
-                        <div className="w-24 h-full border-r border-dashed border-sky-500/30 p-2 flex flex-col justify-between bg-sky-500/5 text-sky-400">
-                          <span className="font-bold">球鼻艏 (Bow)</span>
-                          <span className="text-slate-500">#240 肋骨</span>
-                        </div>
-                        <div className="flex-1 h-full px-4 flex justify-between items-center text-slate-400">
-                          <div className="border-r border-sky-500/20 h-full flex flex-col justify-center px-2">1# 货舱 (HOLD 01)</div>
-                          <div className="border-r border-sky-500/20 h-full flex flex-col justify-center px-2">2# 货舱 (HOLD 02)</div>
-                          <div className="border-r border-sky-500/20 h-full flex flex-col justify-center px-2">3# 货舱 (HOLD 03)</div>
-                          <div className="border-r border-sky-500/20 h-full flex flex-col justify-center px-2">4# 货舱 (HOLD 04)</div>
-                        </div>
-                        <div className="w-28 h-full border-l border-dashed border-sky-500/30 p-2 flex flex-col justify-between bg-sky-500/5 text-sky-400">
-                          <span className="font-bold">上层建筑/机舱</span>
-                          <span className="text-slate-500">#0 艉柱 (Stern)</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-800 pt-2">
-                      <span className="flex items-center gap-1 text-cyan-400">
-                        <MapPin className="w-3.5 h-3.5" />
-                        船模型视角：实时全景展示设备具体安装三维绝对坐标
-                      </span>
-                      <span className="font-mono text-slate-500">LOA: 335m | Beam: 51m | Depth: 30m</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* 坐标定位指针标记 */}
-                <div 
-                  className="absolute z-30 transition-all duration-300 transform -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-                  style={{
-                    left: `calc(50% + ${(mapViewDevice.positionX ?? 407.49) / 1.5}px)`,
-                    top: `calc(50% + ${(mapViewDevice.positionZ ?? -296.85) / 1.5}px)`
-                  }}
-                >
-                  <div className="relative flex flex-col items-center animate-in zoom-in duration-300">
-                    <div className="w-12 h-12 rounded-full bg-cyan-500/30 border-2 border-cyan-400 animate-ping absolute -inset-1"></div>
-                    <div className="w-9 h-9 rounded-full bg-cyan-500 border-2 border-white flex items-center justify-center shadow-[0_0_25px_#06b6d4]">
-                      <MapPin className="w-5 h-5 text-white" />
-                    </div>
-                    <div className="mt-1.5 bg-slate-900/95 text-cyan-300 border border-cyan-500/80 text-xs font-mono font-bold px-3 py-1 rounded-lg shadow-2xl whitespace-nowrap flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                      <span>X: {mapViewDevice.positionX ?? 407.49}, Y: {mapViewDevice.positionY ?? 0.02}, Z: {mapViewDevice.positionZ ?? -296.85}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="absolute bottom-4 left-6 bg-slate-900/90 px-4 py-2 rounded-xl border border-slate-800 text-xs text-slate-300 font-mono shadow-xl pointer-events-none flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                  <span>🌐 物理视角已与编辑地图采集点位视角完全同步 | 绝对空间坐标展示</span>
+                <div className="absolute bottom-3 left-3 z-20 bg-[#041731]/92 px-3.5 py-1.5 rounded-xl border border-[#1f4a7c] text-xs text-slate-200 font-mono shadow-xl pointer-events-none flex items-center gap-2">
+                  <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <span>三维空间坐标: X={mapViewDevice.positionX ?? 0}, Y={mapViewDevice.positionY ?? 0}, Z={mapViewDevice.positionZ ?? 0}</span>
                 </div>
               </div>
 
@@ -3694,55 +3807,128 @@ export function DeviceManagement() {
                 </div>
 
                 <div className="space-y-2.5">
-                  <div className="p-2.5 bg-slate-950 rounded-lg border border-slate-800 space-y-1 font-mono">
-                    <span className="text-slate-500 text-[10px] block">项目关联模式</span>
-                    <span className="text-sky-400 font-bold block">{mapViewDevice.project || '全厂通用设备'}</span>
-                  </div>
+                  {isMapViewCamera ? (
+                    <>
+                      <div className="p-2.5 bg-slate-950 rounded-lg border border-sky-900/60 space-y-2">
+                        <span className="text-sky-400 font-bold text-[11px] flex items-center gap-1.5">
+                          <Globe className="w-3.5 h-3.5" />
+                          <span>摄像头流配置参数</span>
+                        </span>
+                        <div className="flex justify-between text-slate-400">
+                          <span>摄像头 IP:</span>
+                          <strong className="text-white font-mono">
+                            {mapViewDevice.ipAddress || '-'}{mapViewDevice.port ? `:${mapViewDevice.port}` : ''}
+                          </strong>
+                        </div>
+                        <div className="flex justify-between text-slate-400">
+                          <span>流媒体协议:</span>
+                          <strong className="text-emerald-400 font-mono">{mapViewDevice.streamProtocol || 'RTSP'}</strong>
+                        </div>
+                        <div className="flex justify-between text-slate-400">
+                          <span>用户名:</span>
+                          <strong className="text-white font-mono">{mapViewDevice.username || '-'}</strong>
+                        </div>
+                        <div className="flex justify-between items-center text-slate-400">
+                          <span>密码:</span>
+                          <div className="flex items-center gap-1.5">
+                            <strong className="text-white font-mono">
+                              {mapViewDevice.password
+                                ? (showDetailCameraPassword ? mapViewDevice.password : '••••••••')
+                                : '-'}
+                            </strong>
+                            {mapViewDevice.password && (
+                              <button
+                                type="button"
+                                onClick={() => setShowDetailCameraPassword(prev => !prev)}
+                                className="text-slate-400 hover:text-cyan-300 cursor-pointer"
+                                title={showDetailCameraPassword ? '隐藏密码' : '显示密码'}
+                              >
+                                {showDetailCameraPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="pt-1 border-t border-slate-800/80 space-y-1">
+                          <span className="text-slate-500 text-[10px] block">拉流串:</span>
+                          <div className="p-1.5 rounded bg-slate-900 border border-slate-800 font-mono text-[11px] text-cyan-300 break-all select-all">
+                            {mapViewDevice.rtspUrl || '-'}
+                          </div>
+                        </div>
+                        {mapViewDevice.apiUrl && (
+                          <div className="space-y-1">
+                            <span className="text-slate-500 text-[10px] block">API 接口 URL:</span>
+                            <div className="p-1.5 rounded bg-slate-900 border border-slate-800 font-mono text-[11px] text-sky-300 break-all select-all">
+                              {mapViewDevice.apiUrl}
+                            </div>
+                          </div>
+                        )}
+                      </div>
 
-                  {mapViewDevice.associationType === 'global' ? (
-                    <div className="p-2.5 bg-slate-950 rounded-lg border border-purple-900/60 space-y-1">
-                      <span className="text-slate-500 text-[10px] block">关联全厂作业面</span>
-                      <span className="text-purple-300 font-bold block">{mapViewDevice.workfaceName || '全厂通用作业面'}</span>
-                    </div>
+                      <div className="p-2.5 bg-slate-950 rounded-lg border border-cyan-900/60 space-y-1 font-mono text-cyan-300">
+                        <span className="text-slate-500 text-[10px] block font-sans">三维空间坐标 (X / Y / Z)</span>
+                        <span className="font-bold text-xs">
+                          X: {mapViewDevice.positionX ?? 350.2}, Y: {mapViewDevice.positionY ?? 10.1}, Z: {mapViewDevice.positionZ ?? -150.4}
+                        </span>
+                      </div>
+
+                      <div className="p-2.5 bg-slate-950 rounded-lg border border-slate-800 flex justify-between items-center text-slate-400">
+                        <span>创建时间:</span>
+                        <strong className="text-slate-200 font-mono">{mapViewDevice.createdAt || '-'}</strong>
+                      </div>
+                    </>
                   ) : (
                     <>
                       <div className="p-2.5 bg-slate-950 rounded-lg border border-slate-800 space-y-1 font-mono">
-                        <span className="text-slate-500 text-[10px] block">3D BIM 模型分层</span>
-                        <span className="text-amber-300 font-bold block">{mapViewDevice.modelLevelName || '甲板层'}</span>
+                        <span className="text-slate-500 text-[10px] block">项目关联模式</span>
+                        <span className="text-sky-400 font-bold block">{mapViewDevice.project || '全厂通用设备'}</span>
                       </div>
-                      <div className="p-2.5 bg-slate-950 rounded-lg border border-rose-900/60 space-y-1">
-                        <span className="text-slate-500 text-[10px] block">关联有限空间 (受限舱室)</span>
-                        <span className="text-rose-300 font-bold block">{mapViewDevice.confinedSpaceName || '标准工程舱室'}</span>
+
+                      {mapViewDevice.associationType === 'global' ? (
+                        <div className="p-2.5 bg-slate-950 rounded-lg border border-purple-900/60 space-y-1">
+                          <span className="text-slate-500 text-[10px] block">关联全厂作业面</span>
+                          <span className="text-purple-300 font-bold block">{mapViewDevice.workfaceName || '全厂通用作业面'}</span>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="p-2.5 bg-slate-950 rounded-lg border border-slate-800 space-y-1 font-mono">
+                            <span className="text-slate-500 text-[10px] block">3D BIM 模型分层</span>
+                            <span className="text-amber-300 font-bold block">{mapViewDevice.modelLevelName || '甲板层'}</span>
+                          </div>
+                          <div className="p-2.5 bg-slate-950 rounded-lg border border-rose-900/60 space-y-1">
+                            <span className="text-slate-500 text-[10px] block">关联有限空间 (受限舱室)</span>
+                            <span className="text-rose-300 font-bold block">{mapViewDevice.confinedSpaceName || '标准工程舱室'}</span>
+                          </div>
+                        </>
+                      )}
+
+                      <div className="p-2.5 bg-slate-950 rounded-lg border border-cyan-900/60 space-y-1 font-mono text-cyan-300">
+                        <span className="text-slate-500 text-[10px] block">三维空间坐标 (X / Y / Z)</span>
+                        <span className="font-bold text-xs">
+                          X: {mapViewDevice.positionX ?? 350.2}, Y: {mapViewDevice.positionY ?? 10.1}, Z: {mapViewDevice.positionZ ?? -150.4}
+                        </span>
+                      </div>
+
+                      <div className="p-2.5 bg-slate-950 rounded-lg border border-slate-800 space-y-1.5">
+                        <span className="text-slate-500 text-[10px] block">设备属性要素明细</span>
+                        <div className="flex justify-between text-slate-400">
+                          <span>安装场所:</span>
+                          <strong className="text-white">{mapViewDevice.installationSite || '室外'}</strong>
+                        </div>
+                        <div className="flex justify-between text-slate-400">
+                          <span>回收状态:</span>
+                          <strong className="text-emerald-400">{mapViewDevice.recycleStatus || '设备安装'}</strong>
+                        </div>
+                        <div className="flex justify-between text-slate-400">
+                          <span>信号丢失:</span>
+                          <strong className="text-white">{mapViewDevice.signalLossTime ?? 5} 分钟</strong>
+                        </div>
+                        <div className="flex justify-between text-slate-400">
+                          <span>联动电子围栏:</span>
+                          <strong className="text-cyan-300 font-mono">{mapViewDevice.electricFence || (mapViewDevice.associationType === 'global' ? 'EF-SEC-01' : 'EF-LNG-CS01')}</strong>
+                        </div>
                       </div>
                     </>
                   )}
-
-                  <div className="p-2.5 bg-slate-950 rounded-lg border border-cyan-900/60 space-y-1 font-mono text-cyan-300">
-                    <span className="text-slate-500 text-[10px] block">三维空间坐标 (X / Y / Z)</span>
-                    <span className="font-bold text-xs">
-                      X: {mapViewDevice.positionX ?? 350.2}, Y: {mapViewDevice.positionY ?? 10.1}, Z: {mapViewDevice.positionZ ?? -150.4}
-                    </span>
-                  </div>
-
-                  <div className="p-2.5 bg-slate-950 rounded-lg border border-slate-800 space-y-1.5">
-                    <span className="text-slate-500 text-[10px] block">设备属性要素明细</span>
-                    <div className="flex justify-between text-slate-400">
-                      <span>安装场所:</span>
-                      <strong className="text-white">{mapViewDevice.installationSite || '室外'}</strong>
-                    </div>
-                    <div className="flex justify-between text-slate-400">
-                      <span>回收状态:</span>
-                      <strong className="text-emerald-400">{mapViewDevice.recycleStatus || '设备安装'}</strong>
-                    </div>
-                    <div className="flex justify-between text-slate-400">
-                      <span>信号丢失:</span>
-                      <strong className="text-white">{mapViewDevice.signalLossTime ?? 5} 分钟</strong>
-                    </div>
-                    <div className="flex justify-between text-slate-400">
-                      <span>联动电子围栏:</span>
-                      <strong className="text-cyan-300 font-mono">{mapViewDevice.electricFence || (mapViewDevice.associationType === 'global' ? 'EF-SEC-01' : 'EF-LNG-CS01')}</strong>
-                    </div>
-                  </div>
                 </div>
 
                 <div className="pt-3 border-t border-slate-800 flex justify-end">
@@ -3757,7 +3943,8 @@ export function DeviceManagement() {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
     </div>
   );

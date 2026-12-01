@@ -13,50 +13,57 @@ import { createPortal } from 'react-dom';
 import { 
   FileCheck2, 
   Layers, 
-  BookOpen, 
   Plus, 
   Search, 
   RotateCcw, 
-  Download, 
   Eye, 
-  Flame, 
-  ShieldAlert, 
   ShieldCheck, 
   Clock, 
-  Building2, 
   CheckCircle2, 
   AlertTriangle, 
-  Wind, 
-  Radio, 
-  FileText,
-  SlidersHorizontal,
-  Info,
-  Sparkles,
-  ExternalLink,
-  Phone,
-  HardHat,
   FileSignature,
-  Zap,
-  Bot,
-  Cpu,
-  RefreshCw,
   Edit3,
-  X
+  X,
+  Trash2,
+  Send,
+  StopCircle,
+  ClipboardCheck,
+  Shield,
+  Users,
+  Table2,
+  Lock
 } from 'lucide-react';
 import { 
   ConfinedSpacePermit, 
-  ConfinedSpaceLevel, 
   ConfinedPermitStatus, 
-  evaluateLatestGasChecks,
+  ApprovalHistoryItem,
   getStoredConfinedPermits, 
   saveStoredConfinedPermits, 
-  getAvailableConfinedWorkfaces
+  getAvailableConfinedWorkfaces,
+  getPermitApprovalHistory,
+  formatLocalDateTime,
+  validatePermitProjectAndSpace
 } from '@/src/data/confinedSpacePermitData';
+import {
+  CanonicalPermitState,
+  PermitRolePerspective,
+  PERMIT_STATE_META,
+  PERMIT_STATE_MACHINE_LIST,
+  normalizePermitState,
+  resolveDefaultPermitPerspective,
+  isPermitVisibleToPerspective,
+  canExecutePermitAction,
+  transitionSubmitDraft,
+  transitionCancelPermit,
+  transitionReportCompletion,
+  transitionReturnAcceptance
+} from '@/src/data/permitStateMachine';
 import { WorkfaceRecord } from '@/src/data/workfaceData';
 import { MOCK_PROJECTS } from '@/src/data/mockProjects';
 import { ViewType } from '@/src/types';
 import { ConfinedSpacePermitModal } from './ConfinedSpacePermitModal';
 import { ConfinedSpacePermitDetailModal } from './ConfinedSpacePermitDetailModal';
+import { StepApprovalModal } from './StepApprovalModal';
 
 interface JobManagementProps {
   initialTab?: string;
@@ -93,9 +100,12 @@ export function JobManagement({
     };
   }, []);
 
-  // 展开状态控制
-  const [isRegulationsExpanded, setIsRegulationsExpanded] = useState<boolean>(false);
-  const [isShowUnpermittedDrawer, setIsShowUnpermittedDrawer] = useState<boolean>(false);
+  // 角色操作视角：发起人（作业方） vs 审批 / 验收人（管理/安全方）
+  const [rolePerspective, setRolePerspective] = useState<PermitRolePerspective>(() =>
+    resolveDefaultPermitPerspective(currentUser)
+  );
+  const [stateFilter, setStateFilter] = useState<'all' | CanonicalPermitState>('all');
+  const [isMatrixModalOpen, setIsMatrixModalOpen] = useState<boolean>(false);
 
   // 弹窗状态
   const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
@@ -105,73 +115,69 @@ export function JobManagement({
   const [autoOpenCloseModal, setAutoOpenCloseModal] = useState<boolean>(false);
   const [preselectedWfIdForCreate, setPreselectedWfIdForCreate] = useState<string | undefined>(undefined);
   const [editingPermit, setEditingPermit] = useState<ConfinedSpacePermit | null>(null);
+  const [copyFromPermit, setCopyFromPermit] = useState<ConfinedSpacePermit | null>(null);
 
-  // 打开纯预览 (查看详情，只读，不能操作)
-  const handleViewDetail = (p: ConfinedSpacePermit) => {
-    setDetailModalTab('overview');
-    setDetailModalReadOnly(true);
+  // 审批处理弹窗（审批中：同意 / 驳回 / 拒绝 / 转审 / 加签）
+  const [stepModalContext, setStepModalContext] = useState<{
+    permit: ConfinedSpacePermit;
+    stepIndex: number;
+  } | null>(null);
+
+  // 状态流转确认/原因输入弹窗
+  type TransitionActionDialogState =
+    | { type: 'physical_delete'; permit: ConfinedSpacePermit }
+    | { type: 'cancel_permit'; permit: ConfinedSpacePermit; isForced: boolean; requireReason: boolean }
+    | { type: 'report_completion'; permit: ConfinedSpacePermit }
+    | { type: 'return_acceptance'; permit: ConfinedSpacePermit };
+
+  const [transitionDialog, setTransitionDialog] = useState<TransitionActionDialogState | null>(null);
+  const [transitionInput, setTransitionInput] = useState<string>('');
+  const [transitionError, setTransitionError] = useState<string>('');
+  const [actionBannerError, setActionBannerError] = useState<string>('');
+
+  // 切换至审批视角时若选中了草稿筛选，自动重置为全部（草稿对审批方不可见）
+  useEffect(() => {
+    if (rolePerspective === 'approver' && stateFilter === 'draft') {
+      setStateFilter('all');
+    }
+  }, [rolePerspective, stateFilter]);
+
+  const operatorName = useMemo(() => {
+    if (currentUser?.name) {
+      return currentUser.role ? `${currentUser.name} (${currentUser.role})` : currentUser.name;
+    }
+    return rolePerspective === 'initiator' ? '作业方发起人' : '安全管理审核员';
+  }, [currentUser, rolePerspective]);
+
+  // 打开纯预览 (查看详情 / 查看历史)
+  const handleViewDetail = (
+    p: ConfinedSpacePermit,
+    tab: 'overview' | 'gas' | 'approval' | 'closure' = 'overview',
+    readOnly: boolean = true
+  ) => {
+    setDetailModalTab(tab);
+    setDetailModalReadOnly(readOnly);
     setAutoOpenCloseModal(false);
     setSelectedPermitForDetail(p);
   };
 
-  // 打开完工确认验收入口（可操作模式并直接弹出验收弹窗）
+  // 打开完工确认验收入口（待验收状态由验收人核验现场后确认验收）
   const handleOpenCloseAcceptance = (p: ConfinedSpacePermit) => {
+    if (!canExecutePermitAction(p, 'confirm_acceptance', rolePerspective).allowed) return;
     setDetailModalTab('closure');
     setDetailModalReadOnly(false);
     setAutoOpenCloseModal(true);
     setSelectedPermitForDetail(p);
   };
 
-  // 自动化联动配置模式 ('full_auto': 感知+刷卡全自动, 'time_auto': 时间与检测到达自动, 'manual': 严格手动干预)
-  const [autoEngineMode, setAutoEngineMode] = useState<'full_auto' | 'time_auto' | 'manual'>('full_auto');
-  const [autoEngineLogs, setAutoEngineLogs] = useState<Array<{ id: string; time: string; text: string; type: 'start' | 'close' }>>([
-    { id: '1', time: '10:15', text: '【全自动挂牌】[SE-2026-1108] 舱口RFID刷卡感应首批4名作业人员进舱，系统自动切换至【作业中 (已挂牌)】', type: 'start' },
-    { id: '2', time: '09:30', text: '【无人撤场销号】[SE-2026-1104] 舱口智能网关侦测在舱人数归零持续10分钟，三联单自动安全归档销号', type: 'close' }
-  ]);
-
-  // 模拟物联网/感知系统自动触发开工或销号
-  const handleSimulateAutoTrigger = (permitId: string, action: 'auto_start' | 'auto_close') => {
-    const permit = permits.find(p => p.id === permitId);
-    if (!permit) return;
-
-    if (action === 'auto_start') {
-      const updated: ConfinedSpacePermit = {
-        ...permit,
-        status: 'working',
-        isBoardHung: true,
-        enteredWorkerCount: permit.enteredWorkerCount || 0,
-        lastRoutineCheckTime: new Date().toISOString().replace('T', ' ').substring(0, 16),
-        updatedAt: new Date().toISOString().replace('T', ' ').substring(0, 19)
-      };
-      handleUpdatePermit(updated);
-      setAutoEngineLogs(prev => [
-        { id: String(Date.now()), time: new Date().toTimeString().substring(0, 5), text: `【感知自动挂牌】单号 ${permit.permitNo} (${permit.confinedSpaceName}) 舱口传感器感应首人刷卡，自动亮绿灯挂牌开工`, type: 'start' },
-        ...prev.slice(0, 4)
-      ]);
-    } else {
-      const updated: ConfinedSpacePermit = {
-        ...permit,
-        status: 'completed',
-        enteredWorkerCount: 0,
-        closeConfirmation: permit.closeConfirmation || {
-          confirmerName: '舱口智能感知系统 (RFID无人撤场销号)',
-          confirmTime: new Date().toISOString().replace('T', ' ').substring(0, 16),
-          toolsCleared: true,
-          cablesPipesRemoved: true,
-          fireExtinguished: true,
-          personnelCleared: true,
-          boardRemoved: true,
-          signatureText: '舱口物联网传感器侦测在舱全员撤离且零人在舱，自动三联归档销号',
-          archiveType: '三联归档完成 (白:申请部门 / 红:安环部 / 蓝:劳务公司)'
-        },
-        updatedAt: new Date().toISOString().replace('T', ' ').substring(0, 19)
-      };
-      handleUpdatePermit(updated);
-      setAutoEngineLogs(prev => [
-        { id: String(Date.now()), time: new Date().toTimeString().substring(0, 5), text: `【无人撤场销号】单号 ${permit.permitNo} (${permit.confinedSpaceName}) 舱口无人感知监测在舱归零，自动完成销号与三联归档`, type: 'close' },
-        ...prev.slice(0, 4)
-      ]);
-    }
+  // 打开审批处理弹窗（同意 / 驳回 / 拒绝 / 转审 / 加签）
+  const handleOpenApprovalModal = (p: ConfinedSpacePermit) => {
+    if (normalizePermitState(p.status) !== 'pending_approval' || rolePerspective !== 'approver') return;
+    const firstPending = p.approvalSteps.findIndex(s => s.stepType !== 'cc' && s.status === 'pending');
+    setStepModalContext({
+      permit: p,
+      stepIndex: firstPending >= 0 ? firstPending : 0
+    });
   };
 
   // 筛选 - 作业票
@@ -290,9 +296,37 @@ export function JobManagement({
     return () => clearSpacePopoverTimer();
   }, []);
 
+  // 按角色视角隔离可见单据（草稿对审批/验收人不可见）
+  const visiblePermits = useMemo(() => {
+    return permits.filter(p => isPermitVisibleToPerspective(p, rolePerspective));
+  }, [permits, rolePerspective]);
+
+  // 统计各单据状态数量
+  const stateCounts = useMemo(() => {
+    const counts: Record<CanonicalPermitState, number> = {
+      draft: 0,
+      pending_approval: 0,
+      rejected: 0,
+      withdrawn: 0,
+      working: 0,
+      pending_acceptance: 0,
+      completed: 0,
+      refused: 0,
+      cancelled: 0
+    };
+    visiblePermits.forEach(p => {
+      const s = normalizePermitState(p.status);
+      counts[s] = (counts[s] || 0) + 1;
+    });
+    return counts;
+  }, [visiblePermits]);
+
   // 筛选后的作业票列表
   const filteredPermits = useMemo(() => {
-    return permits.filter(p => {
+    return visiblePermits.filter(p => {
+      if (stateFilter !== 'all' && normalizePermitState(p.status) !== stateFilter) {
+        return false;
+      }
       if (searchKeyword.trim()) {
         const q = searchKeyword.toLowerCase();
         const match = p.permitNo.toLowerCase().includes(q) ||
@@ -307,7 +341,7 @@ export function JobManagement({
       if (spaceFilter !== 'all' && p.confinedSpaceId !== spaceFilter && !p.confinedSpaceIds?.includes(spaceFilter)) return false;
       return true;
     });
-  }, [permits, searchKeyword, levelFilter, projectFilter, spaceFilter]);
+  }, [visiblePermits, stateFilter, searchKeyword, levelFilter, projectFilter, spaceFilter]);
 
   // 新增保存作业票
   const handleAddPermit = (newPermit: ConfinedSpacePermit) => {
@@ -324,13 +358,214 @@ export function JobManagement({
     if (selectedPermitForDetail?.id === updatedPermit.id) {
       setSelectedPermitForDetail(updatedPermit);
     }
+    if (stepModalContext?.permit.id === updatedPermit.id) {
+      setStepModalContext(prev => (prev ? { ...prev, permit: updatedPermit } : null));
+    }
   };
 
-  // 打开修改被驳回作业票弹窗
-  const handleEditRejectedPermit = (p: ConfinedSpacePermit) => {
+  // 物理删除（严格限制仅草稿状态可执行）
+  const handlePhysicalDeletePermit = (p: ConfinedSpacePermit) => {
+    if (!canExecutePermitAction(p, 'physical_delete', rolePerspective).allowed) return;
+    const updated = permits.filter(item => item.id !== p.id);
+    setPermits(updated);
+    saveStoredConfinedPermits(updated);
+  };
+
+  // 打开编辑弹窗（草稿 / 已驳回 / 已撤回）
+  const handleEditPermit = (p: ConfinedSpacePermit) => {
+    if (!canExecutePermitAction(p, 'edit', rolePerspective).allowed) return;
+    setCopyFromPermit(null);
     setPreselectedWfIdForCreate(undefined);
     setEditingPermit(p);
     setIsCreateModalOpen(true);
+  };
+
+  // 复制新建（已驳回 / 已撤回 / 已验收 / 已拒绝 / 已作废）
+  const handleCopyCreatePermit = (p: ConfinedSpacePermit) => {
+    if (!canExecutePermitAction(p, 'copy_create', rolePerspective).allowed) return;
+    setEditingPermit(null);
+    setPreselectedWfIdForCreate(undefined);
+    setCopyFromPermit(p);
+    setIsCreateModalOpen(true);
+  };
+
+  // 发起人直接提交草稿 -> 审批中
+  const handleSubmitDraftPermit = (p: ConfinedSpacePermit) => {
+    if (!canExecutePermitAction(p, 'submit', rolePerspective).allowed) return;
+    setActionBannerError('');
+    const check = validatePermitProjectAndSpace({
+      projectId: p.projectId,
+      projectName: p.projectName,
+      spaceId: p.confinedSpaceId || p.confinedSpaceIds?.[0],
+      spaceCode: p.confinedSpaceCode,
+      spaceName: p.confinedSpaceName
+    });
+    if (!check.valid) {
+      setActionBannerError(check.reason || '所选项目已竣工或有限空间已封舱，禁止提交审核！');
+      return;
+    }
+    const nextPermit = transitionSubmitDraft(p, currentUser?.name || p.applicant);
+    handleUpdatePermit(nextPermit);
+  };
+
+  // 打开流转确认/原因弹窗
+  const openTransitionDialog = (dialog: TransitionActionDialogState) => {
+    setActionBannerError('');
+    setTransitionDialog(dialog);
+    setTransitionInput('');
+    setTransitionError('');
+  };
+
+  const handleConfirmTransitionDialog = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transitionDialog) return;
+    const trimmed = transitionInput.trim();
+
+    if (transitionDialog.type === 'physical_delete') {
+      handlePhysicalDeletePermit(transitionDialog.permit);
+      setTransitionDialog(null);
+      return;
+    }
+
+    if (transitionDialog.type === 'cancel_permit') {
+      if (transitionDialog.requireReason && !trimmed) {
+        setTransitionError('处于“作业中”的单据作废/强制中止，必须填写明确的作废/中止原因');
+        return;
+      }
+      const updated = transitionCancelPermit(
+        transitionDialog.permit,
+        operatorName,
+        rolePerspective,
+        trimmed || '发起人主动取消作废单据',
+        transitionDialog.isForced
+      );
+      handleUpdatePermit(updated);
+      setTransitionDialog(null);
+      return;
+    }
+
+    if (transitionDialog.type === 'report_completion') {
+      const updated = transitionReportCompletion(transitionDialog.permit, operatorName, trimmed);
+      handleUpdatePermit(updated);
+      setTransitionDialog(null);
+      return;
+    }
+
+    if (transitionDialog.type === 'return_acceptance') {
+      if (!trimmed) {
+        setTransitionError('执行“验收退回”至作业中，请填写具体的现场核验不合格整改原因');
+        return;
+      }
+      const updated = transitionReturnAcceptance(transitionDialog.permit, operatorName, trimmed);
+      handleUpdatePermit(updated);
+      setTransitionDialog(null);
+      return;
+    }
+  };
+
+  // 审批中 -> StepApprovalModal 同意/驳回回调
+  const handleStepApprovalSubmit = (
+    stepIndex: number,
+    decision: 'approved' | 'rejected',
+    comment: string,
+    checkedItems: string[],
+    rejectReason?: string,
+    signerName?: string
+  ) => {
+    const targetPermit = stepModalContext?.permit;
+    if (!targetPermit) return;
+
+    const nowTimeStr = formatLocalDateTime(new Date());
+    const targetStep = targetPermit.approvalSteps[stepIndex];
+    const resolvedOperator = signerName?.trim() || targetStep?.approverName || operatorName;
+
+    let updatedSteps = targetPermit.approvalSteps.map((s, idx) => {
+      if (idx === stepIndex) {
+        return {
+          ...s,
+          approverName: resolvedOperator,
+          status: decision,
+          comment: comment || s.comment,
+          checkedItems,
+          rejectReason,
+          time: nowTimeStr
+        };
+      }
+      return s;
+    });
+
+    const prevHistory = getPermitApprovalHistory(targetPermit);
+    const currentRound = prevHistory.reduce((max, item) => Math.max(max, item.round || 1), 1);
+    const appendedHistory: ApprovalHistoryItem[] = [
+      ...prevHistory,
+      {
+        id: `AH-${Date.now()}-${stepIndex}`,
+        round: currentRound,
+        action: decision,
+        roleName: targetStep?.roleName || `第${stepIndex + 1}级审批`,
+        operatorName: resolvedOperator,
+        time: nowTimeStr,
+        comment: comment || targetStep?.comment,
+        rejectReason: decision === 'rejected' ? rejectReason : undefined
+      }
+    ];
+
+    let newStatus: ConfinedPermitStatus = targetPermit.status;
+    let countdownEndTime = targetPermit.countdownEndTime;
+    let isBoardHung = targetPermit.isBoardHung;
+    let lastRoutineCheckTime = targetPermit.lastRoutineCheckTime;
+
+    if (decision === 'rejected') {
+      newStatus = 'rejected';
+    } else {
+      const approvalOnly = updatedSteps.filter(st => st.stepType !== 'cc');
+      const allApproved = approvalOnly.every(st => st.status === 'approved');
+      if (allApproved) {
+        newStatus = 'working';
+        isBoardHung = true;
+        lastRoutineCheckTime = lastRoutineCheckTime || nowTimeStr;
+        countdownEndTime =
+          targetPermit.workEndTime || formatLocalDateTime(new Date(Date.now() + 24 * 3600000));
+        updatedSteps = updatedSteps.map(s =>
+          s.stepType === 'cc'
+            ? {
+                ...s,
+                status: 'approved' as const,
+                approverName: s.approverName || s.roleName,
+                comment: s.comment || `审批已通过，系统已自动抄送${s.roleName}知会。`,
+                time: s.time || nowTimeStr
+              }
+            : s
+        );
+        updatedSteps
+          .filter(s => s.stepType === 'cc')
+          .forEach((ccStep, ccIdx) => {
+            appendedHistory.push({
+              id: `AH-${Date.now()}-cc-${ccIdx}`,
+              round: currentRound,
+              action: 'cc',
+              roleName: ccStep.roleName,
+              operatorName: ccStep.approverName || ccStep.roleName,
+              time: ccStep.time || nowTimeStr,
+              comment: ccStep.comment || `审批已通过，系统已自动抄送${ccStep.roleName}知会。`
+            });
+          });
+      } else {
+        newStatus = 'pending_approval';
+      }
+    }
+
+    handleUpdatePermit({
+      ...targetPermit,
+      approvalSteps: updatedSteps,
+      approvalHistory: appendedHistory,
+      status: newStatus,
+      isBoardHung,
+      lastRoutineCheckTime,
+      countdownEndTime,
+      updatedAt: `${nowTimeStr}:00`
+    });
+    setStepModalContext(null);
   };
 
   // 提交新增或修改作业票
@@ -342,77 +577,126 @@ export function JobManagement({
     }
   };
 
-  // 从关联空间快速办理审批表
-  const handleFastApplyForWorkface = (wfId: string) => {
-    setEditingPermit(null);
-    setPreselectedWfIdForCreate(wfId);
-    setIsCreateModalOpen(true);
-  };
-
-  // 导出审批台账 (三联归档汇总)
-  const handleExportCsv = () => {
-    const statusLabelMap: Record<ConfinedPermitStatus, string> = {
-      draft: '未生效',
-      pending_approval: '未生效',
-      approved: '待开工',
-      working: '作业中',
-      suspended: '作业中',
-      completed: '已完工',
-      rejected: '待修改',
-      cancelled: '已作废'
-    };
-
-    const headers = [
-      '审批表单号', '作业等级', '项目编码', '工程船舶', '船厂区域', '作业区域', '分层舱位',
-      '申请部门/班组', '申请人', '专职监护人', '入舱作业人员', '计划作业时间', '状态',
-      '气体检测结论', '舱口挂牌', '在舱人数', '完工验收闭环'
-    ];
-    const rows = filteredPermits.map(p => {
-      const evalResult = evaluateLatestGasChecks(p.gasChecks || []);
-      const gasConclusion = !evalResult.hasChecks
-        ? '待检测'
-        : !evalResult.latestQualified
-          ? '检测异常'
-          : '已检测达标';
-
-      return [
-        p.permitNo,
-        p.level === 'level_1' ? '一级' : '二级',
-        p.projectId,
-        `"${p.projectName}"`,
-        `"${p.dockingArea}"`,
-        `"${p.confinedSpaceName}"`,
-        `"${p.modelLevelName}"`,
-        `"${p.department}"`,
-        p.applicant,
-        p.guardian,
-        `"${p.workers.join('、')}"`,
-        `"${p.workStartTime} ~ ${p.workEndTime}"`,
-        statusLabelMap[p.status] || p.status,
-        gasConclusion,
-        p.isBoardHung ? '已挂牌' : '未挂牌',
-        p.status === 'working' ? (p.enteredWorkerCount ?? 0) : 0,
-        p.closeConfirmation ? `已验收(${p.closeConfirmation.confirmerName})` : '未闭环'
-      ];
-    });
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `福建东南造船_有限空间作业审批台账_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   return (
     <div className="space-y-4">
-      {/* 主面板容器：有限空间作业审批表主表与内嵌多点气体检测台账 */}
+      {/* 主面板容器：有限空间作业审批表主表与状态机权限管控 */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-        {/* 顶部筛选与搜索工具栏 */}
-        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-white">
-          <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[280px]">
-            {/* 搜索 */}
+        {/* 顶部角色操作视角切换 + 筛选与操作工具栏 */}
+        <div className="p-4 border-b border-slate-200 space-y-3 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* 双角色操作视角切换器 */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setRolePerspective('initiator')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    rolePerspective === 'initiator'
+                      ? 'bg-white text-blue-700 shadow-2xs border border-blue-200/80'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>发起人视角（作业方）</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRolePerspective('approver')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    rolePerspective === 'approver'
+                      ? 'bg-white text-indigo-700 shadow-2xs border border-indigo-200/80'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  <span>审批 / 验收人视角（管理/安全方）</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsMatrixModalOpen(true)}
+                className="px-2.5 py-1.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="查看《二、单据状态与操作权限限制矩阵》"
+              >
+                <Table2 className="w-3.5 h-3.5 text-indigo-600" />
+                <span>状态权限矩阵</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              <div className="text-xs text-slate-500 font-medium hidden sm:block">
+                共 <strong className="text-blue-600 font-bold">{filteredPermits.length}</strong> 份单据
+              </div>
+
+              {rolePerspective === 'initiator' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingPermit(null);
+                    setCopyFromPermit(null);
+                    setPreselectedWfIdForCreate(undefined);
+                    setIsCreateModalOpen(true);
+                  }}
+                  className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg shadow-2xs flex items-center gap-1.5 transition-all cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>作业票申请</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 9大单据状态过滤栏（草稿态对审批/验收人完全隐藏） */}
+          <div className="flex flex-wrap items-center gap-1.5 p-1.5 bg-slate-50 rounded-xl border border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => setStateFilter('all')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                stateFilter === 'all'
+                  ? 'bg-slate-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:bg-white hover:text-slate-900'
+              }`}
+            >
+              <span>全部状态</span>
+              <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                stateFilter === 'all' ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'
+              }`}>
+                {visiblePermits.length}
+              </span>
+            </button>
+
+            {PERMIT_STATE_MACHINE_LIST.filter(
+              meta => !(meta.state === 'draft' && rolePerspective === 'approver')
+            ).map(meta => {
+              const count = stateCounts[meta.state] || 0;
+              const isActive = stateFilter === meta.state;
+              return (
+                <button
+                  key={meta.state}
+                  type="button"
+                  onClick={() => setStateFilter(meta.state)}
+                  title={`${meta.label} · ${rolePerspective === 'initiator' ? `发起人：${meta.initiatorOpsText}` : `审批/验收人：${meta.approverOpsText}`}`}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer border ${
+                    isActive
+                      ? `${meta.badgeClass} shadow-2xs font-bold`
+                      : 'border-transparent text-slate-600 hover:bg-white hover:border-slate-200'
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${meta.dotClass}`} />
+                  <span>{meta.shortLabel}</span>
+                  <span className={`px-1 rounded text-[10px] font-mono ${
+                    isActive ? 'bg-white/70 text-current' : 'bg-slate-200/70 text-slate-600'
+                  }`}>
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 搜索与多维属性筛选 */}
+          <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative w-64">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
@@ -424,18 +708,16 @@ export function JobManagement({
               />
             </div>
 
-            {/* 作业等级筛选 */}
             <select
               value={levelFilter}
               onChange={(e) => setLevelFilter(e.target.value)}
               className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
             >
               <option value="all">全部作业等级</option>
-              <option value="level_1">一级有限空间 (特涂/狭小焊接)</option>
-              <option value="level_2">二级有限空间 (普通受限)</option>
+              <option value="level_1">一级 (特涂/狭小焊接)</option>
+              <option value="level_2">二级 (普通受限)</option>
             </select>
 
-            {/* 船舶工程筛选 */}
             <select
               value={projectFilter}
               onChange={(e) => setProjectFilter(e.target.value)}
@@ -447,7 +729,6 @@ export function JobManagement({
               ))}
             </select>
 
-            {/* 关联舱室筛选 */}
             <select
               value={spaceFilter}
               onChange={(e) => setSpaceFilter(e.target.value)}
@@ -459,7 +740,7 @@ export function JobManagement({
               ))}
             </select>
 
-            {(searchKeyword || levelFilter !== 'all' || projectFilter !== 'all' || spaceFilter !== 'all') && (
+            {(searchKeyword || levelFilter !== 'all' || projectFilter !== 'all' || spaceFilter !== 'all' || stateFilter !== 'all') && (
               <button
                 type="button"
                 onClick={() => {
@@ -467,51 +748,49 @@ export function JobManagement({
                   setLevelFilter('all');
                   setProjectFilter('all');
                   setSpaceFilter('all');
+                  setStateFilter('all');
                 }}
                 className="text-xs text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer font-medium"
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>重置</span>
+                <span>重置筛选</span>
               </button>
             )}
-          </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="text-xs text-slate-500 font-medium hidden sm:block">
-              共 <strong className="text-blue-600 font-bold">{filteredPermits.length}</strong> 份审批表
+            <div className="ml-auto text-[11px] text-slate-500 hidden xl:flex items-center gap-1.5">
+              <Lock className="w-3 h-3 text-slate-400" />
+              <span>
+                {rolePerspective === 'approver'
+                  ? '审批/验收人视角：草稿单据已自动隔离不可见，终态单据严格只读'
+                  : '发起人视角：仅草稿支持删除，审批中已有节点通过禁止撤回'}
+              </span>
             </div>
-
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg border border-slate-300 flex items-center gap-1.5 transition-all cursor-pointer"
-              title="导出审批台账与三联归档汇总"
-            >
-              <Download className="w-3.5 h-3.5 text-slate-600" />
-              <span>导出台账</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setEditingPermit(null);
-                setPreselectedWfIdForCreate(undefined);
-                setIsCreateModalOpen(true);
-              }}
-              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg shadow-2xs flex items-center gap-1.5 transition-all cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>作业票申请</span>
-            </button>
           </div>
+
+          {actionBannerError && (
+            <div className="px-3.5 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+                <span>{actionBannerError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionBannerError('')}
+                className="text-red-500 hover:text-red-700 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* 综合审批表列表 (集成关联作业面 + 气体检测台账 + 全生命周期核验) */}
+        {/* 综合审批表列表 */}
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50/90 text-slate-600 border-b border-slate-200 font-semibold select-none">
                 <th className="py-3 px-3 whitespace-nowrap">审批单号</th>
+                <th className="py-3 px-3 whitespace-nowrap">单据状态</th>
                 <th className="py-3 px-3 whitespace-nowrap">申请人</th>
                 <th className="py-3 px-3 whitespace-nowrap">申请部门</th>
                 <th className="py-3 px-3 whitespace-nowrap">等级</th>
@@ -525,19 +804,30 @@ export function JobManagement({
             <tbody className="divide-y divide-slate-100">
               {filteredPermits.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-400">
+                  <td colSpan={10} className="py-12 text-center text-slate-400">
                     <FileCheck2 className="w-8 h-8 mx-auto mb-2 text-slate-300" />
                     <div>暂无符合筛选条件的有限空间作业审批表</div>
                   </td>
                 </tr>
               ) : (
                 filteredPermits.map((p) => {
+                  const canonicalState = normalizePermitState(p.status);
+                  const stateMeta = PERMIT_STATE_META[canonicalState];
+
                   return (
                       <tr key={p.id} className="hover:bg-blue-50/20 transition-colors">
 
                         {/* 审批单号 */}
                         <td className="py-3 px-3 font-mono font-bold text-slate-900 text-xs whitespace-nowrap">
                           {p.permitNo}
+                        </td>
+
+                        {/* 单据状态 */}
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border inline-flex items-center gap-1.5 ${stateMeta.badgeClass}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${stateMeta.dotClass}`} />
+                            <span>{stateMeta.label}</span>
+                          </span>
                         </td>
 
                         {/* 申请人 */}
@@ -556,11 +846,11 @@ export function JobManagement({
                         <td className="py-3 px-3 whitespace-nowrap">
                           {p.level === 'level_1' ? (
                             <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-red-100 text-red-700 border border-red-300 inline-block">
-                              一级空间
+                              一级
                             </span>
                           ) : (
                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-700 border border-blue-300 inline-block">
-                              二级空间
+                              二级
                             </span>
                           )}
                         </td>
@@ -573,7 +863,7 @@ export function JobManagement({
                             const extraCount = spaces.length - 1;
                             const isPopoverOpen = activeSpacePopover?.permitId === p.id;
                             return (
-                              <div className="flex items-center gap-1.5 min-w-0 max-w-[230px]">
+                              <div className="flex items-center gap-1.5 min-w-0 max-w-[210px]">
                                 <Layers className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                                 <span
                                   className="font-bold text-slate-800 truncate"
@@ -628,40 +918,139 @@ export function JobManagement({
                           </div>
                         </td>
 
-                        {/* 操作 */}
+                        {/* 操作区：严格按 提交、确认验收、编辑、查看、删除 顺序排列（复制新建已移至查看详情中） */}
                         <td className="py-3 px-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5 justify-end flex-nowrap whitespace-nowrap">
-                            {p.status === 'working' && (
+                            {/* 1. 提交（草稿 · 发起人） */}
+                            {canonicalState === 'draft' && rolePerspective === 'initiator' && (
                               <button
                                 type="button"
-                                onClick={() => handleOpenCloseAcceptance(p)}
-                                className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded font-bold text-xs transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs whitespace-nowrap shrink-0"
-                                title="全员撤出清点与确认验收闭环销号"
+                                onClick={() => handleSubmitDraftPermit(p)}
+                                className="px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
                               >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <Send className="w-3 h-3" />
+                                <span>提交</span>
+                              </button>
+                            )}
+
+                            {/* 审批处理（审批中 · 审批人） */}
+                            {canonicalState === 'pending_approval' && rolePerspective === 'approver' && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenApprovalModal(p)}
+                                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                                title="支持：同意、驳回、拒绝（终结）、转审、加签"
+                              >
+                                <FileSignature className="w-3 h-3" />
+                                <span>审批处理</span>
+                              </button>
+                            )}
+
+                            {/* 2. 确认验收（作业中 · 发起人 / 待验收 · 审批验收人） */}
+                            {canonicalState === 'working' && rolePerspective === 'initiator' && (
+                              <button
+                                type="button"
+                                onClick={() => openTransitionDialog({ type: 'report_completion', permit: p })}
+                                className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                              >
+                                <ClipboardCheck className="w-3 h-3" />
                                 <span>确认验收</span>
                               </button>
                             )}
-                            {p.status === 'rejected' && (
+
+                            {canonicalState === 'pending_acceptance' && rolePerspective === 'approver' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenCloseAcceptance(p)}
+                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                                >
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>确认验收</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openTransitionDialog({ type: 'return_acceptance', permit: p })}
+                                  className="px-2 py-1 bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1"
+                                  title="现场核验不合格，退回至作业中"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>验收退回</span>
+                                </button>
+                              </>
+                            )}
+
+                            {/* 强制中止（作废）（作业中 · 审批/验收人） */}
+                            {canonicalState === 'working' && rolePerspective === 'approver' && (
                               <button
                                 type="button"
-                                onClick={() => handleEditRejectedPermit(p)}
-                                className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded font-bold text-xs transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs whitespace-nowrap shrink-0"
-                                title="修改被驳回的作业票内容并重新提交审核"
+                                onClick={() =>
+                                  openTransitionDialog({
+                                    type: 'cancel_permit',
+                                    permit: p,
+                                    isForced: true,
+                                    requireReason: true
+                                  })
+                                }
+                                className="px-2.5 py-1 bg-red-600 hover:bg-red-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                                title="异常情况强制中止作业并作废，必填中止原因"
                               >
-                                <Edit3 className="w-3.5 h-3.5" />
-                                <span>修改</span>
+                                <StopCircle className="w-3 h-3" />
+                                <span>强制中止（作废）</span>
                               </button>
                             )}
+
+                            {/* 3. 编辑（草稿 / 已驳回 / 已撤回 · 发起人） */}
+                            {(canonicalState === 'draft' || canonicalState === 'rejected' || canonicalState === 'withdrawn') &&
+                              rolePerspective === 'initiator' && (
+                              <button
+                                type="button"
+                                onClick={() => handleEditPermit(p)}
+                                className={
+                                  canonicalState === 'draft'
+                                    ? 'px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded font-semibold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 border border-slate-300'
+                                    : 'px-2 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs'
+                                }
+                              >
+                                <Edit3 className={`w-3 h-3 ${canonicalState === 'draft' ? 'text-blue-600' : ''}`} />
+                                <span>编辑</span>
+                              </button>
+                            )}
+
+                            {/* 4. 查看 / 查看历史 */}
                             <button
                               type="button"
-                              onClick={() => handleViewDetail(p)}
-                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded font-semibold text-xs transition-colors cursor-pointer inline-flex items-center gap-1 border border-slate-300 whitespace-nowrap shrink-0"
-                              title="查看作业票只读全量详情"
+                              onClick={() =>
+                                handleViewDetail(
+                                  p,
+                                  (canonicalState === 'rejected' || canonicalState === 'withdrawn') && rolePerspective === 'approver'
+                                    ? 'approval'
+                                    : 'overview',
+                                  true
+                                )
+                              }
+                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded font-semibold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 border border-slate-300"
                             >
-                              <Eye className="w-3.5 h-3.5 text-blue-600" />
-                              <span>查看详情</span>
+                              <Eye className="w-3 h-3 text-blue-600" />
+                              <span>
+                                {(canonicalState === 'rejected' || canonicalState === 'withdrawn') && rolePerspective === 'approver'
+                                  ? '查看历史'
+                                  : '查看'}
+                              </span>
                             </button>
+
+                            {/* 5. 删除（草稿 · 发起人） */}
+                            {canonicalState === 'draft' && rolePerspective === 'initiator' && (
+                              <button
+                                type="button"
+                                onClick={() => openTransitionDialog({ type: 'physical_delete', permit: p })}
+                                className="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1"
+                                title="仅草稿状态支持删除，删除后数据直接清除"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>删除</span>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -673,26 +1062,31 @@ export function JobManagement({
         </div>
       </div>
 
-      {/* 弹窗：办理 / 修改有限空间作业审批表 */}
+      {/* 弹窗：办理 / 编辑 / 复制新建 有限空间作业审批表 */}
       {isCreateModalOpen && (
         <ConfinedSpacePermitModal
           isOpen={isCreateModalOpen}
           onClose={() => {
             setIsCreateModalOpen(false);
             setEditingPermit(null);
+            setCopyFromPermit(null);
           }}
           onSubmit={handlePermitModalSubmit}
           preselectedWorkfaceId={preselectedWfIdForCreate}
           editingPermit={editingPermit}
+          copyFromPermit={copyFromPermit}
         />
       )}
 
-      {/* 弹窗：审批表核验与全生命周期管控 (作业前/中/后闭环) */}
+      {/* 弹窗：审批表核验详情 */}
       {selectedPermitForDetail && (
         <ConfinedSpacePermitDetailModal
           isOpen={Boolean(selectedPermitForDetail)}
           permit={selectedPermitForDetail}
           currentUser={currentUser}
+          rolePerspective={rolePerspective}
+          onCopyCreate={handleCopyCreatePermit}
+          enableDetailLifecycleActions={true}
           onClose={() => {
             setSelectedPermitForDetail(null);
             setAutoOpenCloseModal(false);
@@ -702,6 +1096,186 @@ export function JobManagement({
           isReadOnly={detailModalReadOnly}
           autoOpenCloseModal={autoOpenCloseModal}
         />
+      )}
+
+      {/* 弹窗：审批中 -> 审批人多模式处理（同意 / 驳回 / 拒绝 / 转审 / 加签） */}
+      {stepModalContext && (
+        <StepApprovalModal
+          isOpen={Boolean(stepModalContext)}
+          permit={stepModalContext.permit}
+          stepIndex={stepModalContext.stepIndex}
+          currentUser={currentUser}
+          onClose={() => setStepModalContext(null)}
+          onSubmitApproval={handleStepApprovalSubmit}
+          onExtendedAction={(updatedPermit) => {
+            handleUpdatePermit(updatedPermit);
+            setStepModalContext(null);
+          }}
+        />
+      )}
+
+      {/* 弹窗：状态机流转操作确认与必填原因校验 */}
+      {transitionDialog && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-bold">
+                <AlertTriangle className="w-4 h-4 text-amber-400" />
+                <span>
+                  {transitionDialog.type === 'physical_delete' && '删除草稿作业票'}
+                  {transitionDialog.type === 'cancel_permit' &&
+                    (transitionDialog.isForced ? '强制中止作业并作废单据' : transitionDialog.requireReason ? '作业中申请作废' : '单据作废确认')}
+                  {transitionDialog.type === 'report_completion' && '确认验收'}
+                  {transitionDialog.type === 'return_acceptance' && '现场核验退回至作业中'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTransitionDialog(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmTransitionDialog} className="p-5 space-y-3.5 text-xs">
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                <div className="font-mono font-bold text-slate-900">{transitionDialog.permit.permitNo}</div>
+                <div className="text-slate-600">{transitionDialog.permit.confinedSpaceName} · {transitionDialog.permit.projectName}</div>
+              </div>
+
+              {transitionDialog.type === 'physical_delete' ? (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 leading-relaxed">
+                  该单据处于<strong>草稿</strong>状态，执行删除后数据将直接清除且不可恢复。是否确认删除？
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <label className="block font-bold text-slate-700">
+                    {transitionDialog.type === 'cancel_permit' && (
+                      <>
+                        {transitionDialog.isForced ? '强制中止 / 作废原因' : '作废原因'}
+                        {transitionDialog.requireReason ? <span className="text-red-500"> *（作业中作废必填）</span> : '（选填）'}
+                      </>
+                    )}
+                    {transitionDialog.type === 'report_completion' && '完工清场与验收说明（选填）'}
+                    {transitionDialog.type === 'return_acceptance' && (
+                      <>
+                        验收退回整改原因 <span className="text-red-500">*</span>
+                      </>
+                    )}
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={transitionInput}
+                    onChange={(e) => {
+                      setTransitionError('');
+                      setTransitionInput(e.target.value);
+                    }}
+                    placeholder={
+                      transitionDialog.type === 'report_completion'
+                        ? '例：全员与工器具已全部出舱，照明电缆已撤除，提请安全验收。'
+                        : transitionDialog.type === 'return_acceptance'
+                          ? '请说明现场核验发现的未清场或安全隐患问题...'
+                          : transitionDialog.type === 'cancel_permit' && transitionDialog.requireReason
+                            ? '请必填作业中作废或强制中止的具体原因...'
+                            : '请输入说明...'
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              )}
+
+              {transitionError && (
+                <div className="p-2 rounded bg-red-50 border border-red-200 text-red-700 text-[11px] font-semibold flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{transitionError}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setTransitionDialog(null)}
+                  className="px-3.5 py-1.5 text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 font-semibold cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className={`px-4 py-1.5 text-white rounded-lg font-bold shadow-2xs cursor-pointer ${
+                    transitionDialog.type === 'physical_delete' || transitionDialog.type === 'cancel_permit'
+                      ? 'bg-red-600 hover:bg-red-700'
+                      : transitionDialog.type === 'return_acceptance'
+                        ? 'bg-orange-600 hover:bg-orange-700'
+                        : 'bg-blue-600 hover:bg-blue-700'
+                  }`}
+                >
+                  确认执行
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 弹窗：二、单据状态与操作权限限制矩阵 */}
+      {isMatrixModalOpen && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto"
+          onClick={() => setIsMatrixModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-5xl overflow-hidden my-6 max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <Table2 className="w-4 h-4 text-cyan-400" />
+                <span className="text-sm font-bold">二、单据状态与操作权限限制矩阵</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMatrixModalOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="overflow-auto p-5">
+              <table className="w-full text-left border-collapse text-xs border border-slate-200">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold">
+                    <th className="py-2.5 px-3 w-36 border-r border-slate-200">单据状态</th>
+                    <th className="py-2.5 px-3 w-52 border-r border-slate-200">发起人（作业方）可执行操作</th>
+                    <th className="py-2.5 px-3 w-56 border-r border-slate-200">审批 / 验收人（管理/安全方）可执行操作</th>
+                    <th className="py-2.5 px-3">核心限制与数据约束</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {PERMIT_STATE_MACHINE_LIST.map(meta => (
+                    <tr key={meta.state} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-3 border-r border-slate-200 font-bold text-slate-900">
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] border inline-flex items-center gap-1.5 ${meta.badgeClass}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${meta.dotClass}`} />
+                          <span>{meta.label}</span>
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 border-r border-slate-200 text-slate-800 font-medium">
+                        {meta.initiatorOpsText}
+                      </td>
+                      <td className="py-2.5 px-3 border-r border-slate-200 text-slate-800 font-medium">
+                        {meta.approverOpsText}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600 leading-relaxed">
+                        {meta.constraintText}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* 多作业区域悬浮/点击清单浮层 */}

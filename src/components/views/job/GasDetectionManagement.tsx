@@ -156,10 +156,14 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
     saveStoredConfinedPermits(nextPermits);
   };
 
-  // 按作业票聚合气体检测数据（默认包含待检测作业票，作废且无记录的作业票不纳入待检提醒）
+  // 按作业票聚合气体检测数据（默认包含待检测作业票，草稿/作废/拒绝且无记录的作业票不纳入待检提醒）
   const allPermitRows = useMemo<PermitGasRow[]>(() => {
     return permits
-      .filter(permit => permit.status !== 'cancelled' || (permit.gasChecks && permit.gasChecks.length > 0))
+      .filter(
+        permit =>
+          (permit.status !== 'cancelled' && permit.status !== 'draft' && permit.status !== 'refused') ||
+          (permit.gasChecks && permit.gasChecks.length > 0)
+      )
       .map(permit => {
         const sortedChecks = [...(permit.gasChecks || [])].sort((a, b) =>
           (b.testTime || '').localeCompare(a.testTime || '')

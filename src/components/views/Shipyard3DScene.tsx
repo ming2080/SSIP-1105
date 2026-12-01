@@ -39,6 +39,7 @@ import {
   AlertTriangle,
   Camera,
   Compass,
+  MapPin,
   Radio,
   Ship,
   User,
@@ -60,7 +61,7 @@ export interface ProjectMarkerInput {
 
 interface ProjectedPin {
   key: string;
-  kind: 'worker_group' | 'device';
+  kind: 'worker_group' | 'device' | 'pick_marker';
   worldPos: THREE.Vector3;
   // Worker group payload
   workers?: (YardWorkerPoint | ProjectMarkerInput)[];
@@ -69,6 +70,9 @@ interface ProjectedPin {
   // Device payload
   device?: SpatialDevice;
   accentColor?: string;
+  // Pick marker payload
+  pickCoords?: { x: number; y: number; z: number };
+  pickLabel?: string;
 }
 
 interface Shipyard3DSceneProps {
@@ -93,6 +97,10 @@ interface Shipyard3DSceneProps {
   spatialDevices?: SpatialDevice[];
   yardWorkers?: YardWorkerPoint[];
   projectMarkers?: ProjectMarkerInput[];
+  pickMode?: boolean;
+  pickedPoint3d?: { x: number; y: number; z: number } | null;
+  pickedLabel?: string;
+  onPickPosition3d?: (pos: { x: number; y: number; z: number }) => void;
   onBackgroundClick?: (e?: React.MouseEvent) => void;
   onSelectProject?: (projectId: string) => void;
   onSelectFenceId?: (fenceId: string) => void;
@@ -207,6 +215,10 @@ export function Shipyard3DScene({
   spatialDevices = [],
   yardWorkers = [],
   projectMarkers = [],
+  pickMode = false,
+  pickedPoint3d = null,
+  pickedLabel,
+  onPickPosition3d,
   onBackgroundClick,
   onSelectProject,
   onSelectFenceId,
@@ -258,6 +270,12 @@ export function Shipyard3DScene({
   const onSelectFenceIdRef = useRef(onSelectFenceId);
   onSelectFenceIdRef.current = onSelectFenceId;
 
+  const pickModeRef = useRef(pickMode);
+  pickModeRef.current = pickMode;
+
+  const onPickPosition3dRef = useRef(onPickPosition3d);
+  onPickPosition3dRef.current = onPickPosition3d;
+
   const activePopupKeyRef = useRef(activePopupKey);
   activePopupKeyRef.current = activePopupKey;
 
@@ -270,6 +288,8 @@ export function Shipyard3DScene({
   const controlsRef = useRef<OrbitControls | null>(null);
   const activeGroupRef = useRef<THREE.Group | null>(null);
   const overlayGroupRef = useRef<THREE.Group | null>(null);
+  const pickMarkerGroupRef = useRef<THREE.Group | null>(null);
+  const waterMeshRef = useRef<THREE.Mesh | null>(null);
   const shipHandleRef = useRef<LayeredShipHandle | null>(null);
   const baseProjectShipYRef = useRef<number>(-0.25);
 
@@ -399,6 +419,26 @@ export function Shipyard3DScene({
       }
     }
 
+    if (
+      pickedPoint3d &&
+      Number.isFinite(pickedPoint3d.x) &&
+      Number.isFinite(pickedPoint3d.y) &&
+      Number.isFinite(pickedPoint3d.z)
+    ) {
+      const markerHeightOffset = viewScope === 'project' ? 3.2 : 6.8;
+      pins.push({
+        key: 'pick-marker-3d',
+        kind: 'pick_marker',
+        worldPos: new THREE.Vector3(
+          pickedPoint3d.x,
+          pickedPoint3d.y + markerHeightOffset,
+          pickedPoint3d.z
+        ),
+        pickCoords: pickedPoint3d,
+        pickLabel: pickedLabel,
+      });
+    }
+
     return { deviceSpecs3d: devSpecs, workerSpecs3d: wSpecs, projectedPins: pins };
   }, [
     viewScope,
@@ -410,6 +450,8 @@ export function Shipyard3DScene({
     spatialDevices,
     yardWorkers,
     projectMarkers,
+    pickedPoint3d,
+    pickedLabel,
   ]);
 
   const projectedPinsRef = useRef<ProjectedPin[]>(projectedPins);
@@ -513,11 +555,61 @@ export function Shipyard3DScene({
     scene.add(fillLight);
 
     const { water, waterNormals, skyMat, cloudGroup } = buildDaytimeSkyAndWater(scene, qualityMode);
+    waterMeshRef.current = water;
 
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
+    const fallbackGroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const fallbackHitPoint = new THREE.Vector3();
     let downPos: { x: number; y: number } | null = null;
     let lastHoverCheckMs = 0;
+
+    const isHierarchyVisible = (obj: THREE.Object3D): boolean => {
+      let curr: THREE.Object3D | null = obj;
+      while (curr) {
+        if (!curr.visible) return false;
+        if (curr === berthHighlightRef.current || curr === pickMarkerGroupRef.current) return false;
+        if (curr.userData?.fenceId || curr.userData?.ignorePick) return false;
+        curr = curr.parent;
+      }
+      return true;
+    };
+
+    const pickWorldPoint = (clientX: number, clientY: number): { x: number; y: number; z: number } | null => {
+      const rect = containerRectRef.current;
+      const rw = rect.width || window.innerWidth;
+      const rh = rect.height || window.innerHeight;
+      pointerNdc.x = ((clientX - rect.left) / rw) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rh) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+
+      const targets: THREE.Object3D[] = [];
+      if (activeGroupRef.current) targets.push(activeGroupRef.current);
+      if (waterMeshRef.current) targets.push(waterMeshRef.current);
+
+      if (targets.length > 0) {
+        const hits = raycaster.intersectObjects(targets, true);
+        const solidHit = hits.find(
+          (h) => h.object instanceof THREE.Mesh && isHierarchyVisible(h.object)
+        );
+        if (solidHit) {
+          return {
+            x: Number(solidHit.point.x.toFixed(2)),
+            y: Number(Math.max(0, solidHit.point.y).toFixed(2)),
+            z: Number(solidHit.point.z.toFixed(2)),
+          };
+        }
+      }
+
+      if (raycaster.ray.intersectPlane(fallbackGroundPlane, fallbackHitPoint)) {
+        return {
+          x: Number(fallbackHitPoint.x.toFixed(2)),
+          y: 0,
+          z: Number(fallbackHitPoint.z.toFixed(2)),
+        };
+      }
+      return null;
+    };
 
     const getHitObject = (clientX: number, clientY: number) => {
       const rect = containerRectRef.current;
@@ -562,6 +654,11 @@ export function Shipyard3DScene({
     };
 
     const handlePointerMove = (e: PointerEvent) => {
+      if (pickModeRef.current) {
+        renderer.domElement.style.cursor = e.buttons !== 0 ? 'grabbing' : 'crosshair';
+        setHoveredVessel((prev) => (prev ? null : prev));
+        return;
+      }
       if (e.buttons !== 0 || cameraTweenRef.current.active) {
         setHoveredVessel((prev) => (prev ? null : prev));
         return;
@@ -595,6 +692,14 @@ export function Shipyard3DScene({
       const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
       downPos = null;
       if (dist >= 5 || e.button !== 0) return;
+
+      if (pickModeRef.current) {
+        const picked = pickWorldPoint(e.clientX, e.clientY);
+        if (picked && onPickPosition3dRef.current) {
+          onPickPosition3dRef.current(picked);
+        }
+        return;
+      }
 
       const hit = getHitObject(e.clientX, e.clientY);
       if (hit?.type === 'vessel' && !hit.meta.isTugboat && onSelectProjectRef.current) {
@@ -836,6 +941,8 @@ export function Shipyard3DScene({
       sceneRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
+      waterMeshRef.current = null;
+      pickMarkerGroupRef.current = null;
       pinRenderCacheRef.current.clear();
       lastPopupTransformRef.current = '';
     };
@@ -966,6 +1073,88 @@ export function Shipyard3DScene({
     cameraTweenRef.current.active = true;
   }, [cameraPreset, presetVersion, viewScope, isPanelsVisible]);
 
+  // 6. Live 3D coordinate pick beacon marker
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+
+    if (pickMarkerGroupRef.current) {
+      scene.remove(pickMarkerGroupRef.current);
+      disposeObjectTree(pickMarkerGroupRef.current);
+      pickMarkerGroupRef.current = null;
+    }
+
+    if (
+      !pickedPoint3d ||
+      !Number.isFinite(pickedPoint3d.x) ||
+      !Number.isFinite(pickedPoint3d.y) ||
+      !Number.isFinite(pickedPoint3d.z)
+    ) {
+      return;
+    }
+
+    const markerGroup = new THREE.Group();
+    markerGroup.name = 'PickMarker3D';
+    markerGroup.position.set(pickedPoint3d.x, pickedPoint3d.y, pickedPoint3d.z);
+    const scaleFactor = viewScope === 'project' ? 0.45 : 1.0;
+    markerGroup.scale.setScalar(scaleFactor);
+
+    const outerRingGeo = new THREE.RingGeometry(1.4, 2.0, 32);
+    outerRingGeo.rotateX(-Math.PI / 2);
+    const outerRingMat = new THREE.MeshBasicMaterial({
+      color: 0x00e5ff,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const outerRing = new THREE.Mesh(outerRingGeo, outerRingMat);
+    outerRing.position.y = 0.08;
+    markerGroup.add(outerRing);
+
+    const innerDiscGeo = new THREE.CircleGeometry(0.65, 24);
+    innerDiscGeo.rotateX(-Math.PI / 2);
+    const innerDiscMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.7,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const innerDisc = new THREE.Mesh(innerDiscGeo, innerDiscMat);
+    innerDisc.position.y = 0.1;
+    markerGroup.add(innerDisc);
+
+    const poleGeo = new THREE.CylinderGeometry(0.14, 0.14, 5.4, 12);
+    const poleMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
+    const pole = new THREE.Mesh(poleGeo, poleMat);
+    pole.position.y = 2.75;
+    markerGroup.add(pole);
+
+    const headGeo = new THREE.SphereGeometry(0.75, 18, 18);
+    const headMat = new THREE.MeshStandardMaterial({
+      color: 0x00e5ff,
+      emissive: 0x00b8d4,
+      emissiveIntensity: 0.75,
+      roughness: 0.2,
+      metalness: 0.3,
+    });
+    const head = new THREE.Mesh(headGeo, headMat);
+    head.position.y = 5.65;
+    markerGroup.add(head);
+
+    scene.add(markerGroup);
+    pickMarkerGroupRef.current = markerGroup;
+
+    return () => {
+      if (pickMarkerGroupRef.current === markerGroup) {
+        scene.remove(markerGroup);
+        disposeObjectTree(markerGroup);
+        pickMarkerGroupRef.current = null;
+      }
+    };
+  }, [pickedPoint3d?.x, pickedPoint3d?.y, pickedPoint3d?.z, viewScope, qualityMode]);
+
   if (webglError) {
     return (
       <div className={`relative w-full h-full bg-[#020b14] flex flex-col items-center justify-center text-[#8ab4f8] ${className}`}>
@@ -1074,6 +1263,31 @@ export function Shipyard3DScene({
                     ? `${pin.area || '作业区'} (${count}人)`
                     : `${(pin.workers[0] as { name: string }).name} · ${(pin.workers[0] as { role: string }).role}`}
                 </div>
+              </div>
+            );
+          }
+
+          if (pin.kind === 'pick_marker' && pin.pickCoords) {
+            return (
+              <div
+                key={pin.key}
+                ref={(el) => {
+                  if (el) pinElsRef.current.set(pin.key, el);
+                  else pinElsRef.current.delete(pin.key);
+                }}
+                className="absolute top-0 left-0 pointer-events-none flex flex-col items-center z-20"
+                style={{ opacity: 0 }}
+              >
+                <div className="bg-[#041731]/95 text-cyan-200 border border-cyan-400/80 text-[11px] font-mono font-bold px-2.5 py-1.5 rounded-lg shadow-[0_6px_20px_rgba(0,0,0,0.75)] whitespace-nowrap flex flex-col items-center gap-0.5">
+                  <div className="flex items-center gap-1.5 text-white">
+                    <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                    <span className="font-sans font-bold text-xs">{pin.pickLabel || '设备定位坐标'}</span>
+                  </div>
+                  <div className="text-[10px] text-cyan-300">
+                    X: {pin.pickCoords.x} · Y: {pin.pickCoords.y} · Z: {pin.pickCoords.z}
+                  </div>
+                </div>
+                <div className="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[6px] border-t-cyan-400/80 -mt-[1px]" />
               </div>
             );
           }
