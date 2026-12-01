@@ -113,6 +113,8 @@ export function JobManagement({
   const [detailModalTab, setDetailModalTab] = useState<'overview' | 'gas' | 'approval' | 'closure'>('overview');
   const [detailModalReadOnly, setDetailModalReadOnly] = useState<boolean>(true);
   const [autoOpenCloseModal, setAutoOpenCloseModal] = useState<boolean>(false);
+  const [closeModalInitialAction, setCloseModalInitialAction] = useState<'accept' | 'return'>('accept');
+  const [acceptanceModeByPermit, setAcceptanceModeByPermit] = useState<Record<string, 'accept' | 'return'>>({});
   const [preselectedWfIdForCreate, setPreselectedWfIdForCreate] = useState<string | undefined>(undefined);
   const [editingPermit, setEditingPermit] = useState<ConfinedSpacePermit | null>(null);
   const [copyFromPermit, setCopyFromPermit] = useState<ConfinedSpacePermit | null>(null);
@@ -161,9 +163,15 @@ export function JobManagement({
     setSelectedPermitForDetail(p);
   };
 
-  // 打开完工确认验收入口（待验收状态由验收人核验现场后确认验收）
-  const handleOpenCloseAcceptance = (p: ConfinedSpacePermit) => {
-    if (!canExecutePermitAction(p, 'confirm_acceptance', rolePerspective).allowed) return;
+  // 打开完工现场验收处理弹窗（待验收状态互斥切换：确认验收 / 验收退回）
+  const handleOpenCloseAcceptance = (
+    p: ConfinedSpacePermit,
+    action: 'accept' | 'return' = 'accept'
+  ) => {
+    const actionKey = action === 'return' ? 'return_acceptance' : 'confirm_acceptance';
+    if (!canExecutePermitAction(p, actionKey, rolePerspective).allowed) return;
+    setAcceptanceModeByPermit(prev => ({ ...prev, [p.id]: action }));
+    setCloseModalInitialAction(action);
     setDetailModalTab('closure');
     setDetailModalReadOnly(false);
     setAutoOpenCloseModal(true);
@@ -429,7 +437,7 @@ export function JobManagement({
 
     if (transitionDialog.type === 'cancel_permit') {
       if (transitionDialog.requireReason && !trimmed) {
-        setTransitionError('处于“作业中”的单据作废/强制中止，必须填写明确的作废/中止原因');
+        setTransitionError('处于“作业中”的单据作废/中止，必须填写明确的作废/中止原因');
         return;
       }
       const updated = transitionCancelPermit(
@@ -788,17 +796,17 @@ export function JobManagement({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-slate-50/90 text-slate-600 border-b border-slate-200 font-semibold select-none">
-                <th className="py-3 px-3 whitespace-nowrap">审批单号</th>
-                <th className="py-3 px-3 whitespace-nowrap">单据状态</th>
-                <th className="py-3 px-3 whitespace-nowrap">申请人</th>
-                <th className="py-3 px-3 whitespace-nowrap">申请部门</th>
-                <th className="py-3 px-3 whitespace-nowrap">等级</th>
-                <th className="py-3 px-3 whitespace-nowrap">作业区域</th>
-                <th className="py-3 px-3 whitespace-nowrap">造船项目</th>
-                <th className="py-3 px-3 whitespace-nowrap">作业时间</th>
-                <th className="py-3 px-3 whitespace-nowrap">监护人/安全员</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap">操作</th>
+              <tr className="bg-slate-50/90 text-slate-600 border-b border-slate-200 text-[11px] font-semibold select-none">
+                <th className="py-2.5 pl-2.5 pr-1.5 whitespace-nowrap">审批单号</th>
+                <th className="py-2.5 px-1.5 whitespace-nowrap">申请人</th>
+                <th className="py-2.5 px-1.5 whitespace-nowrap">申请部门</th>
+                <th className="py-2.5 px-1.5 text-center whitespace-nowrap">等级</th>
+                <th className="py-2.5 px-1.5 whitespace-nowrap">作业区域</th>
+                <th className="py-2.5 px-1.5 whitespace-nowrap">造船项目</th>
+                <th className="py-2.5 px-1.5 whitespace-nowrap">作业时间</th>
+                <th className="py-2.5 px-1.5 whitespace-nowrap">监护人/安全员</th>
+                <th className="py-2.5 px-1.5 whitespace-nowrap">单据状态</th>
+                <th className="py-2.5 pl-1.5 pr-2.5 text-right whitespace-nowrap">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -813,60 +821,55 @@ export function JobManagement({
                 filteredPermits.map((p) => {
                   const canonicalState = normalizePermitState(p.status);
                   const stateMeta = PERMIT_STATE_META[canonicalState];
+                  const guardianDisplayName = (p.guardian || '')
+                    .replace(/\s*[（(][^）)]*[）)]\s*$/, '')
+                    .trim() || '-';
 
                   return (
                       <tr key={p.id} className="hover:bg-blue-50/20 transition-colors">
 
                         {/* 审批单号 */}
-                        <td className="py-3 px-3 font-mono font-bold text-slate-900 text-xs whitespace-nowrap">
+                        <td className="py-2 pl-2.5 pr-1.5 font-mono font-bold text-slate-900 text-[11px] whitespace-nowrap">
                           {p.permitNo}
                         </td>
 
-                        {/* 单据状态 */}
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border inline-flex items-center gap-1.5 ${stateMeta.badgeClass}`}>
-                            <span className={`w-1.5 h-1.5 rounded-full ${stateMeta.dotClass}`} />
-                            <span>{stateMeta.label}</span>
-                          </span>
-                        </td>
-
                         {/* 申请人 */}
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <div className="text-slate-900 font-semibold flex items-center gap-1.5">
-                            <span>{p.applicant}</span>
-                          </div>
+                        <td className="py-2 px-1.5 whitespace-nowrap">
+                          <span className="text-slate-900 font-semibold">{p.applicant}</span>
                         </td>
 
                         {/* 申请部门 */}
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <span className="text-slate-700">{p.department}</span>
+                        <td className="py-2 px-1.5 max-w-[96px]">
+                          <span className="block truncate text-slate-700" title={p.department}>
+                            {p.department}
+                          </span>
                         </td>
 
                         {/* 等级 */}
-                        <td className="py-3 px-3 whitespace-nowrap">
+                        <td className="py-2 px-1.5 text-center whitespace-nowrap">
                           {p.level === 'level_1' ? (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-red-100 text-red-700 border border-red-300 inline-block">
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-red-100 text-red-700 border border-red-300 inline-block">
                               一级
                             </span>
                           ) : (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-700 border border-blue-300 inline-block">
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-700 border border-blue-300 inline-block">
                               二级
                             </span>
                           )}
                         </td>
 
                         {/* 作业区域 */}
-                        <td className="py-3 px-3">
+                        <td className="py-2 px-1.5 max-w-[132px]">
                           {(() => {
                             const spaces = getPermitSpaces(p);
                             const primary = spaces[0];
                             const extraCount = spaces.length - 1;
                             const isPopoverOpen = activeSpacePopover?.permitId === p.id;
                             return (
-                              <div className="flex items-center gap-1.5 min-w-0 max-w-[210px]">
-                                <Layers className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                              <div className="flex items-center gap-1 min-w-0 max-w-[128px]">
+                                <Layers className="w-3 h-3 text-blue-600 shrink-0" />
                                 <span
-                                  className="font-bold text-slate-800 truncate"
+                                  className="font-semibold text-slate-800 truncate"
                                   title={primary.name}
                                 >
                                   {primary.name}
@@ -881,7 +884,7 @@ export function JobManagement({
                                       e.stopPropagation();
                                       openSpacePopover(p.id, e.currentTarget, true);
                                     }}
-                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold font-mono shrink-0 border transition-colors cursor-pointer ${
+                                    className={`px-1 py-0.2 rounded text-[10px] font-bold font-mono shrink-0 border transition-colors cursor-pointer ${
                                       isPopoverOpen
                                         ? 'bg-blue-600 text-white border-blue-600'
                                         : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
@@ -897,36 +900,54 @@ export function JobManagement({
                         </td>
 
                         {/* 造船项目 */}
-                        <td className="py-3 px-3">
-                          <span className="text-slate-700 font-medium">{p.projectName}</span>
+                        <td className="py-2 px-1.5 max-w-[116px]">
+                          <span className="block truncate text-slate-700 font-medium" title={p.projectName}>
+                            {p.projectName}
+                          </span>
                         </td>
 
-                        {/* 作业时间 */}
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <div className="text-[11px] text-slate-800 font-semibold flex items-center gap-1 font-mono">
-                            <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                            <span>{p.workStartTime.substring(5, 16)} ~ {p.workEndTime.substring(5, 16)}</span>
+                        {/* 作业时间（开始与结束分两行显示） */}
+                        <td className="py-1.5 px-1.5 whitespace-nowrap">
+                          <div className="text-[11px] leading-tight text-slate-800 font-mono tabular-nums space-y-0.5">
+                            <div className="flex items-center gap-0.5">
+                              <span className="text-[10px] text-slate-400 font-sans">起</span>
+                              <span className="font-semibold">{p.workStartTime.substring(5, 16)}</span>
+                            </div>
+                            <div className="flex items-center gap-0.5 text-slate-600">
+                              <span className="text-[10px] text-slate-400 font-sans">止</span>
+                              <span>{p.workEndTime.substring(5, 16)}</span>
+                            </div>
                           </div>
                         </td>
 
-                        {/* 专职监护 */}
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <div className="flex items-center gap-1 text-slate-800">
-                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            <span className="font-bold">{p.guardian}</span>
-                            <span className="text-[10px] text-slate-400 font-mono">({p.guardianPhone})</span>
+                        {/* 专职监护（仅显示人名） */}
+                        <td className="py-2 px-1.5 whitespace-nowrap">
+                          <div
+                            className="flex items-center gap-1 text-slate-800"
+                            title={p.guardianPhone ? `${p.guardian} (${p.guardianPhone})` : p.guardian}
+                          >
+                            <ShieldCheck className="w-3 h-3 text-emerald-600 shrink-0" />
+                            <span className="font-semibold">{guardianDisplayName}</span>
                           </div>
+                        </td>
+
+                        {/* 单据状态 */}
+                        <td className="py-2 px-1.5 whitespace-nowrap">
+                          <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold border inline-flex items-center gap-1 ${stateMeta.badgeClass}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${stateMeta.dotClass}`} />
+                            <span>{stateMeta.label}</span>
+                          </span>
                         </td>
 
                         {/* 操作区：严格按 提交、确认验收、编辑、查看、删除 顺序排列（复制新建已移至查看详情中） */}
-                        <td className="py-3 px-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5 justify-end flex-nowrap whitespace-nowrap">
+                        <td className="py-2 pl-1.5 pr-2.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1 justify-end flex-nowrap whitespace-nowrap">
                             {/* 1. 提交（草稿 · 发起人） */}
                             {canonicalState === 'draft' && rolePerspective === 'initiator' && (
                               <button
                                 type="button"
                                 onClick={() => handleSubmitDraftPermit(p)}
-                                className="px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                                className="px-1.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-0.5 shadow-2xs"
                               >
                                 <Send className="w-3 h-3" />
                                 <span>提交</span>
@@ -938,7 +959,7 @@ export function JobManagement({
                               <button
                                 type="button"
                                 onClick={() => handleOpenApprovalModal(p)}
-                                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                                className="px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
                                 title="支持：同意、驳回、拒绝（终结）、转审、加签"
                               >
                                 <FileSignature className="w-3 h-3" />
@@ -951,36 +972,52 @@ export function JobManagement({
                               <button
                                 type="button"
                                 onClick={() => openTransitionDialog({ type: 'report_completion', permit: p })}
-                                className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                                className="px-2 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
                               >
                                 <ClipboardCheck className="w-3 h-3" />
                                 <span>确认验收</span>
                               </button>
                             )}
 
-                            {canonicalState === 'pending_acceptance' && rolePerspective === 'approver' && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenCloseAcceptance(p)}
-                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                            {canonicalState === 'pending_acceptance' && rolePerspective === 'approver' && (() => {
+                              const activeAcceptanceMode = acceptanceModeByPermit[p.id] || 'accept';
+                              return (
+                                <div
+                                  className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5 gap-0.5"
+                                  role="group"
+                                  aria-label="验收互斥操作切换"
                                 >
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  <span>确认验收</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openTransitionDialog({ type: 'return_acceptance', permit: p })}
-                                  className="px-2 py-1 bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1"
-                                  title="现场核验不合格，退回至作业中"
-                                >
-                                  <RotateCcw className="w-3 h-3" />
-                                  <span>验收退回</span>
-                                </button>
-                              </>
-                            )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenCloseAcceptance(p, 'accept')}
+                                    className={`px-1.5 py-0.5 rounded font-bold text-[11px] transition-all cursor-pointer inline-flex items-center gap-0.5 ${
+                                      activeAcceptanceMode === 'accept'
+                                        ? 'bg-emerald-600 text-white shadow-2xs'
+                                        : 'text-slate-600 hover:text-emerald-700 hover:bg-white/80'
+                                    }`}
+                                    title="现场核验合格，确认验收闭环"
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>确认验收</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenCloseAcceptance(p, 'return')}
+                                    className={`px-1.5 py-0.5 rounded font-bold text-[11px] transition-all cursor-pointer inline-flex items-center gap-0.5 ${
+                                      activeAcceptanceMode === 'return'
+                                        ? 'bg-orange-600 text-white shadow-2xs'
+                                        : 'text-slate-600 hover:text-orange-700 hover:bg-white/80'
+                                    }`}
+                                    title="现场核验不合格，退回至作业中"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    <span>验收退回</span>
+                                  </button>
+                                </div>
+                              );
+                            })()}
 
-                            {/* 强制中止（作废）（作业中 · 审批/验收人） */}
+                            {/* 中止（作业中 · 审批/验收人） */}
                             {canonicalState === 'working' && rolePerspective === 'approver' && (
                               <button
                                 type="button"
@@ -992,11 +1029,11 @@ export function JobManagement({
                                     requireReason: true
                                   })
                                 }
-                                className="px-2.5 py-1 bg-red-600 hover:bg-red-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
-                                title="异常情况强制中止作业并作废，必填中止原因"
+                                className="px-2 py-1 bg-red-600 hover:bg-red-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                                title="异常情况中止作业并作废，必填中止原因"
                               >
                                 <StopCircle className="w-3 h-3" />
-                                <span>强制中止（作废）</span>
+                                <span>中止</span>
                               </button>
                             )}
 
@@ -1008,7 +1045,7 @@ export function JobManagement({
                                 onClick={() => handleEditPermit(p)}
                                 className={
                                   canonicalState === 'draft'
-                                    ? 'px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded font-semibold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 border border-slate-300'
+                                    ? 'px-1.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded font-semibold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-0.5 border border-slate-300'
                                     : 'px-2 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs'
                                 }
                               >
@@ -1029,7 +1066,7 @@ export function JobManagement({
                                   true
                                 )
                               }
-                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded font-semibold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 border border-slate-300"
+                              className="px-1.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded font-semibold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-0.5 border border-slate-300"
                             >
                               <Eye className="w-3 h-3 text-blue-600" />
                               <span>
@@ -1044,7 +1081,7 @@ export function JobManagement({
                               <button
                                 type="button"
                                 onClick={() => openTransitionDialog({ type: 'physical_delete', permit: p })}
-                                className="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1"
+                                className="px-1.5 py-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-0.5"
                                 title="仅草稿状态支持删除，删除后数据直接清除"
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -1095,6 +1132,7 @@ export function JobManagement({
           initialTab={detailModalTab}
           isReadOnly={detailModalReadOnly}
           autoOpenCloseModal={autoOpenCloseModal}
+          initialCloseAction={closeModalInitialAction}
         />
       )}
 
@@ -1124,7 +1162,7 @@ export function JobManagement({
                 <span>
                   {transitionDialog.type === 'physical_delete' && '删除草稿作业票'}
                   {transitionDialog.type === 'cancel_permit' &&
-                    (transitionDialog.isForced ? '强制中止作业并作废单据' : transitionDialog.requireReason ? '作业中申请作废' : '单据作废确认')}
+                    (transitionDialog.isForced ? '中止作业并作废单据' : transitionDialog.requireReason ? '作业中申请作废' : '单据作废确认')}
                   {transitionDialog.type === 'report_completion' && '确认验收'}
                   {transitionDialog.type === 'return_acceptance' && '现场核验退回至作业中'}
                 </span>
@@ -1153,7 +1191,7 @@ export function JobManagement({
                   <label className="block font-bold text-slate-700">
                     {transitionDialog.type === 'cancel_permit' && (
                       <>
-                        {transitionDialog.isForced ? '强制中止 / 作废原因' : '作废原因'}
+                        {transitionDialog.isForced ? '中止 / 作废原因' : '作废原因'}
                         {transitionDialog.requireReason ? <span className="text-red-500"> *（作业中作废必填）</span> : '（选填）'}
                       </>
                     )}
@@ -1177,7 +1215,7 @@ export function JobManagement({
                         : transitionDialog.type === 'return_acceptance'
                           ? '请说明现场核验发现的未清场或安全隐患问题...'
                           : transitionDialog.type === 'cancel_permit' && transitionDialog.requireReason
-                            ? '请必填作业中作废或强制中止的具体原因...'
+                            ? '请必填作业中作废或中止的具体原因...'
                             : '请输入说明...'
                     }
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"

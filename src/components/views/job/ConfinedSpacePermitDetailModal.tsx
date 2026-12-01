@@ -63,7 +63,8 @@ import {
   getPermitCountdownInfo,
   canExecutePermitAction,
   transitionWithdrawPending,
-  transitionCancelPermit
+  transitionCancelPermit,
+  transitionReturnAcceptance
 } from '@/src/data/permitStateMachine';
 import { getStoredWorkfaces, WorkfaceRecord, WorkfacePersonnel } from '@/src/data/workfaceData';
 import { MOCK_PERSONNEL_LIST } from '@/src/data/mockPersonnel';
@@ -91,6 +92,7 @@ interface ConfinedSpacePermitDetailModalProps {
   initialTab?: ConfinedSpaceDetailTab;
   isReadOnly?: boolean;
   autoOpenCloseModal?: boolean;
+  initialCloseAction?: 'accept' | 'return';
   hideClosureTab?: boolean;
   approvalTabLabel?: string;
   showApprovalHistoryMode?: boolean;
@@ -108,6 +110,7 @@ export function ConfinedSpacePermitDetailModal({
   initialTab = 'overview',
   isReadOnly = false,
   autoOpenCloseModal = false,
+  initialCloseAction = 'accept',
   hideClosureTab = false,
   approvalTabLabel = '审批流转',
   showApprovalHistoryMode = true,
@@ -132,8 +135,10 @@ export function ConfinedSpacePermitDetailModal({
   const [routineCo, setRoutineCo] = useState<number>(5);
   const [routineLel, setRoutineLel] = useState<number>(0.8);
 
-  // 完工验收闭环表单
+  // 完工验收闭环表单（确认验收 / 验收退回互斥切换）
   const [showCloseModal, setShowCloseModal] = useState<boolean>(false);
+  const [closeActionMode, setCloseActionMode] = useState<'accept' | 'return'>(initialCloseAction || 'accept');
+  const [returnReason, setReturnReason] = useState<string>('');
   const [isCustomConfirmer, setIsCustomConfirmer] = useState<boolean>(false);
   const [closeError, setCloseError] = useState<string>('');
   const [closeChecks, setCloseChecks] = useState({
@@ -192,6 +197,8 @@ export function ConfinedSpacePermitDetailModal({
       setActiveTab(initialTab || 'overview');
       setIsAllSpacesExpanded(false);
       setIsCustomConfirmer(false);
+      setCloseActionMode(initialCloseAction || 'accept');
+      setReturnReason('');
       setCloseError('');
       setDetailTransitionDialog(null);
       setDetailTransitionInput('');
@@ -214,11 +221,12 @@ export function ConfinedSpacePermitDetailModal({
     } else {
       setShowCloseModal(false);
       setCloseError('');
+      setReturnReason('');
       setDetailTransitionDialog(null);
       setDetailTransitionError('');
       setDetailActionError('');
     }
-  }, [isOpen, initialTab, permit?.id, defaultConfirmerName, autoOpenCloseModal, permit?.status, isReadOnly]);
+  }, [isOpen, initialTab, permit?.id, defaultConfirmerName, autoOpenCloseModal, initialCloseAction, permit?.status, isReadOnly]);
 
   // 监听定位标签、人员库、作业面及有限空间扫码流水变更，保证详情页在舱状态实时联动
   const [dataSyncTick, setDataSyncTick] = useState<number>(0);
@@ -1062,10 +1070,27 @@ export function ConfinedSpacePermitDetailModal({
     setShowRoutineGasModal(false);
   };
 
-  // 提交完工闭环验收
+  // 提交现场验收处理（确认验收 / 验收退回互斥切换）
   const handleConfirmClose = (e: React.FormEvent) => {
     e.preventDefault();
     if (!permit) return;
+
+    if (closeActionMode === 'return') {
+      const trimmedReason = returnReason.trim();
+      if (!trimmedReason) {
+        setCloseError('执行“验收退回”至作业中，请填写具体的现场核验不合格整改原因');
+        return;
+      }
+      setCloseError('');
+      const updated = transitionReturnAcceptance(permit, detailOperatorName, trimmedReason);
+      onUpdatePermit(updated);
+      setShowCloseModal(false);
+      if (autoOpenCloseModal) {
+        onClose();
+      }
+      return;
+    }
+
     if (
       !closeChecks.toolsCleared ||
       !closeChecks.cablesPipesRemoved ||
@@ -1157,8 +1182,16 @@ export function ConfinedSpacePermitDetailModal({
       <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden animate-card-entrance">
         <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
           <span className="font-bold text-xs flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-            <span>有限空间作业结束现场核验与确认验收</span>
+            {closeActionMode === 'accept' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            ) : (
+              <RotateCcw className="w-4 h-4 text-orange-400" />
+            )}
+            <span>
+              {closeActionMode === 'accept'
+                ? '有限空间作业结束现场核验与确认验收'
+                : '现场核验不合格 · 验收退回至作业中'}
+            </span>
           </span>
           <button 
             type="button" 
@@ -1183,7 +1216,67 @@ export function ConfinedSpacePermitDetailModal({
             </div>
           )}
 
-          {/* 现场核验 5 项清场检查 */}
+          {/* 互斥切换操作按钮：确认验收 vs 验收退回 */}
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-bold text-slate-600">验收操作切换</div>
+            <div className="grid grid-cols-2 rounded-lg border border-slate-200 bg-slate-100 p-1 gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setCloseActionMode('accept');
+                  setCloseError('');
+                }}
+                className={`py-1.5 px-3 rounded-md font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  closeActionMode === 'accept'
+                    ? 'bg-emerald-600 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-emerald-700 hover:bg-white/70'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>确认验收</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCloseActionMode('return');
+                  setCloseError('');
+                }}
+                className={`py-1.5 px-3 rounded-md font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  closeActionMode === 'return'
+                    ? 'bg-orange-600 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-orange-700 hover:bg-white/70'
+                }`}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>验收退回</span>
+              </button>
+            </div>
+          </div>
+
+          {closeActionMode === 'return' ? (
+            <div className="space-y-2.5">
+              <div className="p-2.5 rounded-lg bg-orange-50 border border-orange-200 text-orange-900 text-[11px] leading-relaxed">
+                现场核验若存在未清场、工器具遗留或安全隐患，执行「验收退回」后作业票将退回至「作业中（已通过）」状态要求作业方整改。
+              </div>
+              <div className="space-y-1.5">
+                <label className="block font-bold text-slate-700">
+                  验收退回整改原因 <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  value={returnReason}
+                  onChange={e => {
+                    setCloseError('');
+                    setReturnReason(e.target.value);
+                  }}
+                  placeholder="请说明现场核验发现的未清场或安全隐患问题..."
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* 现场核验 5 项清场检查 */}
           <div className="space-y-1.5">
             <div className="text-[11px] font-bold text-slate-700 flex items-center justify-between">
               <span>现场核验清场清单（全部核验合格后方可确认验收）</span>
@@ -1319,6 +1412,8 @@ export function ConfinedSpacePermitDetailModal({
               </div>
             )}
           </div>
+            </>
+          )}
 
           {closeError && (
             <div className="p-2 bg-red-50 border border-red-200 rounded text-[11px] font-semibold text-red-700 flex items-center gap-1.5">
@@ -1335,13 +1430,22 @@ export function ConfinedSpacePermitDetailModal({
             >
               取消
             </button>
-            <button
-              type="submit"
-              disabled={!allCloseChecked}
-              className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed rounded shadow-xs cursor-pointer"
-            >
-              确认验收并永久归档
-            </button>
+            {closeActionMode === 'return' ? (
+              <button
+                type="submit"
+                className="px-4 py-1.5 text-xs font-bold text-white bg-orange-600 hover:bg-orange-700 rounded shadow-xs cursor-pointer"
+              >
+                确认验收退回
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!allCloseChecked}
+                className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed rounded shadow-xs cursor-pointer"
+              >
+                确认验收并永久归档
+              </button>
+            )}
           </div>
         </form>
       </div>
@@ -1427,12 +1531,9 @@ export function ConfinedSpacePermitDetailModal({
             },
             {
               id: 'personnel' as const,
-              label: '入舱人员',
+              label: '操作人员',
               icon: HardHat,
-              badge:
-                permit.status === 'working' || onDutyCount > 0
-                  ? `${onDutyCount}/${requiredWorkerCount}人`
-                  : `${requiredWorkerCount}人`
+              badge: `${requiredWorkerCount}人`
             },
             {
               id: 'gas' as const,
@@ -1566,7 +1667,7 @@ export function ConfinedSpacePermitDetailModal({
                   {canonicalState === 'cancelled' && permit.cancellationInfo && (
                     <div className="mt-1 px-3 py-1.5 rounded-lg bg-white/90 border border-zinc-300 text-zinc-900 text-[11px]">
                       <strong>
-                        {permit.cancellationInfo.isForced ? '强制中止（作废）原因' : '作废原因'}
+                        {permit.cancellationInfo.isForced ? '中止原因' : '作废原因'}
                         （{permit.cancellationInfo.operatorName} · {permit.cancellationInfo.time}）：
                       </strong>
                       {permit.cancellationInfo.reason}
@@ -1770,95 +1871,39 @@ export function ConfinedSpacePermitDetailModal({
             );
           })()}
 
-          {/* 独立标签：入舱人员名册与实时定位状态 */}
-          {activeTab === 'personnel' && (() => {
-            const isMultiCabin = permitCabins.length > 1;
-            const activeSummaryWorkers = workerPresenceList;
-            const summaryRequiredCount = activeSummaryWorkers.length;
-            const summaryOnDutyCount = activeSummaryWorkers.filter(w => w.isOnDuty).length;
-            const summaryExitedCount = activeSummaryWorkers.filter(
-              w => !w.isOnDuty && w.scanState === 'exited'
-            ).length;
-            const summaryAbsentCount = Math.max(
-              0,
-              summaryRequiredCount - summaryOnDutyCount - summaryExitedCount
-            );
-
-            return (
+          {/* 独立标签：操作人员基本信息 */}
+          {activeTab === 'personnel' && (
             <div className="space-y-4">
-              {/* 入舱作业人员列表（统一浅色卡片风格） */}
               <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
                 <div className="px-4 py-3 bg-slate-50/80 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-bold text-slate-800 flex items-center gap-1.5">
                     <HardHat className="w-4 h-4 text-amber-500" />
-                    <span>{statusInfo.personnelTitle}</span>
-                    <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-mono">
-                      {isMultiCabin ? `多舱室 (${permitCabins.length} 舱)` : '1 舱'}
-                    </span>
+                    <span>操作人员</span>
                   </span>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
-                    <span className="px-2 py-0.5 rounded bg-white text-slate-700 border border-slate-200">
-                      申请需要 <strong className="text-slate-900">{summaryRequiredCount}</strong> 人
-                    </span>
-                    {permit.status === 'rejected' ? (
-                      <span className="px-2 py-0.5 rounded bg-red-50 text-red-700 border border-red-200">
-                        禁止进舱 (0 人进舱)
-                      </span>
-                    ) : (
-                      <>
-                        <span className={`px-2 py-0.5 rounded border ${
-                          summaryOnDutyCount > 0
-                            ? permit.status === 'completed'
-                              ? 'bg-red-50 text-red-700 border-red-200'
-                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-slate-100 text-slate-500 border-slate-200'
-                        }`}>
-                          {permit.status === 'completed' ? '未出舱' : '已进舱'}{' '}
-                          <strong className={summaryOnDutyCount > 0 ? (permit.status === 'completed' ? 'text-red-800' : 'text-emerald-800') : 'text-slate-700'}>
-                            {summaryOnDutyCount}
-                          </strong>{' '}
-                          人
-                        </span>
-                        {summaryExitedCount > 0 && (
-                          <span className="px-2 py-0.5 rounded border bg-cyan-50 text-cyan-700 border-cyan-200">
-                            已出舱 <strong>{summaryExitedCount}</strong> 人
-                          </span>
-                        )}
-                        <span className={`px-2 py-0.5 rounded border ${
-                          summaryAbsentCount > 0
-                            ? 'bg-amber-50 text-amber-700 border-amber-200'
-                            : 'bg-slate-100 text-slate-500 border-slate-200'
-                        }`}>
-                          未进舱 <strong>{summaryAbsentCount}</strong> 人
-                        </span>
-                      </>
-                    )}
-                  </div>
+                  <span className="px-2 py-0.5 rounded bg-white text-slate-700 border border-slate-200 text-[11px] font-mono">
+                    共 <strong className="text-slate-900">{workerPresenceList.length}</strong> 人
+                  </span>
                 </div>
 
                 <div className="p-4">
-                  {(() => {
-                    const renderWorkerCard = (worker: WorkerTagPresenceItem) => (
-                      <div
-                        key={(worker.name || 'slot') + worker.slotIndex}
-                        className={`rounded-lg p-2.5 border transition-colors ${
-                          worker.badgeText === '未出舱'
-                            ? 'bg-red-50/50 border-red-200'
-                            : worker.isOnDuty
-                              ? 'bg-emerald-50/40 border-emerald-200'
-                              : permit.status === 'working' && worker.scanState !== 'exited'
-                                ? 'bg-amber-50/40 border-amber-200'
-                                : 'bg-white border-slate-200 hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
+                  {workerPresenceList.length === 0 ? (
+                    <div className="py-4 px-3 text-center text-[11px] text-slate-400 bg-slate-50/50 rounded-lg border border-dashed border-slate-200">
+                      暂无操作人员信息
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {workerPresenceList.map(worker => (
+                        <div
+                          key={(worker.name || 'slot') + worker.slotIndex}
+                          className="rounded-lg p-3 border bg-white border-slate-200 hover:border-slate-300 transition-colors"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
                             <div
-                              className={`w-7 h-7 rounded-full ${worker.avatarBg} text-white flex items-center justify-center text-xs font-bold shrink-0`}
+                              className={`w-8 h-8 rounded-full ${worker.avatarBg} text-white flex items-center justify-center text-xs font-bold shrink-0`}
                             >
                               {worker.avatarText}
                             </div>
-                            <div className="min-w-0">
+                            <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span
                                   className={`text-xs font-bold truncate ${
@@ -1873,48 +1918,19 @@ export function ConfinedSpacePermitDetailModal({
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                              <div className="text-[11px] text-slate-500 truncate mt-0.5">
                                 {worker.department}
                               </div>
                             </div>
                           </div>
-
-                          <span
-                            className={`px-2 py-0.5 rounded text-[10px] inline-flex items-center gap-1 shrink-0 ${worker.badgeClass}`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full ${worker.dotClass}`} />
-                            <span>{worker.badgeText}</span>
-                          </span>
                         </div>
-
-                        <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono">
-                          <span className={`truncate ${worker.tagId ? 'text-blue-700 font-medium' : 'text-slate-400'}`}>
-                            {worker.tagId || '未绑定定位标签'}
-                          </span>
-                        </div>
-                      </div>
-                    );
-
-                    const displayWorkers =
-                      permitCabins.length === 1
-                        ? (cabinWorkerPresenceMap[permitCabins[0].id] || workerPresenceList)
-                        : workerPresenceList;
-
-                    return displayWorkers.length === 0 ? (
-                      <div className="py-4 px-3 text-center text-[11px] text-slate-400 bg-slate-50/50 rounded-lg border border-dashed border-slate-200">
-                        暂无入舱作业人员名册记录
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                        {displayWorkers.map(worker => renderWorkerCard(worker))}
-                      </div>
-                    );
-                  })()}
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
-            );
-          })()}
+          )}
 
           {/* 模块 2: 专职气体多点检测台账 + 8项法定安全防护措施核验 */}
           {activeTab === 'gas' && (() => {
@@ -1972,13 +1988,12 @@ export function ConfinedSpacePermitDetailModal({
                             </th>
                             <th className="py-2.5 px-2.5 text-center font-semibold whitespace-nowrap">是否合格</th>
                             <th className="py-2.5 px-2.5 font-medium text-slate-500 whitespace-nowrap">检测人</th>
-                            <th className="py-2.5 px-2.5 font-medium text-slate-500 whitespace-nowrap">仪器编号</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 text-[11px]">
                           {permit.gasChecks.length === 0 ? (
                             <tr>
-                              <td colSpan={10} className="py-8 px-4 text-center text-amber-700 bg-amber-50/40">
+                              <td colSpan={9} className="py-8 px-4 text-center text-amber-700 bg-amber-50/40">
                                 当前为「委派专职检测员现场采样」待测状态，暂未录入初始多点检测数据。请前往「气体检测管理」完成检测录入。
                               </td>
                             </tr>
@@ -2034,9 +2049,6 @@ export function ConfinedSpacePermitDetailModal({
                                   </td>
                                   <td className="py-2.5 px-2.5 text-slate-700 font-medium whitespace-nowrap">
                                     {gc.testerName}
-                                  </td>
-                                  <td className="py-2.5 px-2.5 font-mono text-slate-600 whitespace-nowrap">
-                                    {gc.instrumentNo || '-'}
                                   </td>
                                 </tr>
                               );
@@ -2247,7 +2259,7 @@ export function ConfinedSpacePermitDetailModal({
                               pill: 'bg-zinc-200 text-zinc-800 border-zinc-300'
                             },
                             forced_stop: {
-                              label: '强制中止（作废）',
+                              label: '中止',
                               card: 'bg-red-50/75 border-red-300',
                               numBg: 'w-5 bg-red-700 text-white',
                               pill: 'bg-red-100 text-red-800 border-red-300'
@@ -2657,14 +2669,40 @@ export function ConfinedSpacePermitDetailModal({
                       : '暂未完成完工验收'}
                   </div>
                   {!isReadOnly && canExecutePermitAction(permit, 'confirm_acceptance', rolePerspective).allowed && (
-                    <button
-                      type="button"
-                      onClick={() => setShowCloseModal(true)}
-                      className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg transition-colors cursor-pointer shadow-2xs inline-flex items-center gap-1.5"
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>现场核验 · 确认验收</span>
-                    </button>
+                    <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-1 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCloseActionMode('accept');
+                          setCloseError('');
+                          setShowCloseModal(true);
+                        }}
+                        className={`px-3.5 py-1.5 rounded-md font-bold text-xs transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                          closeActionMode === 'accept'
+                            ? 'bg-emerald-600 text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-emerald-700 hover:bg-white/80'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>确认验收</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCloseActionMode('return');
+                          setCloseError('');
+                          setShowCloseModal(true);
+                        }}
+                        className={`px-3.5 py-1.5 rounded-md font-bold text-xs transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                          closeActionMode === 'return'
+                            ? 'bg-orange-600 text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-orange-700 hover:bg-white/80'
+                        }`}
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>验收退回</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               )}
@@ -2723,16 +2761,42 @@ export function ConfinedSpacePermitDetailModal({
                     );
                   })()}
 
-                  {/* 待验收 -> 验收方现场核验确认验收 */}
+                  {/* 待验收 -> 验收方现场核验互斥切换：确认验收 / 验收退回 */}
                   {canonicalState === 'pending_acceptance' && canExecutePermitAction(permit, 'confirm_acceptance', rolePerspective).allowed && (
-                    <button
-                      type="button"
-                      onClick={() => setShowCloseModal(true)}
-                      className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>现场核验 · 确认验收</span>
-                    </button>
+                    <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCloseActionMode('accept');
+                          setCloseError('');
+                          setShowCloseModal(true);
+                        }}
+                        className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                          closeActionMode === 'accept'
+                            ? 'bg-emerald-600 text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-emerald-700 hover:bg-white/80'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>确认验收</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCloseActionMode('return');
+                          setCloseError('');
+                          setShowCloseModal(true);
+                        }}
+                        className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                          closeActionMode === 'return'
+                            ? 'bg-orange-600 text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-orange-700 hover:bg-white/80'
+                        }`}
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>验收退回</span>
+                      </button>
+                    </div>
                   )}
                 </>
               )}

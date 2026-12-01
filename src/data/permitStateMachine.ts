@@ -128,7 +128,7 @@ export const PERMIT_STATE_META: Record<CanonicalPermitState, PermitStateMeta> = 
     dotClass: 'bg-emerald-500 animate-pulse',
     tabActiveClass: 'bg-white text-emerald-700 shadow-2xs',
     initiatorOpsText: '查看、确认验收、申请作废',
-    approverOpsText: '查看、强制中止（作废）',
+    approverOpsText: '查看、中止',
     constraintText: '审批内容完全只读；作业票进入有效倒计时，仅允许提交确认验收或触发异常中止。',
     isTerminal: false,
     isFormLocked: true
@@ -397,7 +397,7 @@ export function canExecutePermitAction(
       allowed,
       reason: allowed
         ? undefined
-        : '作业中（已通过）管理/安全方仅可执行查看或强制中止（作废）'
+        : '作业中（已通过）管理/安全方仅可执行查看或中止'
     };
   }
 
@@ -582,7 +582,7 @@ export function transitionCancelPermit(
 
   const actionType: ApprovalHistoryItem['action'] = isForced ? 'forced_stop' : 'cancelled';
   const roleLabel = isForced
-    ? '管理/安全方强制中止（作废）'
+    ? '管理/安全方中止'
     : fromState === 'working'
       ? '发起人申请作废'
       : '发起人作废单据';
@@ -611,7 +611,7 @@ export function transitionCancelPermit(
         time: nowStr,
         rejectReason: reason.trim(),
         comment: isForced
-          ? `作业票已被管理/安全方强制中止（作废）：${reason.trim()}`
+          ? `作业票已被管理/安全方中止：${reason.trim()}`
           : `单据已作废归档：${reason.trim()}`
       }
     ],

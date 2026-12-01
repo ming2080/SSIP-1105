@@ -12,9 +12,7 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
-  Download,
   Eye,
-  FileSpreadsheet,
   Plus,
   RotateCcw,
   Search,
@@ -29,9 +27,14 @@ import {
   getStoredConfinedPermits,
   saveStoredConfinedPermits
 } from '@/src/data/confinedSpacePermitData';
+import {
+  CanonicalPermitState,
+  PERMIT_STATE_META,
+  PERMIT_STATE_MACHINE_LIST,
+  normalizePermitState
+} from '@/src/data/permitStateMachine';
 import { ViewType } from '@/src/types';
 import { GasMonitoringModal } from './GasMonitoringModal';
-import { GasBatchImportModal } from './GasBatchImportModal';
 import { ConfinedSpacePermitDetailModal } from './ConfinedSpacePermitDetailModal';
 
 interface GasDetectionManagementProps {
@@ -43,13 +46,13 @@ type GasDetectionStatus = 'pending' | 'detected' | 'retest_needed' | 'abnormal';
 
 interface PermitGasRow {
   permit: ConfinedSpacePermit;
+  canonicalState: CanonicalPermitState;
   detectionStatus: GasDetectionStatus;
   records: GasCheckRecordItem[];
   latestRecord: GasCheckRecordItem | null;
   qualifiedCount: number;
   unqualifiedCount: number;
   testers: string[];
-  instrumentNos: string[];
 }
 
 function getPermitGasDetectionStatus(permit: ConfinedSpacePermit): GasDetectionStatus {
@@ -60,7 +63,7 @@ function getPermitGasDetectionStatus(permit: ConfinedSpacePermit): GasDetectionS
   if (!evalResult.latestQualified) {
     return 'abnormal';
   }
-  if (permit.status === 'working' && getGasRetestStatus(permit).isOverdue) {
+  if (normalizePermitState(permit.status) === 'working' && getGasRetestStatus(permit).isOverdue) {
     return 'retest_needed';
   }
   return 'detected';
@@ -106,23 +109,17 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
   // 筛选条件
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [permitFilter, setPermitFilter] = useState<string>('all');
+  const [stateFilter, setStateFilter] = useState<'all' | CanonicalPermitState>('all');
 
   // 弹窗状态
   const [monitoringPermitId, setMonitoringPermitId] = useState<string | null>(null);
   const [isCreateMonitoringOpen, setIsCreateMonitoringOpen] = useState<boolean>(false);
-  const [batchImportPermitId, setBatchImportPermitId] = useState<string | null>(null);
-  const [isBatchImportOpen, setIsBatchImportOpen] = useState<boolean>(false);
   const [detailPermitId, setDetailPermitId] = useState<string | null>(null);
   const [detailGasKey, setDetailGasKey] = useState<{ permitId: string; recordId?: string } | null>(null);
 
   const monitoringPermit = useMemo(
     () => (monitoringPermitId ? permits.find(p => p.id === monitoringPermitId) || null : null),
     [permits, monitoringPermitId]
-  );
-
-  const batchImportPermit = useMemo(
-    () => (batchImportPermitId ? permits.find(p => p.id === batchImportPermitId) || null : null),
-    [permits, batchImportPermitId]
   );
 
   const detailPermit = useMemo(
@@ -156,20 +153,25 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
     saveStoredConfinedPermits(nextPermits);
   };
 
-  // 按作业票聚合气体检测数据（默认包含待检测作业票，草稿/作废/拒绝且无记录的作业票不纳入待检提醒）
+  // 按作业票聚合气体检测数据（严格同步 9 状态机：草稿不纳入；已作废/已拒绝仅在存在历史检测记录时保留只读查看）
   const allPermitRows = useMemo<PermitGasRow[]>(() => {
     return permits
-      .filter(
-        permit =>
-          (permit.status !== 'cancelled' && permit.status !== 'draft' && permit.status !== 'refused') ||
-          (permit.gasChecks && permit.gasChecks.length > 0)
-      )
+      .filter(permit => {
+        const canonicalState = normalizePermitState(permit.status);
+        if (canonicalState === 'draft') {
+          return false;
+        }
+        return (
+          (canonicalState !== 'cancelled' && canonicalState !== 'refused') ||
+          Boolean(permit.gasChecks && permit.gasChecks.length > 0)
+        );
+      })
       .map(permit => {
+        const canonicalState = normalizePermitState(permit.status);
         const sortedChecks = [...(permit.gasChecks || [])].sort((a, b) =>
           (b.testTime || '').localeCompare(a.testTime || '')
         );
         const testers: string[] = [];
-        const instrumentNos: string[] = [];
         let qualifiedCount = 0;
         let unqualifiedCount = 0;
 
@@ -182,20 +184,17 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
           if (rec.testerName && !testers.includes(rec.testerName)) {
             testers.push(rec.testerName);
           }
-          if (rec.instrumentNo && !instrumentNos.includes(rec.instrumentNo)) {
-            instrumentNos.push(rec.instrumentNo);
-          }
         }
 
         return {
           permit,
+          canonicalState,
           detectionStatus: getPermitGasDetectionStatus(permit),
           records: sortedChecks,
           latestRecord: sortedChecks[0] || null,
           qualifiedCount,
           unqualifiedCount,
-          testers,
-          instrumentNos
+          testers
         };
       })
       .sort((a, b) => {
@@ -205,10 +204,11 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
       });
   }, [permits]);
 
-  // 过滤主列表（直接包含待检测、已检测、待复测、检测异常）
+  // 过滤主列表（同步作业票状态机筛选）
   const filteredRows = useMemo(() => {
     return allPermitRows.filter(row => {
-      const { permit, records } = row;
+      const { permit, canonicalState, records } = row;
+      if (stateFilter !== 'all' && canonicalState !== stateFilter) return false;
       if (permitFilter !== 'all' && permit.id !== permitFilter) return false;
       if (searchKeyword.trim()) {
         const q = searchKeyword.trim().toLowerCase();
@@ -221,121 +221,23 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
         const matchRecord = records.some(
           r =>
             r.cabinName.toLowerCase().includes(q) ||
-            r.testerName.toLowerCase().includes(q) ||
-            r.instrumentNo.toLowerCase().includes(q)
+            r.testerName.toLowerCase().includes(q)
         );
         if (!matchPermit && !matchRecord) return false;
       }
       return true;
     });
-  }, [allPermitRows, permitFilter, searchKeyword]);
+  }, [allPermitRows, stateFilter, permitFilter, searchKeyword]);
 
   const filteredRecordCount = useMemo(
     () => filteredRows.reduce((sum, row) => sum + row.records.length, 0),
     [filteredRows]
   );
 
-  const handleBatchImport = (targetPermit: ConfinedSpacePermit, records: GasCheckRecordItem[], mode: 'append' | 'replace') => {
-    const nextChecks = mode === 'replace' ? records : [...records, ...(targetPermit.gasChecks || [])];
-    const { latestQualified } = evaluateLatestGasChecks(nextChecks);
-    const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
-    const updated: ConfinedSpacePermit = {
-      ...targetPermit,
-      gasChecks: nextChecks,
-      lastRoutineCheckTime: records[0]?.testTime || nowStr,
-      safetyMeasures: {
-        ...targetPermit.safetyMeasures,
-        gasDustQualified: latestQualified
-      },
-      updatedAt: new Date().toISOString().replace('T', ' ').substring(0, 19)
-    };
-    handleUpdatePermit(updated);
-  };
-
   const handleResetFilters = () => {
     setSearchKeyword('');
     setPermitFilter('all');
-  };
-
-  // 导出气体检测记录明细 CSV（UTF-8 BOM，Excel 可直接正常打开）
-  const exportGasDetailRecordsCsv = (
-    targetRows: Array<{ permit: ConfinedSpacePermit; records: GasCheckRecordItem[] }>,
-    fileNamePrefix: string
-  ) => {
-    const checkTypeLabelMap: Record<GasCheckRecordItem['checkType'], string> = {
-      initial: '初始检测',
-      routine: '过程复测(2h)',
-      after_interruption: '中断重检'
-    };
-
-    const escapeCsvCell = (value: string | number | undefined | null) => {
-      const str = String(value ?? '');
-      if (/[",\r\n]/.test(str)) {
-        return `"${str.replace(/"/g, '""')}"`;
-      }
-      return str;
-    };
-
-    const headers = [
-      '序号',
-      '关联作业票',
-      '作业等级',
-      '船舶项目',
-      '作业场景',
-      '检测类型',
-      '检测时间',
-      '舱室名称',
-      '氧气 O₂ (%)',
-      '可燃气 LEL (%)',
-      'H₂S (ppm)',
-      'CO (ppm)',
-      '是否合格',
-      '检测人',
-      '仪器编号'
-    ];
-
-    const rows: string[][] = [];
-    let rowIndex = 1;
-    targetRows.forEach(({ permit, records }) => {
-      const levelText = permit.level === 'level_1' ? '一级有限空间' : '二级有限空间';
-      const scenarioText = getOperationScenarioLabel(permit);
-      records.forEach(rec => {
-        rows.push([
-          String(rowIndex++),
-          permit.permitNo,
-          levelText,
-          permit.projectName,
-          scenarioText,
-          checkTypeLabelMap[rec.checkType] || '初始检测',
-          rec.testTime || '-',
-          rec.cabinName || '-',
-          `${rec.o2Percent}%`,
-          `${rec.combustibleGasLel}%`,
-          String(rec.h2sPpm),
-          String(rec.coPpm),
-          rec.conclusion === 'qualified' ? '合格' : '不合格',
-          rec.testerName || '-',
-          rec.instrumentNo || '-'
-        ]);
-      });
-    });
-
-    if (rows.length === 0) return;
-
-    const csvContent =
-      '\uFEFF' +
-      [headers.map(escapeCsvCell).join(','), ...rows.map(r => r.map(escapeCsvCell).join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${fileNamePrefix}_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleExportFilteredGasDetails = () => {
-    exportGasDetailRecordsCsv(filteredRows, '福建东南造船_气体检测记录明细');
+    setStateFilter('all');
   };
 
   return (
@@ -351,8 +253,8 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
                 type="text"
                 value={searchKeyword}
                 onChange={e => setSearchKeyword(e.target.value)}
-                placeholder="搜作业票/船舶项目/检测人/仪器..."
-                className="pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 w-64 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
+                placeholder="搜作业票/船舶项目/检测人..."
+                className="pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 w-56 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
               />
             </div>
 
@@ -363,9 +265,23 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
               title="关联作业票筛选"
             >
               <option value="all">关联作业票（全部）</option>
-              {permits.map(p => (
+              {allPermitRows.map(({ permit: p, canonicalState }) => (
                 <option key={p.id} value={p.id}>
-                  {p.permitNo} · {p.projectName}
+                  {p.permitNo} · {p.projectName} [{PERMIT_STATE_META[canonicalState].shortLabel}]
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={stateFilter}
+              onChange={e => setStateFilter(e.target.value as 'all' | CanonicalPermitState)}
+              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
+              title="按作业票单据状态筛选"
+            >
+              <option value="all">全部单据状态</option>
+              {PERMIT_STATE_MACHINE_LIST.filter(meta => meta.state !== 'draft').map(meta => (
+                <option key={meta.state} value={meta.state}>
+                  {meta.label}
                 </option>
               ))}
             </select>
@@ -385,33 +301,6 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
               共 <strong className="text-blue-600 font-bold">{filteredRows.length}</strong> 份作业票 ·{' '}
               <strong className="text-slate-700 font-bold">{filteredRecordCount}</strong> 条测点
             </span>
-
-            <button
-              type="button"
-              onClick={handleExportFilteredGasDetails}
-              disabled={filteredRecordCount === 0}
-              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-              title={
-                filteredRecordCount > 0
-                  ? `导出当前筛选范围内共 ${filteredRecordCount} 条气体检测明细记录`
-                  : '当前筛选条件下暂无可导出的检测明细记录'
-              }
-            >
-              <Download className="w-3.5 h-3.5 text-slate-600" />
-              <span>导出明细</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setBatchImportPermitId(null);
-                setIsBatchImportOpen(true);
-              }}
-              className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>手工批量导入</span>
-            </button>
 
             <button
               type="button"
@@ -437,8 +326,8 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
                 <th className="py-2.5 px-3">船舶项目</th>
                 <th className="py-2.5 px-3 whitespace-nowrap">最近检测时间</th>
                 <th className="py-2.5 px-3 whitespace-nowrap">检测人</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">仪器编号</th>
                 <th className="py-2.5 px-3 text-center whitespace-nowrap">安全措施</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">单据状态</th>
                 <th className="py-2.5 px-4 text-right whitespace-nowrap">操作</th>
               </tr>
             </thead>
@@ -453,7 +342,9 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
                 </tr>
               ) : (
                 filteredRows.map(row => {
-                  const { permit, detectionStatus, latestRecord, testers, instrumentNos } = row;
+                  const { permit, canonicalState, detectionStatus, latestRecord, testers } = row;
+                  const stateMeta = PERMIT_STATE_META[canonicalState];
+                  const canMaintainGas = canonicalState === 'pending_approval' || canonicalState === 'working';
                   const checkedMeasuresCount = SAFETY_MEASURE_ITEMS.filter(
                     item => permit.safetyMeasures[item.key]
                   ).length;
@@ -512,18 +403,7 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
                         {testers.length > 0 ? testers.join('、') : <span className="text-slate-400">-</span>}
                       </td>
 
-                      {/* 7. 仪器编号 */}
-                      <td className="py-3 px-3 whitespace-nowrap font-mono text-[11px] text-slate-600 max-w-[160px]">
-                        {instrumentNos.length > 0 ? (
-                          <div className="truncate" title={instrumentNos.join('、')}>
-                            {instrumentNos.join('、')}
-                          </div>
-                        ) : (
-                          <span className="text-slate-400">-</span>
-                        )}
-                      </td>
-
-                      {/* 8. 安全措施 */}
+                      {/* 7. 安全措施 */}
                       <td className="py-3 px-3 text-center whitespace-nowrap">
                         <span
                           className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${
@@ -533,6 +413,16 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
                           }`}
                         >
                           {checkedMeasuresCount}/{SAFETY_MEASURE_ITEMS.length} {allMeasuresOk ? '已到位' : '待落实'}
+                        </span>
+                      </td>
+
+                      {/* 8. 单据状态（同步作业票状态机） */}
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${stateMeta.badgeClass}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${stateMeta.dotClass}`} />
+                          <span>{stateMeta.label}</span>
                         </span>
                       </td>
 
@@ -550,15 +440,17 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
                                 <Eye className="w-3 h-3 text-blue-600" />
                                 <span>详情</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setMonitoringPermitId(permit.id)}
-                                className="px-2.5 py-1 bg-cyan-50 hover:bg-cyan-100 text-cyan-700 border border-cyan-200 rounded text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap"
-                              >
-                                维护检测
-                              </button>
+                              {canMaintainGas && (
+                                <button
+                                  type="button"
+                                  onClick={() => setMonitoringPermitId(permit.id)}
+                                  className="px-2.5 py-1 bg-cyan-50 hover:bg-cyan-100 text-cyan-700 border border-cyan-200 rounded text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap"
+                                >
+                                  维护检测
+                                </button>
+                              )}
                             </>
-                          ) : (
+                          ) : canMaintainGas ? (
                             <button
                               type="button"
                               onClick={() => setMonitoringPermitId(permit.id)}
@@ -566,6 +458,15 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
                             >
                               <Activity className="w-3 h-3" />
                               <span>录入检测</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setDetailPermitId(permit.id)}
+                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded text-[11px] font-semibold cursor-pointer transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <Eye className="w-3 h-3 text-blue-600" />
+                              <span>详情</span>
                             </button>
                           )}
                         </div>
@@ -603,26 +504,6 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
             setIsCreateMonitoringOpen(false);
           }}
           onUpdatePermit={handleUpdatePermit}
-        />
-      )}
-
-      {/* 弹窗：气体检测表格批量导入 / 手工批量导入 */}
-      {(batchImportPermit || isBatchImportOpen) && (
-        <GasBatchImportModal
-          isOpen={Boolean(batchImportPermit) || isBatchImportOpen}
-          permit={batchImportPermit}
-          permits={permits}
-          currentUser={currentUser}
-          onClose={() => {
-            setBatchImportPermitId(null);
-            setIsBatchImportOpen(false);
-          }}
-          onImportRecords={(records, mode, targetPermit) => {
-            const resolved = targetPermit || batchImportPermit;
-            if (resolved) {
-              handleBatchImport(resolved, records, mode);
-            }
-          }}
         />
       )}
 
@@ -726,20 +607,6 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
                       共 {detailGasPermitContext.records.length} 条记录
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      exportGasDetailRecordsCsv(
-                        [{ permit: detailGasPermitContext.permit, records: detailGasPermitContext.records }],
-                        `福建东南造船_气体检测明细_${detailGasPermitContext.permit.permitNo}`
-                      )
-                    }
-                    className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                    title="导出本作业票全部气体检测记录明细"
-                  >
-                    <Download className="w-3 h-3 text-slate-600" />
-                    <span>导出明细</span>
-                  </button>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
@@ -762,7 +629,6 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
                         </th>
                         <th className="py-2.5 px-2.5 text-center font-semibold whitespace-nowrap">是否合格</th>
                         <th className="py-2.5 px-2.5 font-medium text-slate-500 whitespace-nowrap">检测人</th>
-                        <th className="py-2.5 px-2.5 font-medium text-slate-500 whitespace-nowrap">仪器编号</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-[11px]">
@@ -817,9 +683,6 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
                             </td>
                             <td className="py-2.5 px-2.5 whitespace-nowrap text-slate-700 font-medium">
                               {rec.testerName}
-                            </td>
-                            <td className="py-2.5 px-2.5 whitespace-nowrap font-mono text-slate-600">
-                              {rec.instrumentNo || '-'}
                             </td>
                           </tr>
                         );

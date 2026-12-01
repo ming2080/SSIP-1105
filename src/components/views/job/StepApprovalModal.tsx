@@ -10,7 +10,6 @@ import {
   AlertTriangle,
   X,
   Check,
-  Ban,
   UserCheck,
   FileSignature,
   Lock,
@@ -20,10 +19,7 @@ import {
   Layers,
   ChevronDown,
   ChevronUp,
-  RotateCcw,
-  XCircle,
-  Forward,
-  UserPlus
+  RotateCcw
 } from 'lucide-react';
 import {
   ConfinedSpacePermit,
@@ -31,35 +27,9 @@ import {
   ROLE_APPROVAL_CONFIGS,
   canApprovePermitStep
 } from '@/src/data/confinedSpacePermitData';
-import {
-  transitionRefusePermit,
-  transitionTransferApprovalStep,
-  transitionCountersignApprovalStep
-} from '@/src/data/permitStateMachine';
 import { getStoredWorkfaces } from '@/src/data/workfaceData';
 
-export type StepApprovalDecisionMode = 'approve' | 'reject' | 'refuse' | 'transfer' | 'countersign';
-
-const APPROVER_CANDIDATES = [
-  '陈志强 (安全总监)',
-  '李伟 (当班安全员)',
-  '林海波 (区域安全主管)',
-  '张建国 (安环部部长)',
-  '王建国 (生产管理部项目经理)',
-  '赵工 (分厂主管)',
-  '张大勇 (机装厂长)',
-  '马建国 (涂装防腐工程长)'
-];
-
-const COUNTERSIGN_OPTIONS = [
-  '安全环保部区域安全员',
-  '安全环保部负责人',
-  '生产管理部项目经理',
-  '工艺技术室专工',
-  '消防应急专员',
-  '陈志强 (安全总监)',
-  '林海波 (区域安全主管)'
-];
+export type StepApprovalDecisionMode = 'approve' | 'reject';
 
 interface StepApprovalModalProps {
   isOpen: boolean;
@@ -115,23 +85,14 @@ export function StepApprovalModal({
     return ROLE_APPROVAL_CONFIGS[currentStep.roleName] || null;
   }, [currentStep]);
 
-  // 审批结果: 'approve' (同意) | 'reject' (驳回) | 'refuse' (拒绝) | 'transfer' (转审) | 'countersign' (加签)
+  // 审批结果: 'approve' (同意) | 'reject' (驳回)
   const [decisionMode, setDecisionMode] = useState<StepApprovalDecisionMode>(initialMode);
 
   // 同意意见（选填）
   const [comment, setComment] = useState<string>('同意');
 
-  // 驳回 / 拒绝理由（必填）
+  // 驳回原因（必填）
   const [rejectReason, setRejectReason] = useState<string>('');
-
-  // 转审参数
-  const [transferTarget, setTransferTarget] = useState<string>(APPROVER_CANDIDATES[0]);
-  const [transferReason, setTransferReason] = useState<string>('');
-
-  // 加签参数
-  const [countersignTarget, setCountersignTarget] = useState<string>(COUNTERSIGN_OPTIONS[0]);
-  const [countersignPosition, setCountersignPosition] = useState<'before' | 'after'>('before');
-  const [countersignNote, setCountersignNote] = useState<string>('');
 
   const [formError, setFormError] = useState<string | null>(null);
   const [showGasDetailModal, setShowGasDetailModal] = useState<boolean>(false);
@@ -226,64 +187,6 @@ export function StepApprovalModal({
         rejectReason.trim(),
         activeUser.name
       );
-      onClose();
-      return;
-    }
-
-    if (decisionMode === 'refuse') {
-      if (!rejectReason.trim()) {
-        setFormError('请填写拒绝理由（流程将彻底终结，不可编辑重提）！');
-        return;
-      }
-      const updated = transitionRefusePermit(permit, stepIndex, activeUser.name, rejectReason.trim());
-      if (onExtendedAction) {
-        onExtendedAction(updated);
-      } else {
-        onSubmitApproval(stepIndex, 'rejected', rejectReason.trim(), [], rejectReason.trim(), activeUser.name);
-      }
-      onClose();
-      return;
-    }
-
-    if (decisionMode === 'transfer') {
-      if (!transferTarget.trim()) {
-        setFormError('请选择或填写转审接收人！');
-        return;
-      }
-      if (!transferReason.trim()) {
-        setFormError('请填写转审原因说明！');
-        return;
-      }
-      const updated = transitionTransferApprovalStep(
-        permit,
-        stepIndex,
-        activeUser.name,
-        transferTarget.trim(),
-        transferReason.trim()
-      );
-      onExtendedAction?.(updated);
-      onClose();
-      return;
-    }
-
-    if (decisionMode === 'countersign') {
-      if (!countersignTarget.trim()) {
-        setFormError('请选择或填写加签岗位/人员！');
-        return;
-      }
-      if (!countersignNote.trim()) {
-        setFormError('请填写加签核查说明！');
-        return;
-      }
-      const updated = transitionCountersignApprovalStep(
-        permit,
-        stepIndex,
-        activeUser.name,
-        countersignTarget.trim(),
-        countersignPosition,
-        countersignNote.trim()
-      );
-      onExtendedAction?.(updated);
       onClose();
     }
   };
@@ -567,19 +470,19 @@ export function StepApprovalModal({
             </div>
 
             <div className="p-4 space-y-3.5">
-              {/* 审批操作选择：同意、驳回、拒绝、转审、加签 */}
+              {/* 审批操作选择：仅同意、驳回两种操作 */}
               <div className="space-y-1.5">
                 <label className="block text-[11px] font-bold text-slate-800">
                   可执行审批操作（审批中 · 管理/安全方权限） <span className="text-red-500">*</span>
                 </label>
-                <div className="grid grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => {
                       setDecisionMode('approve');
                       setFormError(null);
                     }}
-                    className={`py-2 px-2 rounded-lg border font-bold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all cursor-pointer text-[11px] ${
+                    className={`py-2 px-3 rounded-lg border font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer text-xs ${
                       decisionMode === 'approve'
                         ? 'bg-emerald-50 text-emerald-800 border-emerald-500 shadow-2xs ring-1 ring-emerald-400'
                         : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
@@ -595,7 +498,7 @@ export function StepApprovalModal({
                       setDecisionMode('reject');
                       setFormError(null);
                     }}
-                    className={`py-2 px-2 rounded-lg border font-bold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all cursor-pointer text-[11px] ${
+                    className={`py-2 px-3 rounded-lg border font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer text-xs ${
                       decisionMode === 'reject'
                         ? 'bg-amber-50 text-amber-800 border-amber-500 shadow-2xs ring-1 ring-amber-400'
                         : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
@@ -604,57 +507,6 @@ export function StepApprovalModal({
                   >
                     <RotateCcw className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                     <span>驳回</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDecisionMode('refuse');
-                      setFormError(null);
-                    }}
-                    className={`py-2 px-2 rounded-lg border font-bold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all cursor-pointer text-[11px] ${
-                      decisionMode === 'refuse'
-                        ? 'bg-red-50 text-red-800 border-red-500 shadow-2xs ring-1 ring-red-400'
-                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-                    }`}
-                    title="直接拒绝并彻底终结流程，不可编辑重提"
-                  >
-                    <XCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                    <span>拒绝</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDecisionMode('transfer');
-                      setFormError(null);
-                    }}
-                    className={`py-2 px-2 rounded-lg border font-bold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all cursor-pointer text-[11px] ${
-                      decisionMode === 'transfer'
-                        ? 'bg-blue-50 text-blue-800 border-blue-500 shadow-2xs ring-1 ring-blue-400'
-                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-                    }`}
-                    title="将当前审批节点转交给其他授权人员处理"
-                  >
-                    <Forward className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                    <span>转审</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDecisionMode('countersign');
-                      setFormError(null);
-                    }}
-                    className={`py-2 px-2 rounded-lg border font-bold flex flex-col sm:flex-row items-center justify-center gap-1 transition-all cursor-pointer text-[11px] ${
-                      decisionMode === 'countersign'
-                        ? 'bg-indigo-50 text-indigo-800 border-indigo-500 shadow-2xs ring-1 ring-indigo-400'
-                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-                    }`}
-                    title="在当前节点前或后追加一名会签/安全核查人"
-                  >
-                    <UserPlus className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                    <span>加签</span>
                   </button>
                 </div>
               </div>
@@ -699,135 +551,6 @@ export function StepApprovalModal({
                   </div>
                 </div>
               )}
-
-              {/* 模式 3：拒绝（彻底终结流程） */}
-              {decisionMode === 'refuse' && (
-                <div className="space-y-2">
-                  <div className="text-[11px] bg-red-50 border border-red-200 text-red-800 px-3 py-2 rounded-lg flex items-start gap-1.5">
-                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>高危终态提醒：</strong>执行「拒绝」后单据状态变为「已拒绝」，流程彻底终结，不可编辑也不可重提，仅可复制内容新建单据。
-                    </span>
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="block text-[11px] font-bold text-red-800">
-                      拒绝理由（终结原因） <span className="text-red-600">*</span>
-                    </label>
-                    <textarea
-                      rows={3}
-                      required
-                      value={rejectReason}
-                      onChange={e => {
-                        setRejectReason(e.target.value);
-                        if (formError) setFormError(null);
-                      }}
-                      placeholder="请明确说明不予批准并终止该作业票流程的安全或生产原因..."
-                      className="w-full text-xs p-2.5 bg-red-50/40 border border-red-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-red-500/30 focus:border-red-500 text-slate-800"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* 模式 4：转审 */}
-              {decisionMode === 'transfer' && (
-                <div className="space-y-2.5 bg-blue-50/40 p-3 rounded-lg border border-blue-200">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-800 mb-1">
-                      转审接收人 <span className="text-red-500">*</span>
-                    </label>
-                    <select
-                      value={transferTarget}
-                      onChange={e => setTransferTarget(e.target.value)}
-                      className="w-full text-xs px-2.5 py-2 bg-white border border-slate-300 rounded-lg font-medium text-slate-800"
-                    >
-                      {APPROVER_CANDIDATES.map(name => (
-                        <option key={name} value={name}>{name}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-800 mb-1">
-                      转审说明 <span className="text-red-500">*</span>
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={transferReason}
-                      onChange={e => {
-                        setTransferReason(e.target.value);
-                        if (formError) setFormError(null);
-                      }}
-                      placeholder="请填写转交审批原因（如：不在当班区域/需专业主管复核）..."
-                      className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg text-slate-800"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* 模式 5：加签 */}
-              {decisionMode === 'countersign' && (
-                <div className="space-y-2.5 bg-indigo-50/40 p-3 rounded-lg border border-indigo-200">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-800 mb-1">
-                        加签审批角色 / 人员 <span className="text-red-500">*</span>
-                      </label>
-                      <select
-                        value={countersignTarget}
-                        onChange={e => setCountersignTarget(e.target.value)}
-                        className="w-full text-xs px-2.5 py-2 bg-white border border-slate-300 rounded-lg font-medium text-slate-800"
-                      >
-                        {COUNTERSIGN_OPTIONS.map(opt => (
-                          <option key={opt} value={opt}>{opt}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-800 mb-1">
-                        加签顺序位置
-                      </label>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setCountersignPosition('before')}
-                          className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                            countersignPosition === 'before'
-                              ? 'bg-indigo-600 text-white border-indigo-600'
-                              : 'bg-white text-slate-600 border-slate-300'
-                          }`}
-                        >
-                          前加签（先审）
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setCountersignPosition('after')}
-                          className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                            countersignPosition === 'after'
-                              ? 'bg-indigo-600 text-white border-indigo-600'
-                              : 'bg-white text-slate-600 border-slate-300'
-                          }`}
-                        >
-                          后加签（后续会签）
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-800 mb-1">
-                      加签核查事项说明 <span className="text-red-500">*</span>
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={countersignNote}
-                      onChange={e => {
-                        setCountersignNote(e.target.value);
-                        if (formError) setFormError(null);
-                      }}
-                      placeholder="请填写加签会签原因与核查重点..."
-                      className="w-full text-xs p-2.5 bg-white border border-slate-300 rounded-lg text-slate-800"
-                    />
-                  </div>
-                </div>
-              )}
             </div>
           </div>
 
@@ -867,39 +590,6 @@ export function StepApprovalModal({
               >
                 <RotateCcw className="w-4 h-4" />
                 <span>确认驳回修改</span>
-              </button>
-            )}
-
-            {decisionMode === 'refuse' && (
-              <button
-                type="submit"
-                disabled={!rejectReason.trim()}
-                className="px-5 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-lg shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
-              >
-                <XCircle className="w-4 h-4" />
-                <span>确认拒绝（终结流程）</span>
-              </button>
-            )}
-
-            {decisionMode === 'transfer' && (
-              <button
-                type="submit"
-                disabled={!transferTarget.trim() || !transferReason.trim()}
-                className="px-5 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-lg shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
-              >
-                <Forward className="w-4 h-4" />
-                <span>确认转审</span>
-              </button>
-            )}
-
-            {decisionMode === 'countersign' && (
-              <button
-                type="submit"
-                disabled={!countersignTarget.trim() || !countersignNote.trim()}
-                className="px-5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-lg shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>确认加签</span>
               </button>
             )}
           </div>
@@ -963,13 +653,12 @@ export function StepApprovalModal({
                         </th>
                         <th className="py-2.5 px-2.5 text-center font-semibold whitespace-nowrap">是否合格</th>
                         <th className="py-2.5 px-2.5 font-medium text-slate-500 whitespace-nowrap">检测人</th>
-                        <th className="py-2.5 px-2.5 font-medium text-slate-500 whitespace-nowrap">仪器编号</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-[11px]">
                       {sortedGasChecks.length === 0 ? (
                         <tr>
-                          <td colSpan={10} className="py-10 text-center text-slate-400">
+                          <td colSpan={9} className="py-10 text-center text-slate-400">
                             暂无气体检测记录
                           </td>
                         </tr>
@@ -1024,9 +713,6 @@ export function StepApprovalModal({
                               </td>
                               <td className="py-2.5 px-2.5 whitespace-nowrap text-slate-700 font-medium">
                                 {rec.testerName}
-                              </td>
-                              <td className="py-2.5 px-2.5 whitespace-nowrap font-mono text-slate-600">
-                                {rec.instrumentNo || '-'}
                               </td>
                             </tr>
                           );
