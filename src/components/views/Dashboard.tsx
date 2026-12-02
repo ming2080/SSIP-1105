@@ -3080,6 +3080,12 @@ export function Dashboard({
     });
   }, [currentAlerts]);
 
+  // 展厅展示（驾驶舱展示）模式：实时告警信息列表中不显示未处理状态的告警
+  const displayedSortedAlerts = useMemo(() => {
+    if (!exhibitionMode) return sortedCurrentAlerts;
+    return sortedCurrentAlerts.filter(a => a.status === 'resolved');
+  }, [exhibitionMode, sortedCurrentAlerts]);
+
   // 动态获取当前空间定位设备
   const allCurrentSpatialDevices = viewScope === 'yard'
     ? YARD_SPATIAL_DEVICES
@@ -4121,20 +4127,22 @@ export function Dashboard({
               </div>
 
               {/* 2. 统计卡片条 */}
-              <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5 mb-4 shrink-0">
+              <div className={`grid gap-2.5 mb-4 shrink-0 ${exhibitionMode ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-2 md:grid-cols-6'}`}>
                 <div className="bg-[#0b2447]/80 border border-[#1f4a7c] p-2.5 rounded-2xl flex flex-col justify-between">
                   <div className="text-[11px] text-[#8ab4f8]">今日告警总量</div>
                   <div className="text-xl font-bold font-mono text-white mt-1">{todayAlertCount} <span className="text-xs text-[#8ab4f8] font-normal">起</span></div>
                 </div>
-                <div className="bg-red-950/40 border border-red-500/50 p-2.5 rounded-2xl flex flex-col justify-between">
-                  <div className="text-[11px] text-red-300 flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping"></span>
-                    <span>未处理告警数</span>
+                {!exhibitionMode && (
+                  <div className="bg-red-950/40 border border-red-500/50 p-2.5 rounded-2xl flex flex-col justify-between">
+                    <div className="text-[11px] text-red-300 flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping"></span>
+                      <span>未处理告警数</span>
+                    </div>
+                    <div className="text-xl font-bold font-mono text-red-400 mt-1">
+                      {unhandledAlertCount} <span className="text-xs text-red-300/80 font-normal">起</span>
+                    </div>
                   </div>
-                  <div className="text-xl font-bold font-mono text-red-400 mt-1">
-                    {unhandledAlertCount} <span className="text-xs text-red-300/80 font-normal">起</span>
-                  </div>
-                </div>
+                )}
                 <div className="bg-emerald-950/30 border border-emerald-500/40 p-2.5 rounded-2xl flex flex-col justify-between">
                   <div className="text-[11px] text-emerald-300 flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3 text-emerald-400" />
@@ -4144,19 +4152,21 @@ export function Dashboard({
                     {handledAlertCount} <span className="text-xs text-emerald-300/80 font-normal">起</span>
                   </div>
                 </div>
-                <div className="bg-amber-950/30 border border-amber-500/40 p-2.5 rounded-2xl flex flex-col justify-between">
-                  <div className="text-[11px] text-amber-300">处置响应中</div>
-                  <div className="text-xl font-bold font-mono text-amber-400 mt-1">
-                    {currentAlerts.filter(a => a.status === 'handling').length} <span className="text-xs text-amber-300/80 font-normal">起</span>
+                {!exhibitionMode && (
+                  <div className="bg-amber-950/30 border border-amber-500/40 p-2.5 rounded-2xl flex flex-col justify-between">
+                    <div className="text-[11px] text-amber-300">处置响应中</div>
+                    <div className="text-xl font-bold font-mono text-amber-400 mt-1">
+                      {currentAlerts.filter(a => a.status === 'handling').length} <span className="text-xs text-amber-300/80 font-normal">起</span>
+                    </div>
                   </div>
-                </div>
+                )}
                 <div className="bg-[#0b2447]/80 border border-cyan-500/40 p-2.5 rounded-2xl flex flex-col justify-between">
                   <div className="text-[11px] text-cyan-300 flex items-center gap-1">
                     <Wind className="w-3 h-3 text-cyan-400" />
                     <span>有害气体/环境</span>
                   </div>
                   <div className="text-xl font-bold font-mono text-cyan-400 mt-1">
-                    {currentAlerts.filter(a => a.category === 'environment').length} <span className="text-xs text-cyan-300/80 font-normal">起</span>
+                    {displayedSortedAlerts.filter(a => a.category === 'environment').length} <span className="text-xs text-cyan-300/80 font-normal">起</span>
                   </div>
                 </div>
                 <div className="bg-[#0b2447]/80 border border-indigo-500/40 p-2.5 rounded-2xl flex flex-col justify-between">
@@ -4165,7 +4175,7 @@ export function Dashboard({
                     <span>人员违规行为</span>
                   </div>
                   <div className="text-xl font-bold font-mono text-indigo-400 mt-1">
-                    {currentAlerts.filter(a => a.category === 'person').length} <span className="text-xs text-indigo-300/80 font-normal">起</span>
+                    {displayedSortedAlerts.filter(a => a.category === 'person').length} <span className="text-xs text-indigo-300/80 font-normal">起</span>
                   </div>
                 </div>
               </div>
@@ -4181,7 +4191,7 @@ export function Dashboard({
                       }`}
                   >
                     <Bell className="w-3.5 h-3.5" />
-                    <span>全部告警 ({currentAlerts.length})</span>
+                    <span>全部告警 ({displayedSortedAlerts.length})</span>
                   </button>
 
                   <button
@@ -4192,7 +4202,7 @@ export function Dashboard({
                       }`}
                   >
                     <Wind className="w-3.5 h-3.5 text-cyan-300" />
-                    <span>环境与有害气体 ({currentAlerts.filter(a => a.category === 'environment').length})</span>
+                    <span>环境与有害气体 ({displayedSortedAlerts.filter(a => a.category === 'environment').length})</span>
                   </button>
 
                   <button
@@ -4203,7 +4213,7 @@ export function Dashboard({
                       }`}
                   >
                     <User className="w-3.5 h-3.5 text-indigo-300" />
-                    <span>人员违规行为 ({currentAlerts.filter(a => a.category === 'person').length})</span>
+                    <span>人员违规行为 ({displayedSortedAlerts.filter(a => a.category === 'person').length})</span>
                   </button>
                 </div>
 
@@ -4214,7 +4224,7 @@ export function Dashboard({
 
               {/* 4. 全天告警信息表格列表 (未处理告警排在前面，已处理排在后面) */}
               <div className="flex-1 overflow-y-auto pr-1 space-y-2 scrollbar-thin scrollbar-thumb-[#1f4a7c]">
-                {sortedCurrentAlerts
+                {displayedSortedAlerts
                   .filter(alert => {
                     if (alarmCategoryFilter === 'all') return true;
                     return alert.category === alarmCategoryFilter;
@@ -5968,19 +5978,21 @@ export function Dashboard({
             }
             className="flex-[34_34_0%] min-h-[164px]"
           >
-            {/* 今日预警统计：改为三种数据统计（今日告警数、已处理数、未处理数） */}
+            {/* 今日预警统计：普通模式展示三种数据统计，展厅展示模式移除未处理统计 */}
             <div className="text-[11px] mb-1.5 pb-1.5 border-b border-[#1f4a7c]/40 flex items-center justify-between whitespace-nowrap gap-1">
               <div className="flex items-center gap-1">
                 <span className="text-[#8ab4f8]">今日告警:</span>
                 <span className="text-white font-bold font-mono text-xs">{todayAlertCount}</span>
                 <span className="text-[10px] text-[#8ab4f8]">起</span>
               </div>
-              <div className="flex items-center gap-1 bg-red-950/60 px-1.5 py-0.5 rounded-md border border-red-500/40">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"></span>
-                <span className="text-red-300 text-[10px]">未处理:</span>
-                <span className="text-red-400 font-bold font-mono text-xs">{unhandledAlertCount}</span>
-                <span className="text-[9px] text-red-300/70">起</span>
-              </div>
+              {!exhibitionMode && (
+                <div className="flex items-center gap-1 bg-red-950/60 px-1.5 py-0.5 rounded-md border border-red-500/40">
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"></span>
+                  <span className="text-red-300 text-[10px]">未处理:</span>
+                  <span className="text-red-400 font-bold font-mono text-xs">{unhandledAlertCount}</span>
+                  <span className="text-[9px] text-red-300/70">起</span>
+                </div>
+              )}
               <div className="flex items-center gap-1 bg-emerald-950/50 px-1.5 py-0.5 rounded-md border border-emerald-500/40">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
                 <span className="text-emerald-300 text-[10px]">已处理:</span>
@@ -5996,7 +6008,11 @@ export function Dashboard({
               onMouseLeave={() => setIsAlertsHovered(false)}
               className="flex-1 overflow-y-auto space-y-1.5 pr-0.5 scrollbar-thin scrollbar-thumb-[#1f4a7c] scroll-smooth"
             >
-              {sortedCurrentAlerts.map((alert, idx) => {
+              {displayedSortedAlerts.length === 0 ? (
+                <div className="h-full min-h-[72px] flex items-center justify-center text-[11px] text-[#8ab4f8]/70">
+                  暂无可展示的告警记录
+                </div>
+              ) : displayedSortedAlerts.map((alert, idx) => {
                 const isEnv = alert.category === 'environment';
                 const isResolved = alert.status === 'resolved';
                 return (

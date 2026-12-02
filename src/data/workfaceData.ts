@@ -283,12 +283,16 @@ export interface WorkfaceRecord {
 
   workType: '合拢焊接' | '密闭舱室作业' | '高空涂装' | '管系装配' | '电气舾装' | '探伤质检' | '通用作业';
   riskLevel: '重大风险(红)' | '较大风险(橙)' | '一般风险(黄)' | '低风险(蓝)';
-  status: 'active' | 'paused' | 'completed' | 'draft' | '允许作业' | '禁止进入' | '作业中' | '空闲中' | '禁入中'; // 运行状态: 允许作业 | 禁止进入
+  status: 'active' | 'paused' | 'completed' | 'draft' | '允许作业' | '封舱' | '禁止进入' | '作业中' | '空闲中' | '禁入中'; // 运行状态: 允许作业 | 封舱
+  sortOrder?: number;             // 有限空间排序号 (数字越小越靠前)
   
-  // 安全与责任人 (支持多安全员)
+  // 安全与责任人 (支持多安全员与多监护人)
   safetyOfficer: string;          // 责任安全员 (多个以顿号或逗号连接)
   safetyOfficerPhone: string;     // 手机号码
   safetyOfficers?: SafetyOfficerItem[]; // 多个责任安全员实体清单
+  guardian?: string;              // 现场监护人 (多个以顿号或逗号连接)
+  guardianPhone?: string;         // 监护人电话
+  guardians?: SafetyOfficerItem[]; // 多个监护人实体清单
   teamName: string;               // 施工班组
   teamLeader: string;             // 班组长
   teamLeaderPhone: string;        // 班组长电话
@@ -464,6 +468,7 @@ export const INITIAL_WORKFACES: WorkfaceRecord[] = [
     code: 'WF-LNG-01',
     name: '1#液货舱绝热合拢作业面',
     workfaceType: '有限空间',
+    sortOrder: 1,
     belongingType: 'project',
     shipModelId: 'M-001',
     shipModelName: '17.4万m³ 薄膜型大型LNG船',
@@ -528,6 +533,7 @@ export const INITIAL_WORKFACES: WorkfaceRecord[] = [
     code: 'WF-BOX-02',
     name: '10#箱位导轨架垂直吊装作业面',
     workfaceType: '有限空间',
+    sortOrder: 2,
     belongingType: 'project',
     shipModelId: 'M-002',
     shipModelName: '24,000 TEU 超大型集装箱船',
@@ -585,6 +591,7 @@ export const INITIAL_WORKFACES: WorkfaceRecord[] = [
     code: 'WF-LNG-03',
     name: '艉部主推进机舱管系装配面',
     workfaceType: '有限空间',
+    sortOrder: 3,
     belongingType: 'project',
     shipModelId: 'M-001',
     shipModelName: '17.4万m³ 薄膜型大型LNG船',
@@ -645,6 +652,7 @@ export const INITIAL_WORKFACES: WorkfaceRecord[] = [
     code: 'WF-PCTC-04',
     name: '艉部滚装跳板液压铰链安装面',
     workfaceType: '有限空间',
+    sortOrder: 4,
     belongingType: 'project',
     shipModelId: 'M-003',
     shipModelName: '30万吨 VLCC 超大型原油船',
@@ -699,6 +707,7 @@ export const INITIAL_WORKFACES: WorkfaceRecord[] = [
     code: 'WF-BULK-05',
     name: '1#货舱双层底压载密闭舱探伤面',
     workfaceType: '有限空间',
+    sortOrder: 5,
     belongingType: 'project',
     shipModelId: 'M-004',
     shipModelName: '82,000 DWT 卡姆萨尔型散货船',
@@ -750,6 +759,7 @@ export const INITIAL_WORKFACES: WorkfaceRecord[] = [
     code: 'WF-WIND-06',
     name: '3#桩腿50m高空升降平台合拢作业面',
     workfaceType: '有限空间',
+    sortOrder: 6,
     belongingType: 'project',
     shipModelId: 'M-006',
     shipModelName: '69.8M 海上风电运维工作船',
@@ -805,6 +815,7 @@ export const INITIAL_WORKFACES: WorkfaceRecord[] = [
     code: 'WF-SUP-07',
     name: '上层建筑综合生活区电气舾装面',
     workfaceType: '有限空间',
+    sortOrder: 7,
     belongingType: 'project',
     shipModelId: 'M-007',
     shipModelName: '37米 多用途海洋工程支持船',
@@ -850,6 +861,7 @@ export const INITIAL_WORKFACES: WorkfaceRecord[] = [
     code: 'WF-LNG-08',
     name: '艏楼压载水泵房与锚绞机作业面',
     workfaceType: '有限空间',
+    sortOrder: 8,
     belongingType: 'project',
     shipModelId: 'M-001',
     shipModelName: '17.4万m³ 薄膜型大型LNG船',
@@ -895,6 +907,7 @@ export const INITIAL_WORKFACES: WorkfaceRecord[] = [
     code: 'WF-LNG-09',
     name: '2#液货舱次屏蔽层薄膜氩弧焊作业面',
     workfaceType: '有限空间',
+    sortOrder: 9,
     belongingType: 'project',
     shipModelId: 'M-001',
     shipModelName: '17.4万m³ 薄膜型大型LNG船',
@@ -951,6 +964,7 @@ export const INITIAL_WORKFACES: WorkfaceRecord[] = [
     code: 'WF-BOX-10',
     name: '主推进主机缸盖与高压燃气管路装配面',
     workfaceType: '有限空间',
+    sortOrder: 10,
     belongingType: 'project',
     shipModelId: 'M-002',
     shipModelName: '24,000 TEU 超大型集装箱船',
@@ -1004,6 +1018,7 @@ export const INITIAL_WORKFACES: WorkfaceRecord[] = [
     code: 'WF-VLCC-11',
     name: '货油泵舱防爆泵组与管汇试压作业面',
     workfaceType: '有限空间',
+    sortOrder: 11,
     belongingType: 'project',
     shipModelId: 'M-003',
     shipModelName: '30万吨 VLCC 超大型原油船',
@@ -1059,6 +1074,7 @@ export const INITIAL_WORKFACES: WorkfaceRecord[] = [
     code: 'WF-PCTC-12',
     name: 'C型LNG双燃料储罐舱预装作业面',
     workfaceType: '有限空间',
+    sortOrder: 12,
     belongingType: 'project',
     shipModelId: 'M-005',
     shipModelName: '17.5万吨 PCTC双燃料汽车运输船',

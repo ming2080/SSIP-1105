@@ -57,9 +57,12 @@ interface WorkfaceManagementProps {
   onNavigateToScreen?: () => void;
 }
 
-// 归一化状态判断 (两状态模型：允许作业 / 禁止进入)
+// 归一化状态判断 (两状态模型：允许作业 / 禁止进入或封舱)
 export const getNormalizedStatus = (status: string): '允许作业' | '禁止进入' => {
   if (
+    status === '封舱' ||
+    status === '已封舱' ||
+    status === 'sealed' ||
     status === '禁止进入' || 
     status === 'forbidden' || 
     status === 'restricted' || 
@@ -206,6 +209,13 @@ export function WorkfaceManagement({ onNavigateToTracking, onNavigateToMonitor, 
       }
 
       return true;
+    }).sort((a, b) => {
+      if (activeTypeTab === 'confinedSpace') {
+        const aOrder = typeof a.sortOrder === 'number' && !isNaN(a.sortOrder) ? a.sortOrder : Number.MAX_SAFE_INTEGER;
+        const bOrder = typeof b.sortOrder === 'number' && !isNaN(b.sortOrder) ? b.sortOrder : Number.MAX_SAFE_INTEGER;
+        if (aOrder !== bOrder) return aOrder - bOrder;
+      }
+      return 0;
     });
   }, [workfaces, activeTypeTab, searchTerm, filterYardZone, filterProject, filterModelLevel, filterRiskLevel, filterStatus]);
 
@@ -622,6 +632,9 @@ export function WorkfaceManagement({ onNavigateToTracking, onNavigateToMonitor, 
                     className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                   />
                 </th>
+                {activeTypeTab === 'confinedSpace' && (
+                  <th className="py-2.5 px-3 whitespace-nowrap text-center">排序号</th>
+                )}
                 <th className="py-2.5 px-3 whitespace-nowrap">
                   {activeTypeTab === 'workface' ? '作业面编号' : '有限空间编号'}
                 </th>
@@ -672,6 +685,19 @@ export function WorkfaceManagement({ onNavigateToTracking, onNavigateToMonitor, 
                           className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                         />
                       </td>
+
+                      {/* 排序号 (仅有限空间显示) */}
+                      {activeTypeTab === 'confinedSpace' && (
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                          {wf.sortOrder !== undefined && wf.sortOrder !== null ? (
+                            <span className="inline-flex items-center justify-center min-w-[24px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-mono font-bold text-[11px]">
+                              {wf.sortOrder}
+                            </span>
+                          ) : (
+                            <span className="text-slate-300 font-mono">-</span>
+                          )}
+                        </td>
+                      )}
 
                       {/* 编号 */}
                       <td className="py-2.5 px-3 font-mono font-medium text-slate-700 whitespace-nowrap">
@@ -806,7 +832,7 @@ export function WorkfaceManagement({ onNavigateToTracking, onNavigateToMonitor, 
                 })
               ) : (
                 <tr>
-                  <td colSpan={activeTypeTab === 'confinedSpace' ? 8 : 9} className="py-12 text-center text-slate-400 text-xs">
+                  <td colSpan={activeTypeTab === 'confinedSpace' ? 9 : 9} className="py-12 text-center text-slate-400 text-xs">
                     没有找到符合条件的{activeTypeTab === 'workface' ? '作业面' : '有限空间'}记录
                   </td>
                 </tr>

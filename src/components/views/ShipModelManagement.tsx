@@ -1181,25 +1181,25 @@ export function ShipModelManagement() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    const nextStatus = isEnabled ? 'forbidden' : 'active';
-                                    const nextActionLabel = isEnabled ? '关闭' : '启用';
+                                    const nextStatus = isEnabled ? '封舱' : '允许作业';
+                                    const nextActionLabel = isEnabled ? '封舱' : '允许作业';
                                     const updated = workfaces.map(item => item.id === wf.id ? { 
                                       ...item, 
                                       status: nextStatus as any, 
                                       updatedAt: new Date().toISOString().replace('T', ' ').substring(0, 19) 
                                     } : item);
                                     updateWorkfaceList(updated);
-                                    showToast(`有限空间【${wf.name}】已【${nextActionLabel}】`);
+                                    showToast(`有限空间【${wf.name}】状态已切换为【${nextActionLabel}】`);
                                   }}
                                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer shadow-2xs ${
                                     isEnabled 
                                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' 
-                                      : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
+                                      : 'bg-orange-50 text-orange-700 border-orange-200 hover:bg-orange-100'
                                   }`}
-                                  title={isEnabled ? '点击切换为关闭' : '点击切换为启用'}
+                                  title={isEnabled ? '点击切换为封舱' : '点击切换为允许作业'}
                                 >
-                                  <span className={`w-2 h-2 rounded-full ${isEnabled ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
-                                  <span>{isEnabled ? '启用' : '关闭'}</span>
+                                  <span className={`w-2 h-2 rounded-full ${isEnabled ? 'bg-emerald-500 animate-pulse' : 'bg-orange-500'}`} />
+                                  <span>{isEnabled ? '允许作业' : '封舱'}</span>
                                 </button>
 
                                 <button

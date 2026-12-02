@@ -52,7 +52,8 @@ import {
   SafetyOfficerItem,
   SHIPYARD_SAFETY_OFFICERS,
   SOUTHEAST_SHIPYARD_ZONES,
-  PROJECT_FLOOR_OPTIONS
+  PROJECT_FLOOR_OPTIONS,
+  getStoredWorkfaces
 } from '@/src/data/workfaceData';
 import { MOCK_PROJECTS } from '@/src/data/mockProjects';
 import { 
@@ -149,6 +150,7 @@ export function WorkfaceFormModal({
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [capacityLimit, setCapacityLimit] = useState<number | ''>('');
+  const [sortOrder, setSortOrder] = useState<number | ''>('');
   
   // 归属区域类型: 船厂厂区 | 建造船模选择 (原造船项目)
   const [belongingType, setBelongingType] = useState<WorkfaceBelongingType>('yard');
@@ -354,6 +356,7 @@ export function WorkfaceFormModal({
       setCode(initialData.code);
       setName(initialData.name);
       setCapacityLimit(initialData.capacityLimit !== undefined && initialData.capacityLimit !== null ? initialData.capacityLimit : '');
+      setSortOrder(initialData.sortOrder !== undefined && initialData.sortOrder !== null ? initialData.sortOrder : '');
       setBelongingType(initialData.belongingType || (initialData.yardZoneId ? 'yard' : 'project'));
       setYardZoneId(initialData.yardZoneId || SOUTHEAST_SHIPYARD_ZONES[0].id);
       setYardSubAreaId(initialData.yardSubAreaId || SOUTHEAST_SHIPYARD_ZONES[0].subAreas[0].id);
@@ -456,10 +459,22 @@ export function WorkfaceFormModal({
     } else {
       // 默认生成编号
       const randomSeq = Math.floor(100 + Math.random() * 900);
-      setWorkfaceType('通用作业面');
-      setCode(`WF-AUTO-${randomSeq}`);
+      setWorkfaceType(isConfinedMode ? '有限空间' : '通用作业面');
+      setCode(isConfinedMode ? `CS-AUTO-${randomSeq}` : `WF-AUTO-${randomSeq}`);
       setName('');
       setCapacityLimit('');
+      if (isConfinedMode) {
+        const existingConfined = getStoredWorkfaces().filter(
+          w => w.workfaceType === '有限空间' || w.belongingType === 'project'
+        );
+        const maxOrder = existingConfined.reduce((max, item) => {
+          const val = typeof item.sortOrder === 'number' && !isNaN(item.sortOrder) ? item.sortOrder : 0;
+          return val > max ? val : max;
+        }, 0);
+        setSortOrder(maxOrder + 1);
+      } else {
+        setSortOrder('');
+      }
       setBelongingType('yard');
       setYardZoneId(SOUTHEAST_SHIPYARD_ZONES[0].id);
       setYardSubAreaId(SOUTHEAST_SHIPYARD_ZONES[0].subAreas[0].id);
@@ -725,16 +740,22 @@ export function WorkfaceFormModal({
       workType,
       riskLevel,
       status,
-      safetyOfficer: isConfinedMode ? '' : officerNames,
-      safetyOfficerPhone: isConfinedMode ? '' : officerPhones,
-      safetyOfficers: isConfinedMode ? [] : selectedOfficers,
+      sortOrder: isConfinedMode
+        ? (sortOrder !== '' && !isNaN(Number(sortOrder)) ? Number(sortOrder) : undefined)
+        : initialData?.sortOrder,
+      safetyOfficer: isConfinedMode ? (initialData?.safetyOfficer || '') : officerNames,
+      safetyOfficerPhone: isConfinedMode ? (initialData?.safetyOfficerPhone || '') : officerPhones,
+      safetyOfficers: isConfinedMode ? (initialData?.safetyOfficers || []) : selectedOfficers,
+      guardian: initialData?.guardian,
+      guardianPhone: initialData?.guardianPhone,
+      guardians: initialData?.guardians,
       teamName: teamName.trim(),
       teamLeader: teamLeader.trim(),
       teamLeaderPhone: teamLeaderPhone.trim(),
       
       // 作业面上限预警人数 (非必填，未填则留空)
       capacityLimit: capacityLimit !== '' && !isNaN(Number(capacityLimit)) ? Number(capacityLimit) : undefined,
-      currentPersonnelCount: initialData ? initialData.currentPersonnelCount : (status === 'active' ? 4 : 0),
+      currentPersonnelCount: initialData ? initialData.currentPersonnelCount : (isConfinedMode ? 0 : (status === 'active' ? 4 : 0)),
       currentPersonnel: initialData ? initialData.currentPersonnel : [],
       boundBaseStations: boundStations,
       boundGasDetectors: boundGases,
@@ -803,8 +824,8 @@ export function WorkfaceFormModal({
 
         {/* 表单内容区 */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-5">
-          {/* 编号、名称与空间上限人数行 */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {/* 编号、名称、上限人数（及有限空间排序号） */}
+          <div className={`grid grid-cols-1 gap-4 ${isConfinedMode ? 'md:grid-cols-4' : 'md:grid-cols-3'}`}>
             {/* 编号 */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -834,6 +855,33 @@ export function WorkfaceFormModal({
                 required
               />
             </div>
+
+            {/* 排序号 (仅有限空间显示) */}
+            {isConfinedMode && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center justify-between">
+                  <span>排序号</span>
+                  <span className="text-[11px] text-slate-400 font-normal">越小越靠前</span>
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={99999}
+                  value={sortOrder}
+                  onChange={e => {
+                    const val = e.target.value;
+                    if (val === '') {
+                      setSortOrder('');
+                    } else {
+                      const num = parseInt(val, 10);
+                      setSortOrder(isNaN(num) ? '' : Math.max(0, num));
+                    }
+                  }}
+                  placeholder="如 1、2、3"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                />
+              </div>
+            )}
 
             {/* 作业面上限预警人数 */}
             <div>

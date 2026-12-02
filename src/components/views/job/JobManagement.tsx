@@ -21,28 +21,21 @@ import {
   Clock, 
   CheckCircle2, 
   AlertTriangle, 
-  FileSignature,
   Edit3,
   X,
   Trash2,
   Send,
-  StopCircle,
   ClipboardCheck,
   Shield,
   Users,
   Table2,
-  Lock,
-  ArrowLeftRight
+  Lock
 } from 'lucide-react';
 import { 
   ConfinedSpacePermit, 
-  ConfinedPermitStatus, 
-  ApprovalHistoryItem,
   getStoredConfinedPermits, 
   saveStoredConfinedPermits, 
   getAvailableConfinedWorkfaces,
-  getPermitApprovalHistory,
-  formatLocalDateTime,
   validatePermitProjectAndSpace
 } from '@/src/data/confinedSpacePermitData';
 import {
@@ -55,16 +48,15 @@ import {
   isPermitVisibleToPerspective,
   canExecutePermitAction,
   transitionSubmitDraft,
-  transitionCancelPermit,
   transitionReportCompletion,
-  transitionReturnAcceptance
+  transitionReturnAcceptance,
+  transitionWithdrawAcceptance
 } from '@/src/data/permitStateMachine';
 import { WorkfaceRecord } from '@/src/data/workfaceData';
 import { MOCK_PROJECTS } from '@/src/data/mockProjects';
 import { ViewType } from '@/src/types';
 import { ConfinedSpacePermitModal } from './ConfinedSpacePermitModal';
 import { ConfinedSpacePermitDetailModal } from './ConfinedSpacePermitDetailModal';
-import { StepApprovalModal } from './StepApprovalModal';
 
 interface JobManagementProps {
   initialTab?: string;
@@ -114,24 +106,16 @@ export function JobManagement({
   const [detailModalTab, setDetailModalTab] = useState<'overview' | 'gas' | 'approval' | 'closure'>('overview');
   const [detailModalReadOnly, setDetailModalReadOnly] = useState<boolean>(true);
   const [autoOpenCloseModal, setAutoOpenCloseModal] = useState<boolean>(false);
-  const [closeModalInitialAction, setCloseModalInitialAction] = useState<'accept' | 'return'>('accept');
-  const [acceptanceModeByPermit, setAcceptanceModeByPermit] = useState<Record<string, 'accept' | 'return'>>({});
   const [preselectedWfIdForCreate, setPreselectedWfIdForCreate] = useState<string | undefined>(undefined);
   const [editingPermit, setEditingPermit] = useState<ConfinedSpacePermit | null>(null);
   const [copyFromPermit, setCopyFromPermit] = useState<ConfinedSpacePermit | null>(null);
 
-  // 审批处理弹窗（审批中：同意 / 驳回 / 拒绝 / 转审 / 加签）
-  const [stepModalContext, setStepModalContext] = useState<{
-    permit: ConfinedSpacePermit;
-    stepIndex: number;
-  } | null>(null);
-
   // 状态流转确认/原因输入弹窗
   type TransitionActionDialogState =
     | { type: 'physical_delete'; permit: ConfinedSpacePermit }
-    | { type: 'cancel_permit'; permit: ConfinedSpacePermit; isForced: boolean; requireReason: boolean }
     | { type: 'report_completion'; permit: ConfinedSpacePermit }
-    | { type: 'return_acceptance'; permit: ConfinedSpacePermit };
+    | { type: 'return_acceptance'; permit: ConfinedSpacePermit }
+    | { type: 'withdraw_acceptance'; permit: ConfinedSpacePermit };
 
   const [transitionDialog, setTransitionDialog] = useState<TransitionActionDialogState | null>(null);
   const [transitionInput, setTransitionInput] = useState<string>('');
@@ -164,29 +148,13 @@ export function JobManagement({
     setSelectedPermitForDetail(p);
   };
 
-  // 打开完工现场验收处理弹窗（待验收状态互斥切换：确认验收 / 验收退回）
-  const handleOpenCloseAcceptance = (
-    p: ConfinedSpacePermit,
-    action: 'accept' | 'return' = 'accept'
-  ) => {
-    const actionKey = action === 'return' ? 'return_acceptance' : 'confirm_acceptance';
-    if (!canExecutePermitAction(p, actionKey, rolePerspective).allowed) return;
-    setAcceptanceModeByPermit(prev => ({ ...prev, [p.id]: action }));
-    setCloseModalInitialAction(action);
+  // 打开完工现场验收确认弹窗（待验收状态由验收人执行确认验收）
+  const handleOpenCloseAcceptance = (p: ConfinedSpacePermit) => {
+    if (!canExecutePermitAction(p, 'confirm_acceptance', rolePerspective).allowed) return;
     setDetailModalTab('closure');
     setDetailModalReadOnly(false);
     setAutoOpenCloseModal(true);
     setSelectedPermitForDetail(p);
-  };
-
-  // 打开审批处理弹窗（同意 / 驳回 / 拒绝 / 转审 / 加签）
-  const handleOpenApprovalModal = (p: ConfinedSpacePermit) => {
-    if (normalizePermitState(p.status) !== 'pending_approval' || rolePerspective !== 'approver') return;
-    const firstPending = p.approvalSteps.findIndex(s => s.stepType !== 'cc' && s.status === 'pending');
-    setStepModalContext({
-      permit: p,
-      stepIndex: firstPending >= 0 ? firstPending : 0
-    });
   };
 
   // 筛选 - 作业票
@@ -367,9 +335,6 @@ export function JobManagement({
     if (selectedPermitForDetail?.id === updatedPermit.id) {
       setSelectedPermitForDetail(updatedPermit);
     }
-    if (stepModalContext?.permit.id === updatedPermit.id) {
-      setStepModalContext(prev => (prev ? { ...prev, permit: updatedPermit } : null));
-    }
   };
 
   // 物理删除（严格限制仅草稿状态可执行）
@@ -436,23 +401,6 @@ export function JobManagement({
       return;
     }
 
-    if (transitionDialog.type === 'cancel_permit') {
-      if (transitionDialog.requireReason && !trimmed) {
-        setTransitionError('处于“作业中”的单据作废/中止，必须填写明确的作废/中止原因');
-        return;
-      }
-      const updated = transitionCancelPermit(
-        transitionDialog.permit,
-        operatorName,
-        rolePerspective,
-        trimmed || '发起人主动取消作废单据',
-        transitionDialog.isForced
-      );
-      handleUpdatePermit(updated);
-      setTransitionDialog(null);
-      return;
-    }
-
     if (transitionDialog.type === 'report_completion') {
       const updated = transitionReportCompletion(transitionDialog.permit, operatorName, trimmed);
       handleUpdatePermit(updated);
@@ -470,111 +418,13 @@ export function JobManagement({
       setTransitionDialog(null);
       return;
     }
-  };
 
-  // 审批中 -> StepApprovalModal 同意/驳回回调
-  const handleStepApprovalSubmit = (
-    stepIndex: number,
-    decision: 'approved' | 'rejected',
-    comment: string,
-    checkedItems: string[],
-    rejectReason?: string,
-    signerName?: string
-  ) => {
-    const targetPermit = stepModalContext?.permit;
-    if (!targetPermit) return;
-
-    const nowTimeStr = formatLocalDateTime(new Date());
-    const targetStep = targetPermit.approvalSteps[stepIndex];
-    const resolvedOperator = signerName?.trim() || targetStep?.approverName || operatorName;
-
-    let updatedSteps = targetPermit.approvalSteps.map((s, idx) => {
-      if (idx === stepIndex) {
-        return {
-          ...s,
-          approverName: resolvedOperator,
-          status: decision,
-          comment: comment || s.comment,
-          checkedItems,
-          rejectReason,
-          time: nowTimeStr
-        };
-      }
-      return s;
-    });
-
-    const prevHistory = getPermitApprovalHistory(targetPermit);
-    const currentRound = prevHistory.reduce((max, item) => Math.max(max, item.round || 1), 1);
-    const appendedHistory: ApprovalHistoryItem[] = [
-      ...prevHistory,
-      {
-        id: `AH-${Date.now()}-${stepIndex}`,
-        round: currentRound,
-        action: decision,
-        roleName: targetStep?.roleName || `第${stepIndex + 1}级审批`,
-        operatorName: resolvedOperator,
-        time: nowTimeStr,
-        comment: comment || targetStep?.comment,
-        rejectReason: decision === 'rejected' ? rejectReason : undefined
-      }
-    ];
-
-    let newStatus: ConfinedPermitStatus = targetPermit.status;
-    let countdownEndTime = targetPermit.countdownEndTime;
-    let isBoardHung = targetPermit.isBoardHung;
-    let lastRoutineCheckTime = targetPermit.lastRoutineCheckTime;
-
-    if (decision === 'rejected') {
-      newStatus = 'rejected';
-    } else {
-      const approvalOnly = updatedSteps.filter(st => st.stepType !== 'cc');
-      const allApproved = approvalOnly.every(st => st.status === 'approved');
-      if (allApproved) {
-        newStatus = 'working';
-        isBoardHung = true;
-        lastRoutineCheckTime = lastRoutineCheckTime || nowTimeStr;
-        countdownEndTime =
-          targetPermit.workEndTime || formatLocalDateTime(new Date(Date.now() + 24 * 3600000));
-        updatedSteps = updatedSteps.map(s =>
-          s.stepType === 'cc'
-            ? {
-                ...s,
-                status: 'approved' as const,
-                approverName: s.approverName || s.roleName,
-                comment: s.comment || `审批已通过，系统已自动抄送${s.roleName}知会。`,
-                time: s.time || nowTimeStr
-              }
-            : s
-        );
-        updatedSteps
-          .filter(s => s.stepType === 'cc')
-          .forEach((ccStep, ccIdx) => {
-            appendedHistory.push({
-              id: `AH-${Date.now()}-cc-${ccIdx}`,
-              round: currentRound,
-              action: 'cc',
-              roleName: ccStep.roleName,
-              operatorName: ccStep.approverName || ccStep.roleName,
-              time: ccStep.time || nowTimeStr,
-              comment: ccStep.comment || `审批已通过，系统已自动抄送${ccStep.roleName}知会。`
-            });
-          });
-      } else {
-        newStatus = 'pending_approval';
-      }
+    if (transitionDialog.type === 'withdraw_acceptance') {
+      const updated = transitionWithdrawAcceptance(transitionDialog.permit, operatorName, trimmed);
+      handleUpdatePermit(updated);
+      setTransitionDialog(null);
+      return;
     }
-
-    handleUpdatePermit({
-      ...targetPermit,
-      approvalSteps: updatedSteps,
-      approvalHistory: appendedHistory,
-      status: newStatus,
-      isBoardHung,
-      lastRoutineCheckTime,
-      countdownEndTime,
-      updatedAt: `${nowTimeStr}:00`
-    });
-    setStepModalContext(null);
   };
 
   // 提交新增或修改作业票
@@ -955,20 +805,7 @@ export function JobManagement({
                               </button>
                             )}
 
-                            {/* 审批处理（审批中 · 审批人） */}
-                            {canonicalState === 'pending_approval' && rolePerspective === 'approver' && (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenApprovalModal(p)}
-                                className="px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
-                                title="支持：同意、驳回"
-                              >
-                                <FileSignature className="w-3 h-3" />
-                                <span>审批处理</span>
-                              </button>
-                            )}
-
-                            {/* 2. 确认验收（作业中 · 发起人 / 待验收 · 审批验收人互斥显示） */}
+                            {/* 2. 确认验收 / 撤回验收互换按钮（同一时间仅显示一个，无切换开关） */}
                             {canonicalState === 'working' && rolePerspective === 'initiator' && (
                               <button
                                 type="button"
@@ -980,69 +817,27 @@ export function JobManagement({
                               </button>
                             )}
 
-                            {canonicalState === 'pending_acceptance' && rolePerspective === 'approver' && (() => {
-                              const activeAcceptanceMode = acceptanceModeByPermit[p.id] || 'accept';
-                              return (
-                                <div
-                                  className="inline-flex items-center rounded-md border border-slate-200 bg-white overflow-hidden shadow-2xs"
-                                  role="group"
-                                  aria-label="验收互斥操作切换"
-                                >
-                                  {activeAcceptanceMode === 'accept' ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenCloseAcceptance(p, 'accept')}
-                                      className="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1"
-                                      title="现场核验合格，点击执行确认验收"
-                                    >
-                                      <CheckCircle2 className="w-3 h-3" />
-                                      <span>确认验收</span>
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenCloseAcceptance(p, 'return')}
-                                      className="px-2 py-1 bg-orange-600 hover:bg-orange-500 text-white font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1"
-                                      title="现场核验不合格，点击执行验收退回"
-                                    >
-                                      <RotateCcw className="w-3 h-3" />
-                                      <span>验收退回</span>
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setAcceptanceModeByPermit(prev => ({
-                                        ...prev,
-                                        [p.id]: activeAcceptanceMode === 'accept' ? 'return' : 'accept'
-                                      }))
-                                    }
-                                    className="px-1.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 border-l border-slate-200 transition-colors cursor-pointer inline-flex items-center"
-                                    title={activeAcceptanceMode === 'accept' ? '切换显示：验收退回' : '切换显示：确认验收'}
-                                  >
-                                    <ArrowLeftRight className="w-3 h-3" />
-                                  </button>
-                                </div>
-                              );
-                            })()}
-
-                            {/* 中止（作业中 · 审批/验收人） */}
-                            {canonicalState === 'working' && rolePerspective === 'approver' && (
+                            {canonicalState === 'pending_acceptance' && rolePerspective === 'approver' && (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  openTransitionDialog({
-                                    type: 'cancel_permit',
-                                    permit: p,
-                                    isForced: true,
-                                    requireReason: true
-                                  })
-                                }
-                                className="px-2 py-1 bg-red-600 hover:bg-red-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
-                                title="异常情况中止作业并作废，必填中止原因"
+                                onClick={() => handleOpenCloseAcceptance(p)}
+                                className="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                                title="现场核验合格后执行确认验收"
                               >
-                                <StopCircle className="w-3 h-3" />
-                                <span>中止</span>
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>确认验收</span>
+                              </button>
+                            )}
+
+                            {canonicalState === 'completed' && rolePerspective === 'approver' && (
+                              <button
+                                type="button"
+                                onClick={() => openTransitionDialog({ type: 'withdraw_acceptance', permit: p })}
+                                className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                                title="撤回已确认验收状态，恢复为待验收"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>撤回验收</span>
                               </button>
                             )}
 
@@ -1137,27 +932,10 @@ export function JobManagement({
           initialTab={detailModalTab}
           isReadOnly={detailModalReadOnly}
           autoOpenCloseModal={autoOpenCloseModal}
-          initialCloseAction={closeModalInitialAction}
         />
       )}
 
-      {/* 弹窗：审批中 -> 审批人多模式处理（同意 / 驳回 / 拒绝 / 转审 / 加签） */}
-      {stepModalContext && (
-        <StepApprovalModal
-          isOpen={Boolean(stepModalContext)}
-          permit={stepModalContext.permit}
-          stepIndex={stepModalContext.stepIndex}
-          currentUser={currentUser}
-          onClose={() => setStepModalContext(null)}
-          onSubmitApproval={handleStepApprovalSubmit}
-          onExtendedAction={(updatedPermit) => {
-            handleUpdatePermit(updatedPermit);
-            setStepModalContext(null);
-          }}
-        />
-      )}
-
-      {/* 弹窗：状态机流转操作确认与必填原因校验 */}
+      {/* 弹窗：状态机流转操作确认与原因校验 */}
       {transitionDialog && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
           <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
@@ -1166,10 +944,9 @@ export function JobManagement({
                 <AlertTriangle className="w-4 h-4 text-amber-400" />
                 <span>
                   {transitionDialog.type === 'physical_delete' && '删除草稿作业票'}
-                  {transitionDialog.type === 'cancel_permit' &&
-                    (transitionDialog.isForced ? '中止作业并作废单据' : transitionDialog.requireReason ? '作业中申请作废' : '单据作废确认')}
                   {transitionDialog.type === 'report_completion' && '确认验收'}
                   {transitionDialog.type === 'return_acceptance' && '现场核验退回至作业中'}
+                  {transitionDialog.type === 'withdraw_acceptance' && '撤回验收确认'}
                 </span>
               </div>
               <button
@@ -1194,13 +971,8 @@ export function JobManagement({
               ) : (
                 <div className="space-y-1.5">
                   <label className="block font-bold text-slate-700">
-                    {transitionDialog.type === 'cancel_permit' && (
-                      <>
-                        {transitionDialog.isForced ? '中止 / 作废原因' : '作废原因'}
-                        {transitionDialog.requireReason ? <span className="text-red-500"> *（作业中作废必填）</span> : '（选填）'}
-                      </>
-                    )}
                     {transitionDialog.type === 'report_completion' && '完工清场与验收说明（选填）'}
+                    {transitionDialog.type === 'withdraw_acceptance' && '撤回验收说明（选填）'}
                     {transitionDialog.type === 'return_acceptance' && (
                       <>
                         验收退回整改原因 <span className="text-red-500">*</span>
@@ -1217,11 +989,9 @@ export function JobManagement({
                     placeholder={
                       transitionDialog.type === 'report_completion'
                         ? '例：全员与工器具已全部出舱，照明电缆已撤除，提请安全验收。'
-                        : transitionDialog.type === 'return_acceptance'
-                          ? '请说明现场核验发现的未清场或安全隐患问题...'
-                          : transitionDialog.type === 'cancel_permit' && transitionDialog.requireReason
-                            ? '请必填作业中作废或中止的具体原因...'
-                            : '请输入说明...'
+                        : transitionDialog.type === 'withdraw_acceptance'
+                          ? '请输入撤回验收原因（选填，提交后状态恢复为待验收）...'
+                          : '请说明现场核验发现的未清场或安全隐患问题...'
                     }
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
@@ -1246,11 +1016,13 @@ export function JobManagement({
                 <button
                   type="submit"
                   className={`px-4 py-1.5 text-white rounded-lg font-bold shadow-2xs cursor-pointer ${
-                    transitionDialog.type === 'physical_delete' || transitionDialog.type === 'cancel_permit'
+                    transitionDialog.type === 'physical_delete'
                       ? 'bg-red-600 hover:bg-red-700'
                       : transitionDialog.type === 'return_acceptance'
                         ? 'bg-orange-600 hover:bg-orange-700'
-                        : 'bg-blue-600 hover:bg-blue-700'
+                        : transitionDialog.type === 'withdraw_acceptance'
+                          ? 'bg-amber-600 hover:bg-amber-700'
+                          : 'bg-blue-600 hover:bg-blue-700'
                   }`}
                 >
                   确认执行

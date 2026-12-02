@@ -1091,6 +1091,7 @@
        warn: "co" | "h2s" | "o2" 表示该空间演示超限。 */
     var PROJECTS = [
       { code:"项目 A", name:"15万吨散货船", en:"150K DWT BULK CARRIER · HULL BC-150-01", tag:"散货船",
+        matchIds:["PRJ-2026-BULK04","PRJ-2026-BULK08"], matchShipCodes:["HULL-BULK-082"], matchModelIds:["M-004"], matchKeywords:["散货船"],
         berthType:"slipway", berthName:"平船台",
         desc:"双层底压载舱、艏尖隔舱、大舱合拢搭载",
         unknownCount: 4,
@@ -1112,6 +1113,7 @@
           {n:"舷侧外板作业面", e:"Side Shell Working Face", lim:14}
         ]},
       { code:"项目 A", name:"大型集装箱船", en:"24,000 TEU CONTAINER SHIP · HULL CS-240-02", tag:"集装箱船",
+        matchIds:["PRJ-2026-BOX12","PRJ-2026-CTN02","PRJ-2026-BOX02"], matchShipCodes:["HULL-BOX-240"], matchModelIds:["M-002"], matchKeywords:["集装箱"],
         berthType:"pier", berthName:"1号码头（新码头）",
         desc:"24,000 TEU · 部署 1号码头（新码头）舾装调试",
         unknownCount: 6,
@@ -1133,6 +1135,7 @@
           {n:"甲板绑扎桥作业面", e:"Lashing Bridge Face", lim:10, warn:"co"}
         ]},
       { code:"项目 B", name:"17.4万m³ LNG运输船", en:"174,000 m³ LNG CARRIER · HULL LNG-174-01", tag:"LNG船",
+        matchIds:["PRJ-2026-LNG01"], matchShipCodes:["HULL-LNG-174"], matchModelIds:["M-001"], matchKeywords:["LNG"],
         berthType:"slipway", berthName:"2万吨船台",
         desc:"薄膜型 NO.96 绝热液货舱、次屏蔽层、低温惰化氮气机房",
         unknownCount: 5,
@@ -1154,6 +1157,7 @@
           {n:"机舱设备安装面", e:"Machinery Installation Face", lim:11, forbid:"intrude"}
         ]},
       { code:"项目 C", name:"30万吨级原油船（VLCC）", en:"300K DWT VLCC · HULL OC-300-01", tag:"VLCC",
+        matchIds:["PRJ-2026-TANK02","PRJ-2026-VLCC03","PRJ-2026-TANK03"], matchShipCodes:["HULL-VLCC-300"], matchModelIds:["M-003"], matchKeywords:["VLCC","原油船"],
         berthType:"pier", berthName:"3号码头（旧码头）",
         desc:"货油密闭舱、洗舱间 · 部署 3号码头（旧码头）水下舾装",
         unknownCount: 3,
@@ -1175,6 +1179,7 @@
           {n:"艉部系泊作业面", e:"Aft Mooring Face", lim:7, forbid:"empty"}
         ]},
       { code:"项目 D", name:"18,500 DWT 绿色油化船", en:"18,500 DWT CHEMICAL TANKER · HULL CHEM-185", tag:"油化船",
+        matchIds:["PRJ-2026-CHEM"], matchShipCodes:["HULL-CHEM-185"], matchModelIds:["M-005"], matchKeywords:["油化船","化学品"],
         berthType:"pier", berthName:"4号码头（浮动码头）",
         desc:"特种化学品货舱、管系试压 · 部署 4号码头（浮动码头）",
         unknownCount: 4,
@@ -1489,7 +1494,66 @@
     var HIDE_TOP_FS = urlParams.get("hideTopFs") === "1" || IS_EXHIBITION;
 
     var YARD_ALL_IDX = -1; /* -1 代表全厂所有区域汇总 */
-    var YARD_START = 5; /* 项目数组下标 0–4 为船舶项目，5 起为厂区 */
+    var BASE_SHIP_PROJECTS = PROJECTS.slice(0, 5);
+    var BASE_YARD_PROJECTS = PROJECTS.slice(5);
+    var YARD_START = BASE_SHIP_PROJECTS.length; /* 动态船舶项目后起为厂区 */
+    var LAST_SYNC_SNAPSHOT = "";
+
+    function matchesStoredProject(baseProj, storedPrj){
+      if(!baseProj || !storedPrj) return false;
+      if(baseProj.matchIds && baseProj.matchIds.indexOf(storedPrj.id) >= 0) return true;
+      if(baseProj.matchShipCodes && storedPrj.shipCode && baseProj.matchShipCodes.indexOf(storedPrj.shipCode) >= 0) return true;
+      var kws = baseProj.matchKeywords || [];
+      for(var i = 0; i < kws.length; i++){
+        if(storedPrj.name && storedPrj.name.indexOf(kws[i]) >= 0) return true;
+      }
+      return false;
+    }
+
+    function syncDynamicProjects(){
+      var shipList = BASE_SHIP_PROJECTS.slice();
+      try{
+        var rawPrj = localStorage.getItem("shipyard_projects_v1");
+        if(rawPrj){
+          var parsedPrj = JSON.parse(rawPrj);
+          if(Array.isArray(parsedPrj)){
+            parsedPrj.forEach(function(sp){
+              if(!sp || sp.status === "completed") return;
+              var alreadyMatched = shipList.some(function(bp){ return matchesStoredProject(bp, sp); });
+              if(!alreadyMatched){
+                shipList.push({
+                  code: sp.shipCode || sp.id,
+                  name: sp.name,
+                  en: (sp.shipType || "SHIP PROJECT") + " · " + (sp.shipCode || sp.id),
+                  tag: sp.shipType || sp.name,
+                  matchIds: [sp.id],
+                  matchShipCodes: sp.shipCode ? [sp.shipCode] : [],
+                  matchModelIds: [],
+                  matchKeywords: [sp.name],
+                  berthType: (sp.dockingArea && sp.dockingArea.indexOf("码头") >= 0) ? "pier" : "slipway",
+                  berthName: sp.dockingArea || "造船台",
+                  desc: sp.description || sp.phase || "船舶建造项目",
+                  unknownCount: 2,
+                  ov: { w: 48, wt: 100, d: 18, dt: 30, at: 10 },
+                  confined: [],
+                  workface: []
+                });
+              }
+            });
+          }
+        }
+      }catch(_e){}
+      var prevYardStart = YARD_START;
+      PROJECTS = shipList.concat(BASE_YARD_PROJECTS);
+      YARD_START = shipList.length;
+      if(state && state.proj >= prevYardStart && prevYardStart !== YARD_START){
+        state.proj += (YARD_START - prevYardStart);
+      }
+      if(state && state.proj >= PROJECTS.length){
+        state.proj = 0;
+      }
+    }
+
     function getVisibleShipIndices(){
       var list = [];
       for(var i = 0; i < YARD_START; i++){
@@ -1586,7 +1650,7 @@
         if(def.warn && entered < 2) entered = Math.min(def.lim, 2);
         working = entered===0 ? 0 : ri(Math.ceil(entered*0.5), entered);
       }
-      if(def.forbid === "empty"){ entered = 0; working = 0; }
+      if(def.forbid === "empty" || def.isSealed){ entered = 0; working = 0; }
       else if(def.forbid === "intrude"){
         if(entered < 1) entered = Math.min(def.lim, ri(1,3));
         working = 0;
@@ -1608,18 +1672,21 @@
       }
       var gas = def.gas ? { o2:def.gas.o2, co:def.gas.co, h2s:def.gas.h2s, lel:def.gas.lel } : baseGas(def.warn);
       if(def.forceOver) gas._fo = def.forceOver;
-      var cabinStatus = deriveCabinStatus(def, entered, def.forbid, isConfined);
+      var cabinStatus = def.isSealed ? "封舱" : deriveCabinStatus(def, entered, def.forbid, isConfined);
       /* 审批单据状态：厂区区域去除审批单据逻辑；船舶项目闯入空间或密性实验未授权入舱标记为无审批单据进入 */
       var unapprovedCurrent = isYard ? false : ((def.forbid === "intrude" && entered > 0) || (isConfined && cabinStatus === "密性实验" && idx === 1 && entered > 0));
-      var hasApproval = isYard ? true : (!unapprovedCurrent && def.forbid !== "empty");
+      var hasApproval = isYard ? true : (!unapprovedCurrent && def.forbid !== "empty" && !def.isSealed);
       var unapprovedHistoryCount = isYard ? 0 : (unapprovedCurrent ? ri(1, 2) : ((isConfined && (idx === 4 || idx === 7 || idx === 11)) ? 1 : 0));
-      var workedToday = entered > 0 || (isConfined && (idx % 4 === 0)) || (!isConfined && (idx % 3 === 0));
+      var workedToday = !def.isSealed && (entered > 0 || (isConfined && (idx % 4 === 0)) || (!isConfined && (idx % 3 === 0)));
       var permitCode = isYard ? "" : (unapprovedCurrent ? "无审批单据" : (def.permit || ("YXKJ-2026-" + pad(ri(1,28)) + "-" + (1040 + spaceSeq*7 + idx))));
 
       var s = {
-        name:def.n, en:def.e, deptName: deptName || "", lim:def.lim, warn:def.warn||null,
+        name:def.n, en:def.e || "CONFINED SPACE", deptName: deptName || "", lim:def.lim || 8, warn:def.warn||null,
         vol: def.vol != null ? def.vol : deriveVol(def),
         fixed:!!def.fixed, forbid:def.forbid||null,
+        isSealed: !!(def.isSealed || def.forbid === "empty"),
+        sortOrder: (def.sortOrder != null && def.sortOrder !== "" && !isNaN(Number(def.sortOrder))) ? Number(def.sortOrder) : null,
+        _defOrder: def._defOrder != null ? def._defOrder : idx,
         isConfined: !!isConfined,
         isYard: !!isYard,
         cabinStatus: cabinStatus,
@@ -1856,7 +1923,11 @@
       }
       return items;
     }
+    function isSealedSpace(s){
+      return !!(s && (s.isSealed || s.forbid === "empty" || (s.cabinStatus === "封舱" && (s.entered || 0) === 0)));
+    }
     function spaceStatus(s){
+      if(isSealedSpace(s)) return { k:"sealed", t:"封舱" };
       if(s.forbid && s.entered > 0) return { k:"intrude", t:"闯入预警" };
       if(s.entered > 0) return { k:"work", t:"作业中" };
       return { k:"nobody", t:"无人状态" };
@@ -1868,7 +1939,7 @@
       if(s.cabinStatus === "封舱") return { cls:"sealed", text:"封舱" };
       return null;
     }
-    function isIntrusion(s){ return !!s.forbid && s.entered > 0; }
+    function isIntrusion(s){ return !!s.forbid && !isSealedSpace(s) && s.entered > 0; }
     function isAlarmSpace(s){ return isIntrusion(s) || !!s.unapprovedCurrent || gasOver(s.gas).length > 0; }
     function statusColor(k){
       if(k==="intrude") return "#ff3b5c";
@@ -1879,21 +1950,142 @@
       if(k==="nobody" || k==="idle") return "#6d8299";
       return "#1fe08a";
     }
+    function getSpaceSortOrder(s){
+      if(s && s.sortOrder != null && s.sortOrder !== "" && !isNaN(Number(s.sortOrder))){
+        return Number(s.sortOrder);
+      }
+      return 900000 + (s && s._defOrder != null ? s._defOrder : 0);
+    }
+    function getSpaceTier(s, histMode){
+      if(!histMode && isSealedSpace(s)) return 2;
+      var cnt = histMode ? getSpaceHistoryData(s).count : (s.entered || 0);
+      return cnt > 0 ? 0 : 1;
+    }
     function sortSpaces(list){
       var histMode = isShipHistMode();
       return list.slice().sort(function(a, b){
-        var aIn = histMode ? getSpaceHistoryData(a).count : (a.entered || 0);
-        var bIn = histMode ? getSpaceHistoryData(b).count : (b.entered || 0);
-        if(aIn > 0 && bIn > 0){
+        var ta = getSpaceTier(a, histMode);
+        var tb = getSpaceTier(b, histMode);
+        if(ta !== tb) return ta - tb;
+        if(ta === 0){
+          var aIn = histMode ? getSpaceHistoryData(a).count : (a.entered || 0);
+          var bIn = histMode ? getSpaceHistoryData(b).count : (b.entered || 0);
           if(bIn !== aIn) return bIn - aIn;
-          return a.name.localeCompare(b.name, "zh-CN");
         }
-        if(aIn > 0 && bIn === 0) return -1;
-        if(aIn === 0 && bIn > 0) return 1;
-        return a.name.localeCompare(b.name, "zh-CN");
+        var aOrd = getSpaceSortOrder(a);
+        var bOrd = getSpaceSortOrder(b);
+        if(aOrd !== bOrd) return aOrd - bOrd;
+        return (a.name || "").localeCompare(b.name || "", "zh-CN");
       });
     }
+
+    function isStoredWorkfaceSealed(status){
+      return status === "封舱" || status === "已封舱" || status === "sealed" ||
+        status === "禁止进入" || status === "forbidden" || status === "restricted" ||
+        status === "禁入中" || status === "paused" || status === "封锁" || status === "completed";
+    }
+
+    function doesWorkfaceBelongToProject(wf, projObj){
+      if(!wf || !projObj) return false;
+      var matchIds = projObj.matchIds || [];
+      var matchCodes = projObj.matchShipCodes || [];
+      var matchModels = projObj.matchModelIds || [];
+      var matchKws = projObj.matchKeywords || [];
+
+      if(Array.isArray(wf.linkedProjectIds) && wf.linkedProjectIds.length > 0){
+        for(var li = 0; li < matchIds.length; li++){
+          if(wf.linkedProjectIds.indexOf(matchIds[li]) >= 0) return true;
+        }
+        if(wf.projectId && matchIds.indexOf(wf.projectId) >= 0) return true;
+        return false;
+      }
+      if(wf.projectId && matchIds.indexOf(wf.projectId) >= 0) return true;
+      if(wf.shipCode && matchCodes.indexOf(wf.shipCode) >= 0) return true;
+      if(wf.shipModelId && matchModels.indexOf(wf.shipModelId) >= 0) return true;
+      for(var ki = 0; ki < matchKws.length; ki++){
+        if((wf.projectName && wf.projectName.indexOf(matchKws[ki]) >= 0) ||
+           (wf.shipModelName && wf.shipModelName.indexOf(matchKws[ki]) >= 0)) return true;
+      }
+      return false;
+    }
+
+    function mergeStoredShipConfinedSpaces(baseDefs, projObj){
+      var merged = (baseDefs || []).map(function(d, idx){
+        var copy = {};
+        for(var k in d) if(Object.prototype.hasOwnProperty.call(d, k)) copy[k] = d[k];
+        copy._defOrder = idx;
+        return copy;
+      });
+      try{
+        var raw = localStorage.getItem("smart_shipyard_workfaces_v3");
+        if(!raw) return merged;
+        var parsed = JSON.parse(raw);
+        if(!Array.isArray(parsed)) return merged;
+
+        var matchedWfs = parsed.filter(function(wf){
+          var isConf = wf.workfaceType === "有限空间" || wf.belongingType === "project";
+          return isConf && doesWorkfaceBelongToProject(wf, projObj);
+        });
+
+        matchedWfs.forEach(function(wf){
+          var sealed = isStoredWorkfaceSealed(wf.status);
+          var gName = (wf.guardian && String(wf.guardian).trim()) || (wf.safetyOfficer && String(wf.safetyOfficer).trim()) || "";
+          var gPhone = (wf.guardianPhone && String(wf.guardianPhone).trim()) || (wf.safetyOfficerPhone && String(wf.safetyOfficerPhone).trim()) || "";
+          var gVal = gName ? (gPhone ? [gName, gPhone] : gName) : null;
+          var sOrder = (wf.sortOrder != null && wf.sortOrder !== "" && !isNaN(Number(wf.sortOrder))) ? Number(wf.sortOrder) : null;
+          var volVal = (wf.volume && !isNaN(Number(wf.volume))) ? Number(wf.volume) : null;
+          var limVal = (wf.capacityLimit != null && !isNaN(Number(wf.capacityLimit))) ? Number(wf.capacityLimit) : null;
+
+          var target = null;
+          for(var i = 0; i < merged.length; i++){
+            if(merged[i].n === wf.name || (wf.code && merged[i].code === wf.code)){
+              target = merged[i];
+              break;
+            }
+          }
+
+          if(target){
+            target.isSealed = sealed;
+            if(sealed){
+              target.forbid = "empty";
+              target.cabinStatus = "封舱";
+              target.fixed = { entered: 0, working: 0 };
+            } else {
+              target.forbid = null;
+              if(target.cabinStatus === "封舱") target.cabinStatus = undefined;
+              if(typeof wf.currentPersonnelCount === "number"){
+                target.fixed = { entered: wf.currentPersonnelCount, working: wf.currentPersonnelCount };
+              }
+            }
+            if(sOrder !== null) target.sortOrder = sOrder;
+            if(gVal) target.guardian = gVal;
+            if(volVal !== null) target.vol = volVal;
+            if(limVal !== null) target.lim = limVal;
+          } else {
+            var cnt = sealed ? 0 : (typeof wf.currentPersonnelCount === "number" ? wf.currentPersonnelCount : 0);
+            merged.push({
+              n: wf.name,
+              e: wf.code || "CONFINED SPACE",
+              code: wf.code,
+              lim: limVal !== null ? limVal : 8,
+              vol: volVal !== null ? volVal : undefined,
+              guardian: gVal,
+              forbid: sealed ? "empty" : null,
+              isSealed: sealed,
+              cabinStatus: sealed ? "封舱" : undefined,
+              sortOrder: sOrder,
+              _defOrder: 1000 + merged.length,
+              fixed: { entered: cnt, working: cnt }
+            });
+          }
+        });
+      }catch(_e){}
+      return merged;
+    }
+
     function buildSpaces(){
+      syncDynamicProjects();
+      LAST_SYNC_SNAPSHOT = (localStorage.getItem("smart_shipyard_workfaces_v3") || "") + "|" + (localStorage.getItem("shipyard_projects_v1") || "");
       if(state.region === "yard") state.mode = "workface";
       else if(state.mode === "workface") state.mode = "confined";
       if(state.proj === YARD_ALL_IDX){
@@ -1922,19 +2114,21 @@
           workface: sortSpaces(allW)
         };
       } else {
-        var p = PROJECTS[state.proj];
+        var p = PROJECTS[state.proj] || PROJECTS[0];
         _seed = 987654 + state.proj*100003;
         spaceSeq = state.proj * 100;
         var yard = projRegion(state.proj) === "yard";
         var extraC = yard ? EXTRA_YARD_CONFINED : EXTRA_SHIP_CONFINED;
-        var rawC = (yard && p.confined && p.confined.length >= 6 ? p.confined : p.confined.concat(extraC)).map(function(d,i){
+        var baseConfList = yard && p.confined && p.confined.length >= 6 ? p.confined : (p.confined || []).concat(extraC);
+        var finalConfDefs = yard ? baseConfList : mergeStoredShipConfinedSpaces(baseConfList, p);
+        var rawC = finalConfDefs.map(function(d,i){
           var sp = makeSpace(d, i, true, p.name, yard);
           sp.crew = makeCrew(sp, yard, i);
           sp.historyRecords = makeHistoryRecords(sp, yard, i);
           sp.historyAlarms = makeHistoryAlarms(sp, yard, i, sp.historyRecords);
           return sp;
         });
-        var rawW = (yard ? p.workface : p.workface.concat(EXTRA_SHIP_WORKFACE)).map(function(d,i){
+        var rawW = (yard ? (p.workface || []) : (p.workface || []).concat(EXTRA_SHIP_WORKFACE)).map(function(d,i){
           var sp = makeSpace(d, i, false, p.name, yard);
           sp.crew = makeCrew(sp, yard, i + 30);
           sp.historyRecords = makeHistoryRecords(sp, yard, i + 30);
@@ -2101,8 +2295,8 @@
           + footHtml
           + '</div>';
       }
-      var cardCls = st.k === "intrude" ? " intrude" : (s.forbid ? " forbid" : (s.entered > 9 ? " ppl-orange-card" : (s.entered > 3 ? " ppl-yellow-card" : "")));
-      if(s.entered === 0){
+      var cardCls = st.k === "intrude" ? " intrude" : ((st.k === "sealed" || s.forbid) ? " forbid" : (s.entered > 9 ? " ppl-orange-card" : (s.entered > 3 ? " ppl-yellow-card" : "")));
+      if(st.k === "nobody"){
         cardCls += " nobody";
       }
       return '<article class="card'+cardCls+'" data-card="'+i+'">'
@@ -2256,10 +2450,10 @@
           if(badge){ badge.className = "badge " + st.k; badge.textContent = st.t; }
         }
         card.classList.toggle("intrude", st.k==="intrude");
-        card.classList.toggle("forbid", !!s.forbid && st.k!=="intrude");
-        card.classList.toggle("ppl-orange-card", s.entered > 9 && st.k !== "intrude" && !s.forbid);
-        card.classList.toggle("ppl-yellow-card", s.entered > 3 && s.entered <= 9 && st.k !== "intrude" && !s.forbid);
-        card.classList.toggle("nobody", s.entered === 0);
+        card.classList.toggle("forbid", (st.k==="sealed" || !!s.forbid) && st.k!=="intrude");
+        card.classList.toggle("ppl-orange-card", s.entered > 9 && st.k !== "intrude" && st.k !== "sealed" && !s.forbid);
+        card.classList.toggle("ppl-yellow-card", s.entered > 3 && s.entered <= 9 && st.k !== "intrude" && st.k !== "sealed" && !s.forbid);
+        card.classList.toggle("nobody", st.k === "nobody");
         /* Donut 仅存在于有限空间卡片；作业面卡片只有大数字 .p-in，做空值防护 */
         var arc = card.querySelector(".d-arc");
         if(arc){
@@ -3912,6 +4106,24 @@
       }
     })();
 
+    function syncFromStorageIfChanged(){
+      var snap = (localStorage.getItem("smart_shipyard_workfaces_v3") || "") + "|" + (localStorage.getItem("shipyard_projects_v1") || "");
+      if(snap === LAST_SYNC_SNAPSHOT) return;
+      buildSpaces();
+      applyProjectUI();
+      renderProjects();
+      renderCards();
+      refreshOverview();
+      renderCrewStats();
+      if(state.mode === "cabincrew") renderCabinCrewPanel();
+    }
+    window.addEventListener("storage", function(e){
+      if(!e || !e.key || e.key === "smart_shipyard_workfaces_v3" || e.key === "shipyard_projects_v1"){
+        syncFromStorageIfChanged();
+      }
+    });
+    window.addEventListener("focus", syncFromStorageIfChanged);
+
     /* ---------------- 初始化 ---------------- */
     buildSpaces();
     applyProjectUI();
@@ -3924,7 +4136,7 @@
     setTimeout(fit, 250); setTimeout(fit, 900);
     setInterval(fit, 1500);
     setInterval(tickClock, 1000);
-    setInterval(drift, 3000);
+    setInterval(function(){ syncFromStorageIfChanged(); drift(); }, 3000);
     setInterval(randomEvent, 7000);
     </script>
   </body>

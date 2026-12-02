@@ -51,7 +51,8 @@ export type PermitActionKey =
   | 'apply_cancel'
   | 'force_stop'
   | 'confirm_acceptance'
-  | 'return_acceptance';
+  | 'return_acceptance'
+  | 'withdraw_acceptance';
 
 export interface PermitStateMeta {
   state: CanonicalPermitState;
@@ -154,8 +155,8 @@ export const PERMIT_STATE_META: Record<CanonicalPermitState, PermitStateMeta> = 
     dotClass: 'bg-teal-600',
     tabActiveClass: 'bg-white text-teal-700 shadow-2xs',
     initiatorOpsText: '查看、复制新建',
-    approverOpsText: '仅查看',
-    constraintText: '最终归档态，全字段只读，不可编辑、不可作废，作为安全合规台账永久留存。',
+    approverOpsText: '查看、撤回验收',
+    constraintText: '验收人可执行“撤回验收”退回至待验收；发起人全字段只读，仅可查看或复制新建。',
     isTerminal: true,
     isFormLocked: true
   },
@@ -431,6 +432,15 @@ export function canExecutePermitAction(
     };
   }
 
+  if (state === 'completed') {
+    const allowed = action === 'view' || action === 'withdraw_acceptance';
+    return {
+      visible: allowed,
+      allowed,
+      reason: allowed ? undefined : `${PERMIT_STATE_META[state].label}验收人仅支持查看或撤回验收`
+    };
+  }
+
   const allowed = action === 'view';
   return {
     visible: allowed,
@@ -681,6 +691,39 @@ export function transitionReturnAcceptance(
         time: nowStr,
         rejectReason: reason.trim(),
         comment: `现场核验不合格，已退回至“作业中”继续整改：${reason.trim()}`
+      }
+    ],
+    updatedAt: `${nowStr}:00`
+  };
+}
+
+/**
+ * 状态机业务流转构建器：验收方撤回验收 (已验收 -> 待验收)
+ */
+export function transitionWithdrawAcceptance(
+  permit: ConfinedSpacePermit,
+  operatorName: string,
+  reason?: string
+): ConfinedSpacePermit {
+  const nowStr = formatLocalDateTime(new Date());
+  const prevHistory = getPermitApprovalHistory(permit);
+  const maxRound = prevHistory.reduce((max, item) => Math.max(max, item.round || 1), 1);
+  const finalReason = reason?.trim() || '验收人撤回已确认验收状态，单据恢复为“待验收”重新核验。';
+
+  return {
+    ...permit,
+    status: 'pending_acceptance',
+    closeConfirmation: undefined,
+    approvalHistory: [
+      ...prevHistory,
+      {
+        id: `AH-${Date.now()}-withdraw-acc`,
+        round: maxRound,
+        action: 'withdrawn_acceptance',
+        roleName: '验收方撤回验收',
+        operatorName,
+        time: nowStr,
+        comment: finalReason
       }
     ],
     updatedAt: `${nowStr}:00`

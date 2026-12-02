@@ -65,7 +65,8 @@ import {
   canExecutePermitAction,
   transitionWithdrawPending,
   transitionCancelPermit,
-  transitionReturnAcceptance
+  transitionReturnAcceptance,
+  transitionWithdrawAcceptance
 } from '@/src/data/permitStateMachine';
 import { getStoredWorkfaces, WorkfaceRecord, WorkfacePersonnel } from '@/src/data/workfaceData';
 import { MOCK_PERSONNEL_LIST } from '@/src/data/mockPersonnel';
@@ -151,9 +152,10 @@ export function ConfinedSpacePermitDetailModal({
     confirmerName: ''
   });
 
-  // 详情页状态流转弹窗（撤回 / 申请作废 / 作废）
+  // 详情页状态流转弹窗（撤回 / 申请作废 / 作废 / 撤回验收）
   const [detailTransitionDialog, setDetailTransitionDialog] = useState<
     | { type: 'withdraw_pending' }
+    | { type: 'withdraw_acceptance' }
     | { type: 'cancel_permit'; requireReason: boolean; title: string }
     | null
   >(null);
@@ -2228,7 +2230,7 @@ export function ConfinedSpacePermitDetailModal({
                               pill: 'bg-indigo-100 text-indigo-800 border-indigo-300'
                             },
                             withdrawn_acceptance: {
-                              label: '撤回报验',
+                              label: '撤回验收',
                               card: 'bg-sky-50/50 border-sky-200',
                               numBg: 'w-5 bg-sky-600 text-white',
                               pill: 'bg-sky-100 text-sky-800 border-sky-300'
@@ -2662,41 +2664,18 @@ export function ConfinedSpacePermitDetailModal({
                       : '暂未完成完工验收'}
                   </div>
                   {!isReadOnly && canExecutePermitAction(permit, 'confirm_acceptance', rolePerspective).allowed && (
-                    <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden shadow-2xs">
-                      {closeActionMode === 'accept' ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCloseError('');
-                            setShowCloseModal(true);
-                          }}
-                          className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>确认验收</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCloseError('');
-                            setShowCloseModal(true);
-                          }}
-                          className="px-3.5 py-1.5 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>验收退回</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setCloseActionMode(prev => (prev === 'accept' ? 'return' : 'accept'))}
-                        className="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 border-l border-slate-200 transition-colors cursor-pointer inline-flex items-center"
-                        title={closeActionMode === 'accept' ? '切换显示：验收退回' : '切换显示：确认验收'}
-                      >
-                        <ArrowLeftRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCloseActionMode('accept');
+                        setCloseError('');
+                        setShowCloseModal(true);
+                      }}
+                      className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5 shadow-2xs"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>确认验收</span>
+                    </button>
                   )}
                 </div>
               )}
@@ -2755,45 +2734,41 @@ export function ConfinedSpacePermitDetailModal({
                     );
                   })()}
 
-                  {/* 待验收 -> 确认验收 / 验收退回互斥显示按钮 */}
+                  {/* 待验收 -> 确认验收（单按钮，与已验收状态的撤回验收互换，无切换开关） */}
                   {canonicalState === 'pending_acceptance' && canExecutePermitAction(permit, 'confirm_acceptance', rolePerspective).allowed && (
-                    <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden shadow-2xs">
-                      {closeActionMode === 'accept' ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCloseError('');
-                            setShowCloseModal(true);
-                          }}
-                          className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>确认验收</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCloseError('');
-                            setShowCloseModal(true);
-                          }}
-                          className="px-3.5 py-2 bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>验收退回</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setCloseActionMode(prev => (prev === 'accept' ? 'return' : 'accept'))}
-                        className="px-2 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 border-l border-slate-200 transition-colors cursor-pointer flex items-center"
-                        title={closeActionMode === 'accept' ? '切换显示：验收退回' : '切换显示：确认验收'}
-                      >
-                        <ArrowLeftRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCloseActionMode('accept');
+                        setCloseError('');
+                        setShowCloseModal(true);
+                      }}
+                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>确认验收</span>
+                    </button>
                   )}
                 </>
+              )}
+
+              {/* 已验收 · 验收方：撤回验收（与待验收状态的确认验收互换显示） */}
+              {(!isReadOnly || enableDetailLifecycleActions) &&
+                canonicalState === 'completed' &&
+                canExecutePermitAction(permit, 'withdraw_acceptance', rolePerspective).allowed && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetailActionError('');
+                    setDetailTransitionInput('');
+                    setDetailTransitionError('');
+                    setDetailTransitionDialog({ type: 'withdraw_acceptance' });
+                  }}
+                  className="px-4 py-2 text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>撤回验收</span>
+                </button>
               )}
 
               {/* 详情页生命周期操作按钮：撤回 / 申请作废 / 作废 / 重新提交 */}
@@ -3075,7 +3050,9 @@ export function ConfinedSpacePermitDetailModal({
                 <span>
                   {detailTransitionDialog.type === 'withdraw_pending'
                     ? '发起人撤回审批申请'
-                    : detailTransitionDialog.title}
+                    : detailTransitionDialog.type === 'withdraw_acceptance'
+                      ? '撤回验收确认'
+                      : detailTransitionDialog.title}
                 </span>
               </div>
               <button
@@ -3093,6 +3070,12 @@ export function ConfinedSpacePermitDetailModal({
                 const trimmed = detailTransitionInput.trim();
                 if (detailTransitionDialog.type === 'withdraw_pending') {
                   const updated = transitionWithdrawPending(permit, detailOperatorName, trimmed);
+                  onUpdatePermit(updated);
+                  setDetailTransitionDialog(null);
+                  return;
+                }
+                if (detailTransitionDialog.type === 'withdraw_acceptance') {
+                  const updated = transitionWithdrawAcceptance(permit, detailOperatorName, trimmed);
                   onUpdatePermit(updated);
                   setDetailTransitionDialog(null);
                   return;
@@ -3124,6 +3107,8 @@ export function ConfinedSpacePermitDetailModal({
                 <label className="block font-bold text-slate-700">
                   {detailTransitionDialog.type === 'withdraw_pending' ? (
                     '撤回原因（选填，将记录到流转历史）'
+                  ) : detailTransitionDialog.type === 'withdraw_acceptance' ? (
+                    '撤回验收原因（选填，提交后单据恢复为待验收）'
                   ) : (
                     <>
                       作废原因
@@ -3145,9 +3130,11 @@ export function ConfinedSpacePermitDetailModal({
                   placeholder={
                     detailTransitionDialog.type === 'withdraw_pending'
                       ? '请输入撤回说明（选填）...'
-                      : detailTransitionDialog.requireReason
-                        ? '请必填作业中申请作废的具体原因...'
-                        : '请输入作废说明（选填）...'
+                      : detailTransitionDialog.type === 'withdraw_acceptance'
+                        ? '请输入撤回验收说明（选填）...'
+                        : detailTransitionDialog.requireReason
+                          ? '请必填作业中申请作废的具体原因...'
+                          : '请输入作废说明（选填）...'
                   }
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />

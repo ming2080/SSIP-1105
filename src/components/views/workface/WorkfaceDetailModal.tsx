@@ -155,6 +155,15 @@ export function WorkfaceDetailModal({
                 </span>
               </div>
 
+              {isConfinedSpace && (
+                <div>
+                  <span className="text-slate-400">排序号：</span>
+                  <span className="text-amber-700 font-mono font-bold ml-1">
+                    {workface.sortOrder !== undefined && workface.sortOrder !== null ? workface.sortOrder : '-'}
+                  </span>
+                </div>
+              )}
+
               {isConfinedSpace && workface.volume && (
                 <div>
                   <span className="text-slate-400">空间容积：</span>
