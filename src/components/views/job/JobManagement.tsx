@@ -288,7 +288,6 @@ export function JobManagement({
       working: 0,
       pending_acceptance: 0,
       completed: 0,
-      refused: 0,
       cancelled: 0
     };
     visiblePermits.forEach(p => {
@@ -354,7 +353,7 @@ export function JobManagement({
     setIsCreateModalOpen(true);
   };
 
-  // 复制新建（已驳回 / 已撤回 / 已验收 / 已拒绝 / 已作废）
+  // 复制新建（已驳回 / 已撤回 / 已验收 / 已作废）
   const handleCopyCreatePermit = (p: ConfinedSpacePermit) => {
     if (!canExecutePermitAction(p, 'copy_create', rolePerspective).allowed) return;
     setEditingPermit(null);
@@ -410,7 +409,7 @@ export function JobManagement({
 
     if (transitionDialog.type === 'return_acceptance') {
       if (!trimmed) {
-        setTransitionError('执行“验收退回”至作业中，请填写具体的现场核验不合格整改原因');
+        setTransitionError('执行“验收退回”至已通过，请填写具体的现场核验不合格整改原因');
         return;
       }
       const updated = transitionReturnAcceptance(transitionDialog.permit, operatorName, trimmed);
@@ -506,7 +505,7 @@ export function JobManagement({
             </div>
           </div>
 
-          {/* 9大单据状态过滤栏（草稿态对审批/验收人完全隐藏） */}
+          {/* 8大单据状态过滤栏（草稿态对审批/验收人完全隐藏） */}
           <div className="flex flex-wrap items-center gap-1.5 p-1.5 bg-slate-50 rounded-xl border border-slate-200/80">
             <button
               type="button"
@@ -945,7 +944,7 @@ export function JobManagement({
                 <span>
                   {transitionDialog.type === 'physical_delete' && '删除草稿作业票'}
                   {transitionDialog.type === 'report_completion' && '确认验收'}
-                  {transitionDialog.type === 'return_acceptance' && '现场核验退回至作业中'}
+                  {transitionDialog.type === 'return_acceptance' && '现场核验退回至已通过'}
                   {transitionDialog.type === 'withdraw_acceptance' && '撤回验收确认'}
                 </span>
               </div>

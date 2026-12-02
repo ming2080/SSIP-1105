@@ -4,7 +4,7 @@
  *
  * 有限空间作业票单据状态机与角色操作权限限制矩阵引擎
  * 严格遵循《二、单据状态与操作权限限制矩阵》：
- * - 9 大标准单据状态：草稿、审批中、已驳回、已撤回、作业中（已通过）、待验收、已验收（已关闭）、已拒绝、已作废
+ * - 8 大标准单据状态：草稿、审批中、已驳回、已撤回、已通过、待验收、已验收（已关闭）、已作废
  * - 双角色视角隔离：发起人（作业方） vs 审批 / 验收人（管理/安全方）
  */
 
@@ -28,7 +28,6 @@ export type CanonicalPermitState =
   | 'working'
   | 'pending_acceptance'
   | 'completed'
-  | 'refused'
   | 'cancelled';
 
 export type PermitRolePerspective = 'initiator' | 'approver';
@@ -41,7 +40,6 @@ export type PermitActionKey =
   | 'withdraw'
   | 'approve'
   | 'reject'
-  | 'refuse'
   | 'transfer'
   | 'countersign'
   | 'resubmit'
@@ -123,8 +121,8 @@ export const PERMIT_STATE_META: Record<CanonicalPermitState, PermitStateMeta> = 
   },
   working: {
     state: 'working',
-    label: '作业中（已通过）',
-    shortLabel: '作业中',
+    label: '已通过',
+    shortLabel: '已通过',
     badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-300',
     dotClass: 'bg-emerald-500 animate-pulse',
     tabActiveClass: 'bg-white text-emerald-700 shadow-2xs',
@@ -143,7 +141,7 @@ export const PERMIT_STATE_META: Record<CanonicalPermitState, PermitStateMeta> = 
     tabActiveClass: 'bg-white text-indigo-700 shadow-2xs',
     initiatorOpsText: '仅查看',
     approverOpsText: '查看、确认验收、验收退回',
-    constraintText: '表单只读；验收人需核验现场后才可执行“确认验收”；若不合格则“验收退回”至“作业中”。',
+    constraintText: '表单只读；验收人需核验现场后才可执行“确认验收”；若不合格则“验收退回”至“已通过”。',
     isTerminal: false,
     isFormLocked: true
   },
@@ -160,19 +158,6 @@ export const PERMIT_STATE_META: Record<CanonicalPermitState, PermitStateMeta> = 
     isTerminal: true,
     isFormLocked: true
   },
-  refused: {
-    state: 'refused',
-    label: '已拒绝',
-    shortLabel: '已拒绝',
-    badgeClass: 'bg-red-50 text-red-800 border-red-300',
-    dotClass: 'bg-red-600',
-    tabActiveClass: 'bg-white text-red-700 shadow-2xs',
-    initiatorOpsText: '查看、复制新建',
-    approverOpsText: '仅查看',
-    constraintText: '流程彻底终结，不可编辑与重提，仅可复制内容新建单据。',
-    isTerminal: true,
-    isFormLocked: true
-  },
   cancelled: {
     state: 'cancelled',
     label: '已作废',
@@ -182,7 +167,7 @@ export const PERMIT_STATE_META: Record<CanonicalPermitState, PermitStateMeta> = 
     tabActiveClass: 'bg-white text-zinc-700 shadow-2xs',
     initiatorOpsText: '查看、复制新建',
     approverOpsText: '仅查看',
-    constraintText: '终态归档，不可恢复；若在“作业中”作废，必须必填作废/中止原因。',
+    constraintText: '终态归档，不可恢复；若在“已通过”状态作废，必须必填作废/中止原因。',
     isTerminal: true,
     isFormLocked: true
   }
@@ -196,7 +181,6 @@ export const PERMIT_STATE_MACHINE_ORDER: CanonicalPermitState[] = [
   'working',
   'pending_acceptance',
   'completed',
-  'refused',
   'cancelled'
 ];
 
@@ -205,11 +189,14 @@ export const PERMIT_STATE_MACHINE_LIST: PermitStateMeta[] = PERMIT_STATE_MACHINE
 );
 
 /**
- * 将存储状态规范映射为 9 大标准单据状态
+ * 将存储状态规范映射为 8 大标准单据状态
  */
 export function normalizePermitState(status: ConfinedPermitStatus): CanonicalPermitState {
   if (status === 'approved' || status === 'suspended') {
     return 'working';
+  }
+  if (status === 'refused') {
+    return 'rejected';
   }
   return status as CanonicalPermitState;
 }
@@ -385,7 +372,7 @@ export function canExecutePermitAction(
         allowed,
         reason: allowed
           ? undefined
-          : '作业中（已通过）审批内容完全只读，作业方仅可提交确认验收或申请作废'
+          : '已通过状态审批内容完全只读，作业方仅可提交确认验收或申请作废'
       };
     }
 
@@ -395,7 +382,7 @@ export function canExecutePermitAction(
       allowed,
       reason: allowed
         ? undefined
-        : '作业中（已通过）管理/安全方仅可执行查看或中止'
+        : '已通过状态管理/安全方仅可执行查看或中止'
     };
   }
 
@@ -420,7 +407,7 @@ export function canExecutePermitAction(
     };
   }
 
-  // 终态归档态：completed / refused / cancelled
+  // 终态归档态：completed / cancelled
   if (perspective === 'initiator') {
     const allowed = action === 'view' || action === 'copy_create';
     return {
@@ -450,7 +437,7 @@ export function canExecutePermitAction(
 }
 
 /**
- * 计算作业中（已通过）有效倒计时信息
+ * 计算已通过状态有效倒计时信息
  */
 export interface PermitCountdownInfo {
   label: string;
@@ -627,7 +614,7 @@ export function transitionCancelPermit(
 }
 
 /**
- * 状态机业务流转构建器：发起人确认验收 (作业中 -> 待验收)
+ * 状态机业务流转构建器：发起人确认验收 (已通过 -> 待验收)
  */
 export function transitionReportCompletion(
   permit: ConfinedSpacePermit,
@@ -665,7 +652,7 @@ export function transitionReportCompletion(
 }
 
 /**
- * 状态机业务流转构建器：验收退回 (待验收 -> 作业中)
+ * 状态机业务流转构建器：验收退回 (待验收 -> 已通过)
  */
 export function transitionReturnAcceptance(
   permit: ConfinedSpacePermit,
@@ -690,7 +677,7 @@ export function transitionReturnAcceptance(
         operatorName,
         time: nowStr,
         rejectReason: reason.trim(),
-        comment: `现场核验不合格，已退回至“作业中”继续整改：${reason.trim()}`
+        comment: `现场核验不合格，已退回至“已通过”继续整改：${reason.trim()}`
       }
     ],
     updatedAt: `${nowStr}:00`
@@ -730,67 +717,6 @@ export function transitionWithdrawAcceptance(
   };
 }
 
-/**
- * 状态机业务流转构建器：审批人拒绝 (审批中 -> 已拒绝，流程彻底终结)
- */
-export function transitionRefusePermit(
-  permit: ConfinedSpacePermit,
-  stepIndex: number,
-  operatorName: string,
-  reason: string
-): ConfinedSpacePermit {
-  const nowStr = formatLocalDateTime(new Date());
-  const targetStep = permit.approvalSteps[stepIndex];
-  const prevHistory = getPermitApprovalHistory(permit);
-  const currentRound = prevHistory.reduce((max, item) => Math.max(max, item.round || 1), 1);
-
-  const updatedSteps = permit.approvalSteps.map((s, idx) => {
-    if (idx === stepIndex) {
-      return {
-        ...s,
-        approverName: operatorName,
-        status: 'rejected' as const,
-        rejectReason: reason.trim(),
-        comment: `【流程终结拒绝】${reason.trim()}`,
-        time: nowStr
-      };
-    }
-    if (idx > stepIndex && s.status === 'pending') {
-      return {
-        ...s,
-        status: 'skipped' as const
-      };
-    }
-    return s;
-  });
-
-  return {
-    ...permit,
-    status: 'refused',
-    isBoardHung: false,
-    approvalSteps: updatedSteps,
-    refusalInfo: {
-      reason: reason.trim(),
-      operatorName,
-      roleName: targetStep?.roleName || `第${stepIndex + 1}级审批`,
-      time: nowStr
-    },
-    approvalHistory: [
-      ...prevHistory,
-      {
-        id: `AH-${Date.now()}-refuse`,
-        round: currentRound,
-        action: 'refused',
-        roleName: targetStep?.roleName || `第${stepIndex + 1}级审批`,
-        operatorName,
-        time: nowStr,
-        rejectReason: reason.trim(),
-        comment: `流程彻底终结（拒绝）：${reason.trim()}`
-      }
-    ],
-    updatedAt: `${nowStr}:00`
-  };
-}
 
 /**
  * 状态机业务流转构建器：转审 (保持审批中，将当前节点转交指定审批人)

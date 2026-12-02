@@ -153,7 +153,7 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
     saveStoredConfinedPermits(nextPermits);
   };
 
-  // 按作业票聚合气体检测数据（严格同步 9 状态机：草稿不纳入；已作废/已拒绝仅在存在历史检测记录时保留只读查看）
+  // 按作业票聚合气体检测数据（严格同步 8 状态机：草稿不纳入；已作废仅在存在历史检测记录时保留只读查看）
   const allPermitRows = useMemo<PermitGasRow[]>(() => {
     return permits
       .filter(permit => {
@@ -162,7 +162,7 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
           return false;
         }
         return (
-          (canonicalState !== 'cancelled' && canonicalState !== 'refused') ||
+          canonicalState !== 'cancelled' ||
           Boolean(permit.gasChecks && permit.gasChecks.length > 0)
         );
       })

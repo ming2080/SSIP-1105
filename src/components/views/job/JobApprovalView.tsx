@@ -45,13 +45,12 @@ interface JobApprovalViewProps {
   onNavigate?: (view: ViewType) => void;
 }
 
-type ApprovalStage = 'pending' | 'in_progress' | 'approved' | 'rejected' | 'refused';
+type ApprovalStage = 'pending' | 'in_progress' | 'approved' | 'rejected';
 type ApprovalFilterTab = 'all' | ApprovalStage;
 
 function getPermitApprovalStage(p: ConfinedSpacePermit): ApprovalStage | null {
-  if (p.status === 'draft' || p.status === 'withdrawn' || p.status === 'cancelled') return null;
+  if (p.status === 'draft' || p.status === 'withdrawn' || p.status === 'cancelled' || p.status === 'refused') return null;
   if (p.status === 'rejected') return 'rejected';
-  if (p.status === 'refused') return 'refused';
   if (
     p.status === 'approved' ||
     p.status === 'working' ||
@@ -326,13 +325,12 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
     setQuickSignTarget(null);
   };
 
-  // 统计口径（严格按“先检测后审批”顺序：待审批、审批中、已通过、已驳回、已拒绝）
+  // 统计口径（严格按“先检测后审批”顺序：待审批、审批中、已通过、已驳回）
   const stats = useMemo(() => {
     let pendingCount = 0;
     let inProgressCount = 0;
     let passedTotalCount = 0;
     let rejectedCount = 0;
-    let refusedCount = 0;
 
     permits.forEach(p => {
       const stage = getPermitApprovalStage(p);
@@ -340,7 +338,6 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
       else if (stage === 'in_progress') inProgressCount += 1;
       else if (stage === 'approved') passedTotalCount += 1;
       else if (stage === 'rejected') rejectedCount += 1;
-      else if (stage === 'refused') refusedCount += 1;
     });
 
     return {
@@ -348,8 +345,7 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
       inProgressCount,
       passedTotalCount,
       rejectedCount,
-      refusedCount,
-      totalCount: pendingCount + inProgressCount + passedTotalCount + rejectedCount + refusedCount
+      totalCount: pendingCount + inProgressCount + passedTotalCount + rejectedCount
     };
   }, [permits]);
 
@@ -457,21 +453,6 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
               <span>已驳回</span>
               <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-orange-100 text-orange-700 font-mono">
                 {stats.rejectedCount}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveFilterTab('refused')}
-              className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeFilterTab === 'refused'
-                  ? 'bg-white text-red-700 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span>已拒绝</span>
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-red-100 text-red-700 font-mono">
-                {stats.refusedCount}
               </span>
             </button>
           </div>
@@ -736,15 +717,6 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
                             >
                               <RotateCcw className="w-3 h-3 text-orange-600" />
                               <span>已驳回</span>
-                            </span>
-                          )}
-                          {approvalStage === 'refused' && (
-                            <span
-                              className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-50 text-red-700 border border-red-300 rounded-md font-bold text-[11px]"
-                              title={p.refusalInfo?.reason || rejectedStep?.rejectReason || '流程已拒绝终结'}
-                            >
-                              <Ban className="w-3 h-3 text-red-600" />
-                              <span>已拒绝</span>
                             </span>
                           )}
                         </td>

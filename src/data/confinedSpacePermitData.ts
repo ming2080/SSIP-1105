@@ -123,7 +123,7 @@ export type ApprovalHistoryAction =
   | 'countersigned'       // 加签
   | 'reported_completion' // 发起人完工报验
   | 'withdrawn_acceptance'// 发起人撤回报验
-  | 'acceptance_returned' // 验收退回至作业中
+  | 'acceptance_returned' // 验收退回至已通过
   | 'accepted'            // 确认验收（闭环）
   | 'cancelled'           // 发起人作废
   | 'forced_stop'         // 安全/管理方强制中止（作废）
@@ -271,12 +271,12 @@ export type ConfinedPermitStatus =
   | 'pending_approval'    // 审批中
   | 'rejected'            // 已驳回
   | 'withdrawn'           // 已撤回
-  | 'approved'            // 历史兼容：审批通过 (映射到作业中（已通过）)
-  | 'working'             // 作业中（已通过）
+  | 'approved'            // 历史兼容：审批通过 (映射到已通过)
+  | 'working'             // 已通过
   | 'pending_acceptance'  // 待验收
   | 'suspended'           // 历史兼容：作业中断
   | 'completed'           // 已验收（已关闭）
-  | 'refused'             // 已拒绝（流程彻底终结）
+  | 'refused'             // 历史兼容：已拒绝（已下线状态）
   | 'cancelled';          // 已作废
 
 // 完整的有限空间作业审批表实体
@@ -1829,7 +1829,7 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
         roleName: '生产管理部项目经理',
         operatorName: '王建国',
         time: '2026-11-12 07:58',
-        comment: '各级会签通过，进入作业中（已通过）有效窗口。'
+        comment: '各级会签通过，进入已通过有效窗口。'
       },
       {
         id: 'AH-1103',
@@ -1853,137 +1853,7 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
     createdAt: '2026-11-12 07:35:00',
     updatedAt: '2026-11-12 16:20:00'
   },
-  // 12. 已拒绝状态示例（审批人直接拒绝，流程彻底终结，仅可查看或复制新建）
-  {
-    id: 'CSP-20261111-012',
-    permitNo: 'YXKJ-2026-1111-012',
-    confinedSpaceId: 'WF-2026-003',
-    confinedSpaceName: '4#货油舱底部泵间集油井',
-    confinedSpaceCode: 'WF-PUMP-04',
-    projectId: 'PRJ-2026-LNG01',
-    projectName: '17.4万方大型LNG运输船',
-    modelLevelName: '底舱/双层底',
-    dockingArea: '长乐基地 2号船坞',
-    applicant: '郑晓东',
-    applicantPhone: '13677889900',
-    department: '管系分厂-安装三组',
-    applyDate: '2026-11-11',
-    level: 'level_1',
-    levelReason: '涉及密闭泵间集油井内动火切割作业，属一级有限空间',
-    guardian: '钱伟 (监护员)',
-    guardianPhone: '13811223344',
-    workStartTime: '2026-11-11 14:00',
-    workEndTime: '2026-11-12 14:00',
-    hasSpecialOperations: true,
-    specialOperations: {
-      gasCutting: true,
-      manualArcWelding: false,
-      co2Welding: false,
-      argonArcWelding: false,
-      coating: false
-    },
-    workContent: '4#货油舱底部泵间集油井临时管路支架气割拆除作业。',
-    workers: ['郑晓东', '高飞'],
-    workerCount: 2,
-    capacityLimit: 4,
-    hazardIdentification: {
-      hypoxia: true,
-      gasAccumulation: true,
-      naturalGas: true,
-      coatingExhaust: false,
-      o2Abnormal: false,
-      h2s: true,
-      co: true,
-      co2: false,
-      dust: false,
-      otherHazards: '相邻管系试压存在冲突风险'
-    },
-    safetyMeasures: {
-      instrumentReliable: true,
-      gasDustQualified: true,
-      ventilationGood: true,
-      hatchBoardHung: false,
-      lightingElectricityGood: true,
-      ppeProvided: true,
-      toolsIntact: true,
-      guardianInPlace: true
-    },
-    ventilationMinutes: 25,
-    ventilationStatus: 'completed',
-    gasChecks: [
-      {
-        id: 'GC-1201',
-        cabinName: '4#泵间集油井井口',
-        combustibleGasLel: 0.4,
-        o2Percent: 20.6,
-        h2sPpm: 0,
-        coPpm: 2,
-        testerName: '李建明',
-        testerRole: '专职气体检测员',
-        testTime: '2026-11-11 13:20',
-        conclusion: 'qualified',
-        instrumentNo: 'DET-GAS-4IN1-009',
-        checkType: 'initial'
-      }
-    ],
-    approvalSteps: [
-      { roleName: '作业部门负责人', stepType: 'approval', approverName: '张大勇', status: 'approved', comment: '初审通过', time: '2026-11-11 13:30' },
-      {
-        roleName: '安全环保部区域安全员',
-        stepType: 'approval',
-        approverName: '林海波 (区域安全主管)',
-        status: 'rejected',
-        comment: '拒绝：相邻4#货油舱正在进行氮气密性试压，该时间窗严禁泵间明火动火，终止本次作业申请。',
-        rejectReason: '相邻舱室正在氮气试压且存在垂直交叉作业禁令，本次动火申请不予批准并终止流程',
-        time: '2026-11-11 13:42'
-      },
-      { roleName: '安全环保部负责人', stepType: 'approval', approverName: '', status: 'skipped' },
-      { roleName: '生产管理部项目经理', stepType: 'approval', approverName: '', status: 'skipped' }
-    ],
-    approvalHistory: [
-      {
-        id: 'AH-1201',
-        round: 1,
-        action: 'submitted',
-        roleName: '发起作业申请',
-        operatorName: '郑晓东',
-        time: '2026-11-11 13:22',
-        comment: '提交4#泵间集油井气割拆除作业申请。'
-      },
-      {
-        id: 'AH-1202',
-        round: 1,
-        action: 'approved',
-        roleName: '作业部门负责人',
-        operatorName: '张大勇',
-        time: '2026-11-11 13:30',
-        comment: '初审通过'
-      },
-      {
-        id: 'AH-1203',
-        round: 1,
-        action: 'refused',
-        roleName: '安全环保部区域安全员',
-        operatorName: '林海波 (区域安全主管)',
-        time: '2026-11-11 13:42',
-        rejectReason: '相邻舱室正在氮气试压且存在垂直交叉作业禁令，本次动火申请不予批准并终止流程',
-        comment: '流程终结拒绝：请待试压全部结束后重新复制新建择期申报。'
-      }
-    ],
-    refusalInfo: {
-      reason: '相邻舱室正在氮气试压且存在垂直交叉作业禁令，本次动火申请不予批准并终止流程',
-      operatorName: '林海波 (区域安全主管)',
-      roleName: '安全环保部区域安全员',
-      time: '2026-11-11 13:42'
-    },
-    status: 'refused',
-    isBoardHung: false,
-    enteredWorkerCount: 0,
-    interruptionMinutes: 0,
-    createdAt: '2026-11-11 13:22:00',
-    updatedAt: '2026-11-11 13:42:00'
-  },
-  // 13. 已作废状态示例（作业中由管理/安全方强制中止作废，必须留存作废/中止原因）
+  // 12. 已作废状态示例（已通过后由管理/安全方强制中止作废，必须留存作废/中止原因）
   {
     id: 'CSP-20261110-013',
     permitNo: 'YXKJ-2026-1110-013',
@@ -2361,6 +2231,9 @@ export function getStoredConfinedPermits(): ConfinedSpacePermit[] {
       return INITIAL_CONFINED_PERMITS;
     }
     let parsed: ConfinedSpacePermit[] = JSON.parse(raw);
+    const withoutRefused = parsed.filter(item => item.status !== 'refused');
+    const refusedRemoved = withoutRefused.length !== parsed.length;
+    parsed = withoutRefused;
     let seedInjected = false;
     if (!localStorage.getItem('shipyard_permit_state_machine_v1')) {
       const existingIds = new Set(parsed.map(item => item.id));
@@ -2374,7 +2247,7 @@ export function getStoredConfinedPermits(): ConfinedSpacePermit[] {
     const singleNormalized = normalizeSingleConfinedSpace(parsed);
     const workflowNormalized = normalizeApprovalWorkflow(singleNormalized.list);
     const historyNormalized = normalizeApprovalHistory(workflowNormalized.list);
-    if (seedInjected || singleNormalized.changed || workflowNormalized.changed || historyNormalized.changed) {
+    if (refusedRemoved || seedInjected || singleNormalized.changed || workflowNormalized.changed || historyNormalized.changed) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(historyNormalized.list));
       return historyNormalized.list;
     }

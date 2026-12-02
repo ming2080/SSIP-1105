@@ -153,7 +153,7 @@ export function GasMonitoringModal({
     [permits, permit]
   );
 
-  // 关联作业票字典列表（严格同步状态机：仅审批中 / 作业中（已通过）支持新增检测，同时保留当前传入作业票）
+  // 关联作业票字典列表（严格同步状态机：仅审批中 / 已通过支持新增检测，同时保留当前传入作业票）
   const permitDictionary = useMemo<ConfinedSpacePermit[]>(() => {
     const pendingDetection = allSourcePermits.filter(p => {
       if (permit && p.id === permit.id) return true;

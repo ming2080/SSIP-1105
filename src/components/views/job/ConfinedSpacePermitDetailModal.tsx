@@ -733,7 +733,7 @@ export function ConfinedSpacePermitDetailModal({
       vitalText: '未进舱 (0 人)',
       vitalSub: '等待审批核准',
       retestText: '开工后启用',
-      retestSub: '作业中每2小时按时复测',
+      retestSub: '已通过后每2小时按时复测',
       personnelTitle: '入舱作业人员名册 (会签审批中)'
     };
 
@@ -793,15 +793,15 @@ export function ConfinedSpacePermitDetailModal({
           vitalText: `待验收清点 (在舱 ${onDutyCount} / 申请 ${requiredWorkerCount} 人)`,
           vitalSub: onDutyCount > 0 ? '▲ 尚有定位标签显示在舱 · 请确认清场' : '定位监测在舱人数已归零',
           retestText: `共复测 ${routineChecksCount} 次`,
-          retestSub: '若核验不合格可执行“验收退回”至作业中',
+          retestSub: '若核验不合格可执行“验收退回”至已通过',
           personnelTitle: '确认验收离舱清点名册 (待验收)'
         };
       case 'working':
         return {
           hatchBoard: '● 悬挂“舱内有人施工”牌',
           hatchBoardClass: 'text-emerald-700',
-          iotTitle: '【作业中（已通过）】审批内容完全只读 · 作业票有效倒计时管控中',
-          iotBadge: hasFixedGasDetector ? '● 作业中 · 固定探头+标签联锁' : '● 作业中 · 有效倒计时管控',
+          iotTitle: '【已通过】审批内容完全只读 · 作业票有效倒计时管控中',
+          iotBadge: hasFixedGasDetector ? '● 已通过 · 固定探头+标签联锁' : '● 已通过 · 有效倒计时管控',
           iotBadgeClass: 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30',
           fanStatus: ventQualified ? `持续通风中 (预置换 ${permit.ventilationMinutes} 分钟)` : '通风措施未落实',
           fanSub: ventQualified ? `保持机械通风 (标准 ≥${minVentMinutes} 分钟)` : '请立即核查通风设备状态',
@@ -846,22 +846,6 @@ export function ConfinedSpacePermitDetailModal({
           retestSub: '逻辑同已驳回 · 审批方仅可查看历史记录',
           personnelTitle: '入舱作业人员名册 (已撤回 · 暂未生效)'
         };
-      case 'refused':
-        return {
-          hatchBoard: '✕ 标牌禁挂 (流程已拒绝终结)',
-          hatchBoardClass: 'text-red-700',
-          iotTitle: '【已拒绝】流程彻底终结 · 全字段只读，不可编辑与重提，仅可复制内容新建单据',
-          iotBadge: '⛔ 已拒绝终结',
-          iotBadgeClass: 'bg-red-500/25 text-red-200 border border-red-400/40',
-          fanStatus: '审批已彻底拒绝终结',
-          fanSub: '严禁任何人员进入该受限空间作业',
-          gasSub: '⛔ 流程终结 · 不再流转',
-          vitalText: '严禁入舱 (流程已终结)',
-          vitalSub: '审批方永久拒绝签发本作业票',
-          retestText: '已终止',
-          retestSub: '如需重新申报请使用“复制新建”生成新单据',
-          personnelTitle: '入舱作业人员名册 (已拒绝 · 流程彻底终结)'
-        };
       case 'cancelled':
         return {
           hatchBoard: '○ 标牌已作废回收',
@@ -891,7 +875,7 @@ export function ConfinedSpacePermitDetailModal({
           vitalText: `未进舱 (申请 ${requiredWorkerCount} 人)`,
           vitalSub: `核定上限 ${permit.capacityLimit} 人 · 审批中`,
           retestText: '审批通过生效后启用',
-          retestSub: '支持审批人同意、驳回、拒绝、转审、加签',
+          retestSub: '支持审批人同意、驳回、转审、加签',
           personnelTitle: '入舱作业人员名册 (会签审批中)'
         };
     }
@@ -968,7 +952,7 @@ export function ConfinedSpacePermitDetailModal({
       const approvalOnly = updatedSteps.filter(st => st.stepType !== 'cc');
       const allApproved = approvalOnly.every(st => st.status === 'approved');
       if (allApproved) {
-        // 全部节点审批通过 -> 自动流转至【作业中（已通过）】，开启 24 小时有效倒计时
+        // 全部节点审批通过 -> 自动流转至【已通过】，开启 24 小时有效倒计时
         newStatus = 'working';
         isBoardHung = true;
         lastRoutineCheckTime = lastRoutineCheckTime || nowTimeStr;
@@ -1081,7 +1065,7 @@ export function ConfinedSpacePermitDetailModal({
     if (closeActionMode === 'return') {
       const trimmedReason = returnReason.trim();
       if (!trimmedReason) {
-        setCloseError('执行“验收退回”至作业中，请填写具体的现场核验不合格整改原因');
+        setCloseError('执行“验收退回”至已通过，请填写具体的现场核验不合格整改原因');
         return;
       }
       setCloseError('');
@@ -1193,7 +1177,7 @@ export function ConfinedSpacePermitDetailModal({
             <span>
               {closeActionMode === 'accept'
                 ? '有限空间作业结束现场核验与确认验收'
-                : '现场核验不合格 · 验收退回至作业中'}
+                : '现场核验不合格 · 验收退回至已通过'}
             </span>
           </span>
           <button 
@@ -1251,7 +1235,7 @@ export function ConfinedSpacePermitDetailModal({
           {closeActionMode === 'return' ? (
             <div className="space-y-2.5">
               <div className="p-2.5 rounded-lg bg-orange-50 border border-orange-200 text-orange-900 text-[11px] leading-relaxed">
-                现场核验若存在未清场、工器具遗留或安全隐患，执行「验收退回」后作业票将退回至「作业中（已通过）」状态要求作业方整改。
+                现场核验若存在未清场、工器具遗留或安全隐患，执行「验收退回」后作业票将退回至「已通过」状态要求作业方整改。
               </div>
               <div className="space-y-1.5">
                 <label className="block font-bold text-slate-700">
@@ -1649,13 +1633,6 @@ export function ConfinedSpacePermitDetailModal({
                     <div className="mt-1 px-3 py-1.5 rounded-lg bg-white/85 border border-indigo-200 text-indigo-900 text-[11px]">
                       <strong>确认验收（{permit.completionReport.reporterName} · {permit.completionReport.reportTime}）：</strong>
                       {permit.completionReport.note || '已完成现场施工清场，提请安全/验收方核验。'}
-                    </div>
-                  )}
-
-                  {canonicalState === 'refused' && permit.refusalInfo && (
-                    <div className="mt-1 px-3 py-1.5 rounded-lg bg-white/90 border border-red-300 text-red-900 text-[11px]">
-                      <strong>拒绝终结原因（{permit.refusalInfo.roleName} · {permit.refusalInfo.operatorName} · {permit.refusalInfo.time}）：</strong>
-                      {permit.refusalInfo.reason}
                     </div>
                   )}
 
@@ -2643,15 +2620,15 @@ export function ConfinedSpacePermitDetailModal({
                     归档凭证：{permit.closeConfirmation.archiveType} · {permit.closeConfirmation.signatureText}
                   </div>
                 </div>
-              ) : canonicalState === 'cancelled' || canonicalState === 'refused' ? (
+              ) : canonicalState === 'cancelled' ? (
                 <div className="p-6 text-center text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-300 space-y-2">
                   <Ban className="w-7 h-7 text-slate-400 mx-auto" />
                   <div className="text-xs font-bold text-slate-700">
                     单据处于「{stateMeta.label}」终态，不进入完工验收闭环
                   </div>
-                  {(permit.cancellationInfo?.reason || permit.refusalInfo?.reason) && (
+                  {permit.cancellationInfo?.reason && (
                     <div className="text-[11px] text-slate-600 max-w-md mx-auto">
-                      原因：{permit.cancellationInfo?.reason || permit.refusalInfo?.reason}
+                      原因：{permit.cancellationInfo.reason}
                     </div>
                   )}
                 </div>
@@ -2799,7 +2776,7 @@ export function ConfinedSpacePermitDetailModal({
                       );
                     })()}
 
-                  {/* 作业中 · 发起人：申请作废 */}
+                  {/* 已通过 · 发起人：申请作废 */}
                   {canonicalState === 'working' &&
                     canExecutePermitAction(permit, 'apply_cancel', rolePerspective).allowed && (
                     <button
@@ -2815,7 +2792,7 @@ export function ConfinedSpacePermitDetailModal({
                         });
                       }}
                       className="px-4 py-2 text-xs font-bold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
-                      title="在作业中申请作废必须填写作废原因"
+                      title="在已通过状态申请作废必须填写作废原因"
                     >
                       <Ban className="w-3.5 h-3.5" />
                       <span>申请作废</span>
@@ -2959,7 +2936,7 @@ export function ConfinedSpacePermitDetailModal({
             <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
               <span className="font-bold text-xs flex items-center gap-2">
                 <Activity className="w-4 h-4 text-cyan-400" />
-                <span>录入作业中过程定时气体复测 (每2小时复测)</span>
+                <span>录入过程定时气体复测 (每2小时复测)</span>
               </span>
               <button 
                 type="button" 
@@ -3082,7 +3059,7 @@ export function ConfinedSpacePermitDetailModal({
                 }
                 if (detailTransitionDialog.type === 'cancel_permit') {
                   if (detailTransitionDialog.requireReason && !trimmed) {
-                    setDetailTransitionError('处于“作业中”的单据申请作废，必须填写明确的作废原因');
+                    setDetailTransitionError('处于“已通过”状态的单据申请作废，必须填写明确的作废原因');
                     return;
                   }
                   const updated = transitionCancelPermit(
@@ -3113,7 +3090,7 @@ export function ConfinedSpacePermitDetailModal({
                     <>
                       作废原因
                       {detailTransitionDialog.requireReason ? (
-                        <span className="text-red-500"> *（作业中作废必填）</span>
+                        <span className="text-red-500"> *（已通过作废必填）</span>
                       ) : (
                         '（选填）'
                       )}
@@ -3133,7 +3110,7 @@ export function ConfinedSpacePermitDetailModal({
                       : detailTransitionDialog.type === 'withdraw_acceptance'
                         ? '请输入撤回验收说明（选填）...'
                         : detailTransitionDialog.requireReason
-                          ? '请必填作业中申请作废的具体原因...'
+                          ? '请必填已通过状态申请作废的具体原因...'
                           : '请输入作废说明（选填）...'
                   }
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
