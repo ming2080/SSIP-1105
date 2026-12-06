@@ -6,6 +6,8 @@
  * 用于打通「电子围栏管理」与「告警策略配置（如人员超员关联电子围栏上限人数）」
  */
 
+import { APP_EVENTS, emitAppEvent } from '@/src/lib/eventBus';
+
 export interface FenceData {
   id: string;
   code: string;
@@ -272,7 +274,7 @@ export function getStoredFences(): FenceData[] {
 export function saveStoredFences(fences: FenceData[]): void {
   try {
     localStorage.setItem(FENCE_STORAGE_KEY, JSON.stringify(fences));
-    window.dispatchEvent(new CustomEvent('shipyard_fences_updated', { detail: { fences } }));
+    emitAppEvent(APP_EVENTS.SHIPYARD_FENCES_UPDATED, { fences });
   } catch (e) {
     console.error('Failed to save fences', e);
   }

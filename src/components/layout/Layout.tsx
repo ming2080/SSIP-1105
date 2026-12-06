@@ -1,31 +1,97 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { ViewType } from '@/src/types';
-import { Dashboard } from '../views/Dashboard';
-import { ProjectOverviewDashboard } from '../views/ProjectOverviewDashboard';
-import { ProjectManagement } from '../views/ProjectManagement';
-import { PersonnelTracking } from '../views/PersonnelTracking';
-import { ElectronicFence } from '../views/ElectronicFence';
-import { AlarmConfig } from '../views/AlarmConfig';
-import { AlarmDisposalView } from '../views/AlarmDisposalView';
-import { AlarmAnalyticsDashboard } from '../views/alarm/AlarmAnalyticsDashboard';
-import { DeviceManagement } from '../views/DeviceManagement';
-import { ShipModelManagement } from '../views/ShipModelManagement';
-import { PersonnelManagement } from '../views/PersonnelManagement';
-import { UserManagement } from '../views/UserManagement';
-import { TeamManagement } from '../views/TeamManagement';
-import { TagManagement } from '../views/TagManagement';
-import { OvertimeManagement } from '../views/OvertimeManagement';
-import { WorkfaceManagement } from '../views/workface/WorkfaceManagement';
-import { WorkfaceMonitorAnalytics } from '../views/workface/WorkfaceMonitorAnalytics';
-import { WorkfaceScreenView } from '../views/workface/WorkfaceScreenView';
-import { JobManagement } from '../views/job/JobManagement';
-import { JobApprovalView } from '../views/job/JobApprovalView';
-import { GasDetectionManagement } from '../views/job/GasDetectionManagement';
-import { ExhibitionDashboardView } from '../views/exhibition/ExhibitionDashboardView';
-import { FullScreenAlarmMonitor } from '../views/fullscreen/FullScreenAlarmMonitor';
 import { getEffectiveDefaultView, getEffectiveMenuPermissions } from '@/src/data/userManagementData';
+import { APP_EVENTS, onAppEvent } from '@/src/lib/eventBus';
+import {
+  parseRouteFromLocation,
+  syncViewToUrl,
+  subscribeRoutePopState,
+  RouteQueryExtras,
+} from '@/src/lib/router';
+
+// 视图级路由按需懒加载，显著降低首屏主包体积
+const Dashboard = lazy(() => import('../views/Dashboard').then((m) => ({ default: m.Dashboard })));
+const ProjectOverviewDashboard = lazy(() =>
+  import('../views/ProjectOverviewDashboard').then((m) => ({ default: m.ProjectOverviewDashboard }))
+);
+const ProjectManagement = lazy(() =>
+  import('../views/ProjectManagement').then((m) => ({ default: m.ProjectManagement }))
+);
+const PersonnelTracking = lazy(() =>
+  import('../views/PersonnelTracking').then((m) => ({ default: m.PersonnelTracking }))
+);
+const ElectronicFence = lazy(() =>
+  import('../views/ElectronicFence').then((m) => ({ default: m.ElectronicFence }))
+);
+const AlarmConfig = lazy(() => import('../views/AlarmConfig').then((m) => ({ default: m.AlarmConfig })));
+const AlarmDisposalView = lazy(() =>
+  import('../views/AlarmDisposalView').then((m) => ({ default: m.AlarmDisposalView }))
+);
+const AlarmAnalyticsDashboard = lazy(() =>
+  import('../views/alarm/AlarmAnalyticsDashboard').then((m) => ({ default: m.AlarmAnalyticsDashboard }))
+);
+const DeviceManagement = lazy(() =>
+  import('../views/DeviceManagement').then((m) => ({ default: m.DeviceManagement }))
+);
+const ShipModelManagement = lazy(() =>
+  import('../views/ShipModelManagement').then((m) => ({ default: m.ShipModelManagement }))
+);
+const PersonnelManagement = lazy(() =>
+  import('../views/PersonnelManagement').then((m) => ({ default: m.PersonnelManagement }))
+);
+const UserManagement = lazy(() =>
+  import('../views/UserManagement').then((m) => ({ default: m.UserManagement }))
+);
+const TeamManagement = lazy(() =>
+  import('../views/TeamManagement').then((m) => ({ default: m.TeamManagement }))
+);
+const TagManagement = lazy(() =>
+  import('../views/TagManagement').then((m) => ({ default: m.TagManagement }))
+);
+const OvertimeManagement = lazy(() =>
+  import('../views/OvertimeManagement').then((m) => ({ default: m.OvertimeManagement }))
+);
+const WorkfaceManagement = lazy(() =>
+  import('../views/workface/WorkfaceManagement').then((m) => ({ default: m.WorkfaceManagement }))
+);
+const WorkfaceMonitorAnalytics = lazy(() =>
+  import('../views/workface/WorkfaceMonitorAnalytics').then((m) => ({ default: m.WorkfaceMonitorAnalytics }))
+);
+const WorkfaceScreenView = lazy(() =>
+  import('../views/workface/WorkfaceScreenView').then((m) => ({ default: m.WorkfaceScreenView }))
+);
+const JobManagement = lazy(() =>
+  import('../views/job/JobManagement').then((m) => ({ default: m.JobManagement }))
+);
+const JobApprovalView = lazy(() =>
+  import('../views/job/JobApprovalView').then((m) => ({ default: m.JobApprovalView }))
+);
+const GasDetectionManagement = lazy(() =>
+  import('../views/job/GasDetectionManagement').then((m) => ({ default: m.GasDetectionManagement }))
+);
+const ExhibitionDashboardView = lazy(() =>
+  import('../views/exhibition/ExhibitionDashboardView').then((m) => ({ default: m.ExhibitionDashboardView }))
+);
+const FullScreenAlarmMonitor = lazy(() =>
+  import('../views/fullscreen/FullScreenAlarmMonitor').then((m) => ({ default: m.FullScreenAlarmMonitor }))
+);
+
+function ViewLoadingFallback({ dark = false }: { dark?: boolean }) {
+  return (
+    <div
+      className={
+        dark
+          ? 'w-screen h-screen bg-slate-950 text-slate-300 flex flex-col items-center justify-center gap-3'
+          : 'w-full h-full min-h-[320px] flex flex-col items-center justify-center gap-3 text-slate-500'
+      }
+    >
+      <div className="w-7 h-7 rounded-full border-2 border-blue-500/30 border-t-blue-600 animate-spin" />
+      <span className="text-xs tracking-wide">正在加载模块...</span>
+    </div>
+  );
+}
 
 interface LayoutProps {
   currentUser?: { username: string; role: string; name: string; menuPermissions?: ViewType[]; defaultView?: ViewType };
@@ -33,72 +99,143 @@ interface LayoutProps {
 }
 
 export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
-  const [currentView, setCurrentView] = useState<ViewType>(() => getEffectiveDefaultView(currentUser));
+  // 初始化时优先解析浏览器 URL 路径与查询参数（受当前用户菜单权限校验约束），实现刷新保持与深链接直达
+  const initialRoute = parseRouteFromLocation();
+
+  const [currentView, setCurrentView] = useState<ViewType>(() => {
+    const allowed = getEffectiveMenuPermissions(currentUser);
+    if (initialRoute.view && allowed.includes(initialRoute.view)) {
+      return initialRoute.view;
+    }
+    return getEffectiveDefaultView(currentUser);
+  });
   const [previousView, setPreviousView] = useState<ViewType>('dashboard');
 
-  useEffect(() => {
-    const allowed = getEffectiveMenuPermissions(currentUser);
-    if (!allowed.includes(currentView)) {
-      setCurrentView(getEffectiveDefaultView(currentUser));
-    }
-  }, [currentUser, currentView]);
-  const [personnelNavState, setPersonnelNavState] = useState<{ personId?: string; autoPlay?: boolean; fromDashboard?: boolean } | null>(null);
-  const [dashboardNavState, setDashboardNavState] = useState<{ projectId?: string; viewScope?: 'yard' | 'project' } | null>(null);
-  const [alarmNavState, setAlarmNavState] = useState<{ filterType?: string } | null>(null);
+  const [personnelNavState, setPersonnelNavState] = useState<{ personId?: string; autoPlay?: boolean; fromDashboard?: boolean } | null>(() =>
+    initialRoute.extras.personId || initialRoute.extras.autoPlay
+      ? {
+          personId: initialRoute.extras.personId,
+          autoPlay: initialRoute.extras.autoPlay,
+          fromDashboard: false,
+        }
+      : null
+  );
+  const [dashboardNavState, setDashboardNavState] = useState<{ projectId?: string; viewScope?: 'yard' | 'project' } | null>(() =>
+    initialRoute.extras.projectId || initialRoute.extras.viewScope
+      ? {
+          projectId: initialRoute.extras.projectId,
+          viewScope: initialRoute.extras.viewScope || (initialRoute.extras.projectId ? 'project' : undefined),
+        }
+      : null
+  );
+  const [alarmNavState, setAlarmNavState] = useState<{ filterType?: string } | null>(() =>
+    initialRoute.extras.filterType ? { filterType: initialRoute.extras.filterType } : null
+  );
   const [selectedEmpForUserCreation, setSelectedEmpForUserCreation] = useState<string | undefined>(undefined);
   const [targetDeptIdForPersonnel, setTargetDeptIdForPersonnel] = useState<string | undefined>(undefined);
-  
+
   // 指挥中心大屏全屏监控模式状态
   const [isFullScreenMonitor, setIsFullScreenMonitor] = useState<boolean>(false);
 
+  // 权限守卫：当前用户权限变化时，若当前视图无权访问则回退至默认视图并替换 URL
   useEffect(() => {
-    const handleToggleMonitor = () => {
-      setIsFullScreenMonitor(prev => !prev);
-    };
-    window.addEventListener('toggle_fullscreen_monitor', handleToggleMonitor);
-    return () => window.removeEventListener('toggle_fullscreen_monitor', handleToggleMonitor);
-  }, []);
+    const allowed = getEffectiveMenuPermissions(currentUser);
+    if (!allowed.includes(currentView)) {
+      const fallback = getEffectiveDefaultView(currentUser);
+      setCurrentView(fallback);
+      syncViewToUrl(fallback, undefined, { replace: true });
+    } else {
+      syncViewToUrl(
+        currentView,
+        {
+          projectId: dashboardNavState?.projectId,
+          viewScope: dashboardNavState?.viewScope,
+          personId: personnelNavState?.personId,
+          autoPlay: personnelNavState?.autoPlay,
+          filterType: alarmNavState?.filterType,
+        },
+        { replace: true }
+      );
+    }
+  }, [currentUser, currentView]);
+
+  // 监听浏览器前进/后退（popstate），同步视图与 URL 查询参数
+  useEffect(() => {
+    return subscribeRoutePopState(({ view, extras }) => {
+      if (!view) return;
+      const allowed = getEffectiveMenuPermissions(currentUser);
+      if (!allowed.includes(view)) return;
+      if (view === 'personnel' || view === 'personnel_track') {
+        setPersonnelNavState(
+          extras.personId || extras.autoPlay
+            ? { personId: extras.personId, autoPlay: extras.autoPlay, fromDashboard: false }
+            : null
+        );
+      }
+      if (view === 'dashboard') {
+        setDashboardNavState(
+          extras.projectId || extras.viewScope
+            ? { projectId: extras.projectId, viewScope: extras.viewScope }
+            : null
+        );
+      }
+      if (view === 'alarm_records') {
+        setAlarmNavState(extras.filterType ? { filterType: extras.filterType } : null);
+      }
+      setCurrentView(view);
+    });
+  }, [currentUser]);
 
   useEffect(() => {
-    const handleCustomNavigate = (e: any) => {
-      if (e.detail?.view) {
-        handleNavigate(e.detail.view, { 
-          personId: e.detail.personId, 
-          autoPlay: e.detail.autoPlay,
-          fromDashboard: e.detail.fromDashboard,
-          projectId: e.detail.projectId,
-          viewScope: e.detail.viewScope,
-          filterType: e.detail.filterType
+    return onAppEvent(APP_EVENTS.TOGGLE_FULLSCREEN_MONITOR, () => {
+      setIsFullScreenMonitor((prev) => !prev);
+    });
+  }, []);
+
+  const handleNavigate = useCallback(
+    (view: ViewType, extra?: RouteQueryExtras) => {
+      if (typeof view !== 'string') return;
+      setCurrentView((prevView) => {
+        if (view === 'workface_screen' && prevView !== 'workface_screen') {
+          setPreviousView(prevView);
+        }
+        return view;
+      });
+      if ((view === 'personnel' || view === 'personnel_track') && extra) {
+        setPersonnelNavState({
+          personId: extra.personId,
+          autoPlay: extra.autoPlay,
+          fromDashboard: extra.fromDashboard ?? false,
         });
       }
-    };
-    window.addEventListener('navigate_view', handleCustomNavigate);
-    return () => window.removeEventListener('navigate_view', handleCustomNavigate);
-  }, []);
+      if (view === 'dashboard' && extra) {
+        setDashboardNavState({
+          projectId: extra.projectId,
+          viewScope: extra.viewScope || (extra.projectId ? 'project' : undefined),
+        });
+      }
+      if (view === 'alarm_records') {
+        setAlarmNavState(extra?.filterType ? { filterType: extra.filterType } : null);
+      }
+      syncViewToUrl(view, extra);
+    },
+    []
+  );
 
-  const handleNavigate = (view: ViewType, extra?: { personId?: string; autoPlay?: boolean; fromDashboard?: boolean; projectId?: string; viewScope?: 'yard' | 'project'; filterType?: string }) => {
-    if (typeof view !== 'string') return;
-    if (view === 'workface_screen' && currentView !== 'workface_screen') {
-      setPreviousView(currentView);
-    }
-    if ((view === 'personnel' || view === 'personnel_track') && extra) {
-      setPersonnelNavState({
-        personId: extra.personId,
-        autoPlay: extra.autoPlay,
-        fromDashboard: extra.fromDashboard ?? false,
-      });
-    }
-    if (view === 'dashboard' && extra) {
-      setDashboardNavState({
-        projectId: extra.projectId,
-        viewScope: extra.viewScope || (extra.projectId ? 'project' : undefined)
-      });
-    }
-    if (view === 'alarm_records') {
-      setAlarmNavState(extra?.filterType ? { filterType: extra.filterType } : null);
-    }
-    setCurrentView(view);
-  };
+  useEffect(() => {
+    return onAppEvent(APP_EVENTS.NAVIGATE_VIEW, (detail) => {
+      if (detail?.view) {
+        handleNavigate(detail.view, {
+          personId: detail.personId,
+          autoPlay: detail.autoPlay,
+          fromDashboard: detail.fromDashboard,
+          projectId: detail.projectId,
+          viewScope: detail.viewScope,
+          filterType: detail.filterType,
+        });
+      }
+    });
+  }, [handleNavigate]);
 
   const handleSidebarChangeView = (view: ViewType) => {
     if (view === 'workface_screen' && currentView !== 'workface_screen') {
@@ -110,128 +247,138 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
     if (view === 'alarm_records') {
       setAlarmNavState(null);
     }
+    if (view === 'dashboard') {
+      setDashboardNavState(null);
+    }
     setCurrentView(view);
+    syncViewToUrl(view);
   };
 
   const renderView = () => {
     switch (currentView) {
-      case 'dashboard': return (
-        <Dashboard 
-          onExit={() => setCurrentView('projects')} 
-          onNavigate={handleNavigate} 
-          initialProjectId={dashboardNavState?.projectId}
-          initialViewScope={dashboardNavState?.viewScope}
-          currentUser={currentUser}
-          onLogout={onLogout}
-        />
-      );
-      case 'project_overview': return <ProjectOverviewDashboard onNavigate={handleNavigate} />;
-      case 'projects': return <ProjectManagement />;
-      case 'models': return <ShipModelManagement />;
-      case 'personnel': return (
-        <PersonnelTracking 
-          initialMode="position"
-          initialPersonId={personnelNavState?.personId} 
-          initialAutoPlay={false}
-          focusOnlySelected={Boolean(personnelNavState?.fromDashboard)}
-        />
-      );
-      case 'personnel_track': return (
-        <PersonnelTracking 
-          initialMode="track"
-          initialPersonId={personnelNavState?.personId} 
-          initialAutoPlay={personnelNavState?.autoPlay ?? false}
-          focusOnlySelected={Boolean(personnelNavState?.fromDashboard)}
-        />
-      );
-      case 'personnel_mgmt': return (
-        <PersonnelManagement 
-          targetDeptId={targetDeptIdForPersonnel}
-          onOpenUserManagement={(empId) => {
-            setSelectedEmpForUserCreation(empId);
-            setCurrentView('user_mgmt');
-          }}
-          onNavigateToTeams={() => setCurrentView('team_mgmt')}
-        />
-      );
-      case 'overtime': return <OvertimeManagement onChangeView={(view) => setCurrentView(view)} />;
-      case 'team_mgmt': return (
-        <TeamManagement 
-          onNavigateToPersonnel={(deptId) => {
-            setTargetDeptIdForPersonnel(deptId);
-            setCurrentView('personnel_mgmt');
-          }}
-        />
-      );
-      case 'tags': return (
-        <TagManagement 
-          onNavigateToPersonnel={() => setCurrentView('personnel_mgmt')}
-        />
-      );
-      case 'user_mgmt': return (
-        <UserManagement 
-          onNavigateToPersonnel={() => setCurrentView('personnel_mgmt')}
-          targetEmpId={selectedEmpForUserCreation}
-        />
-      );
-      case 'fence': return <ElectronicFence />;
-      case 'alarm_analysis': return (
-        <AlarmAnalyticsDashboard 
-          onNavigateToRules={() => setCurrentView('alarms')}
-          onNavigateToRecords={(filterType) => handleNavigate('alarm_records', { filterType })}
-        />
-      );
-      case 'alarms': return <AlarmConfig initialTab="rules" />;
-      case 'alarm_records': return <AlarmDisposalView onNavigate={handleNavigate} initialFilterType={alarmNavState?.filterType} />;
-      case 'devices': return <DeviceManagement />;
-      case 'workface_screen': return (
-        <WorkfaceScreenView 
-          onNavigateToConfig={() => setCurrentView('workface_config')}
-          onNavigateToMonitor={() => setCurrentView('workface_monitor')}
-        />
-      );
-      case 'workface_monitor': return (
-        <WorkfaceMonitorAnalytics 
-          onNavigateToTracking={(personId) => handleNavigate('personnel', { personId })}
-          onNavigateToConfig={() => setCurrentView('workface_config')}
-        />
-      );
+      case 'dashboard':
+        return (
+          <Dashboard
+            onExit={() => handleNavigate('projects')}
+            onNavigate={handleNavigate}
+            initialProjectId={dashboardNavState?.projectId}
+            initialViewScope={dashboardNavState?.viewScope}
+            currentUser={currentUser}
+            onLogout={onLogout}
+          />
+        );
+      case 'project_overview':
+        return <ProjectOverviewDashboard onNavigate={handleNavigate} />;
+      case 'projects':
+        return <ProjectManagement />;
+      case 'models':
+        return <ShipModelManagement />;
+      case 'personnel':
+        return (
+          <PersonnelTracking
+            initialMode="position"
+            initialPersonId={personnelNavState?.personId}
+            initialAutoPlay={false}
+            focusOnlySelected={Boolean(personnelNavState?.fromDashboard)}
+          />
+        );
+      case 'personnel_track':
+        return (
+          <PersonnelTracking
+            initialMode="track"
+            initialPersonId={personnelNavState?.personId}
+            initialAutoPlay={personnelNavState?.autoPlay ?? false}
+            focusOnlySelected={Boolean(personnelNavState?.fromDashboard)}
+          />
+        );
+      case 'personnel_mgmt':
+        return (
+          <PersonnelManagement
+            targetDeptId={targetDeptIdForPersonnel}
+            onOpenUserManagement={(empId) => {
+              setSelectedEmpForUserCreation(empId);
+              handleNavigate('user_mgmt');
+            }}
+            onNavigateToTeams={() => handleNavigate('team_mgmt')}
+          />
+        );
+      case 'overtime':
+        return <OvertimeManagement onChangeView={(view) => handleNavigate(view)} />;
+      case 'team_mgmt':
+        return (
+          <TeamManagement
+            onNavigateToPersonnel={(deptId) => {
+              setTargetDeptIdForPersonnel(deptId);
+              handleNavigate('personnel_mgmt');
+            }}
+          />
+        );
+      case 'tags':
+        return <TagManagement onNavigateToPersonnel={() => handleNavigate('personnel_mgmt')} />;
+      case 'user_mgmt':
+        return (
+          <UserManagement
+            onNavigateToPersonnel={() => handleNavigate('personnel_mgmt')}
+            targetEmpId={selectedEmpForUserCreation}
+          />
+        );
+      case 'fence':
+        return <ElectronicFence />;
+      case 'alarm_analysis':
+        return (
+          <AlarmAnalyticsDashboard
+            onNavigateToRules={() => handleNavigate('alarms')}
+            onNavigateToRecords={(filterType) => handleNavigate('alarm_records', { filterType })}
+          />
+        );
+      case 'alarms':
+        return <AlarmConfig initialTab="rules" />;
+      case 'alarm_records':
+        return <AlarmDisposalView onNavigate={handleNavigate} initialFilterType={alarmNavState?.filterType} />;
+      case 'devices':
+        return <DeviceManagement />;
+      case 'workface_screen':
+        return (
+          <WorkfaceScreenView
+            onNavigateToConfig={() => handleNavigate('workface_config')}
+            onNavigateToMonitor={() => handleNavigate('workface_monitor')}
+          />
+        );
+      case 'workface_monitor':
+        return (
+          <WorkfaceMonitorAnalytics
+            onNavigateToTracking={(personId) => handleNavigate('personnel', { personId })}
+            onNavigateToConfig={() => handleNavigate('workface_config')}
+          />
+        );
       case 'workface_config':
-      case 'workface': return (
-        <WorkfaceManagement 
-          onNavigateToTracking={(personId) => handleNavigate('personnel', { personId })} 
-          onNavigateToMonitor={() => setCurrentView('workface_monitor')}
-          onNavigateToScreen={() => setCurrentView('workface_screen')}
-        />
-      );
+      case 'workface':
+        return (
+          <WorkfaceManagement
+            onNavigateToTracking={(personId) => handleNavigate('personnel', { personId })}
+            onNavigateToMonitor={() => handleNavigate('workface_monitor')}
+            onNavigateToScreen={() => handleNavigate('workface_screen')}
+          />
+        );
       case 'job_mgmt':
       case 'job_permits':
-      case 'job_tasks': return (
-        <JobManagement 
-          initialTab={
-            currentView === 'job_tasks' ? 'confined_spaces' :
-            'permits'
-          }
-          currentUser={currentUser}
-          onNavigate={handleNavigate}
-          onNavigateToTracking={(personId) => handleNavigate('personnel', { personId })}
-          onNavigateToArea={() => handleNavigate('workface_config')}
-        />
-      );
+      case 'job_tasks':
+        return (
+          <JobManagement
+            initialTab={currentView === 'job_tasks' ? 'confined_spaces' : 'permits'}
+            currentUser={currentUser}
+            onNavigate={handleNavigate}
+            onNavigateToTracking={(personId) => handleNavigate('personnel', { personId })}
+            onNavigateToArea={() => handleNavigate('workface_config')}
+          />
+        );
       case 'gas_detection':
-      case 'job_ledger': return (
-        <GasDetectionManagement
-          currentUser={currentUser}
-          onNavigate={handleNavigate}
-        />
-      );
-      case 'job_approval': return (
-        <JobApprovalView
-          currentUser={currentUser}
-          onNavigate={handleNavigate}
-        />
-      );
-      default: return <Dashboard currentUser={currentUser} onLogout={onLogout} />;
+      case 'job_ledger':
+        return <GasDetectionManagement currentUser={currentUser} onNavigate={handleNavigate} />;
+      case 'job_approval':
+        return <JobApprovalView currentUser={currentUser} onNavigate={handleNavigate} />;
+      default:
+        return <Dashboard currentUser={currentUser} onLogout={onLogout} />;
     }
   };
 
@@ -272,58 +419,62 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
   // 如果处于指挥中心大屏全屏监控模式，完全隐藏侧边栏与头部操作栏，仅渲染重点区域告警看板轮播
   if (isFullScreenMonitor) {
     return (
-      <FullScreenAlarmMonitor 
-        onExit={() => setIsFullScreenMonitor(false)} 
-      />
+      <Suspense fallback={<ViewLoadingFallback dark />}>
+        <FullScreenAlarmMonitor onExit={() => setIsFullScreenMonitor(false)} />
+      </Suspense>
     );
   }
 
   // 展厅展示 - 驾驶舱（展示）：登录后独立全屏，无返回系统按钮，支持触摸互切作业面大屏与5分钟无操作回厂区首页
   if (currentView === 'exhibition_dashboard') {
-    return <ExhibitionDashboardView currentUser={currentUser} onLogout={onLogout} />;
+    return (
+      <Suspense fallback={<ViewLoadingFallback dark />}>
+        <ExhibitionDashboardView currentUser={currentUser} onLogout={onLogout} />
+      </Suspense>
+    );
   }
 
   // 展厅展示 - 作业看板（展示）：默认大屏模式不退出，默认仅显示部署码头船舶项目并自动轮播切换
   if (currentView === 'exhibition_workface') {
     return (
-      <WorkfaceScreenView
-        exhibitionMode={true}
-        pierOnly={true}
-        autoPlayShips={true}
-      />
+      <Suspense fallback={<ViewLoadingFallback dark />}>
+        <WorkfaceScreenView exhibitionMode={true} pierOnly={true} autoPlayShips={true} />
+      </Suspense>
     );
   }
 
   // 需求：作业面大屏打开时默认为全屏显示 (脱离普通后台布局限制，100%全景沉浸式渲染，支持ESC与控制台双向联动)
   if (currentView === 'workface_screen') {
     return (
-      <WorkfaceScreenView 
-        onExit={() => setCurrentView(previousView || 'dashboard')}
-        onNavigateToDashboard={() => setCurrentView('dashboard')}
-        onNavigateToConfig={() => setCurrentView('workface_config')}
-        onNavigateToMonitor={() => setCurrentView('workface_monitor')}
-      />
+      <Suspense fallback={<ViewLoadingFallback dark />}>
+        <WorkfaceScreenView
+          onExit={() => handleNavigate(previousView || 'dashboard')}
+          onNavigateToDashboard={() => handleNavigate('dashboard')}
+          onNavigateToConfig={() => handleNavigate('workface_config')}
+          onNavigateToMonitor={() => handleNavigate('workface_monitor')}
+        />
+      </Suspense>
     );
   }
 
   return (
     <div className="flex h-screen bg-slate-50 text-slate-800 overflow-hidden font-sans">
-      <Sidebar 
-        currentView={currentView} 
-        onChangeView={handleSidebarChangeView} 
+      <Sidebar
+        currentView={currentView}
+        onChangeView={handleSidebarChangeView}
         currentUser={currentUser}
         onLogout={onLogout}
       />
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {currentView !== 'dashboard' && (
-          <Header 
-            title={getViewTitle()} 
+          <Header
+            title={getViewTitle()}
             currentUser={currentUser}
             onLogout={onLogout}
           />
         )}
         <main className="flex-1 overflow-auto p-3">
-          {renderView()}
+          <Suspense fallback={<ViewLoadingFallback />}>{renderView()}</Suspense>
         </main>
         <footer className="h-8 bg-white border-t border-slate-200 px-6 flex items-center justify-between text-[10px] text-slate-500 uppercase tracking-widest shrink-0 shadow-sm">
           <div>数据同步状态: 同步正常 (延时 24ms)</div>

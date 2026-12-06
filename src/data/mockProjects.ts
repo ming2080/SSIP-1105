@@ -1,4 +1,5 @@
 import { CreatedProjectData } from '@/src/components/views/CreateProjectModal';
+import { APP_EVENTS, emitAppEvent } from '@/src/lib/eventBus';
 
 export const MOCK_PROJECTS: CreatedProjectData[] = [
   { 
@@ -189,7 +190,7 @@ export function getStoredProjects(): CreatedProjectData[] {
 export function saveStoredProjects(projects: CreatedProjectData[]): void {
   try {
     localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
-    window.dispatchEvent(new CustomEvent('shipyard_projects_updated', { detail: { projects } }));
+    emitAppEvent(APP_EVENTS.SHIPYARD_PROJECTS_UPDATED, { projects });
   } catch (e) {
     console.error('Failed to save stored projects', e);
   }

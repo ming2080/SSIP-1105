@@ -83,6 +83,7 @@ import {
 } from '@/src/data/cabinConfigData';
 import { StepApprovalModal } from './StepApprovalModal';
 import { GasTestingReportModal } from './GasTestingReportModal';
+import { APP_EVENTS, onAppEvents } from '@/src/lib/eventBus';
 
 export type ConfinedSpaceDetailTab = 'overview' | 'personnel' | 'gas' | 'approval' | 'closure';
 
@@ -235,18 +236,16 @@ export function ConfinedSpacePermitDetailModal({
   const [dataSyncTick, setDataSyncTick] = useState<number>(0);
   useEffect(() => {
     const bump = () => setDataSyncTick(t => t + 1);
-    window.addEventListener('tags_updated', bump);
-    window.addEventListener('personnel_updated', bump);
-    window.addEventListener('workfaces_updated', bump);
-    window.addEventListener('cabin_scan_updated', bump);
-    window.addEventListener('cabin_personnel_updated', bump);
-    return () => {
-      window.removeEventListener('tags_updated', bump);
-      window.removeEventListener('personnel_updated', bump);
-      window.removeEventListener('workfaces_updated', bump);
-      window.removeEventListener('cabin_scan_updated', bump);
-      window.removeEventListener('cabin_personnel_updated', bump);
-    };
+    return onAppEvents(
+      [
+        APP_EVENTS.TAGS_UPDATED,
+        APP_EVENTS.PERSONNEL_UPDATED,
+        APP_EVENTS.WORKFACES_UPDATED,
+        APP_EVENTS.CABIN_SCAN_UPDATED,
+        APP_EVENTS.CABIN_PERSONNEL_UPDATED,
+      ],
+      bump
+    );
   }, []);
 
   // 获取关联的所有数字底层作业面（支持多选 confinedSpaceIds 与主作业面）

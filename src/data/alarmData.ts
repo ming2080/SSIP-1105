@@ -1,3 +1,5 @@
+import { APP_EVENTS, emitAppEvent } from '@/src/lib/eventBus';
+
 export interface AlarmRuleVersion {
   versionId: string; // 格式: V{序号}，例如 'V1'、'V2'
   versionNumber: number; // 1, 2, 3...
@@ -979,7 +981,7 @@ export function getStoredAlarmRules(): AlarmRuleItem[] {
 export function saveStoredAlarmRules(rules: AlarmRuleItem[]): void {
   try {
     localStorage.setItem(ALARM_RULES_STORAGE_KEY, JSON.stringify(rules));
-    window.dispatchEvent(new CustomEvent('alarm_rules_updated', { detail: { rules } }));
+    emitAppEvent(APP_EVENTS.ALARM_RULES_UPDATED, { rules });
   } catch (e) {
     console.error('Failed to save alarm rules', e);
   }

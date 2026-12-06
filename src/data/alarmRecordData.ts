@@ -1,4 +1,5 @@
 import { AlarmEventRecord } from '@/src/types/alarmRecord';
+import { APP_EVENTS, emitAppEvent } from '@/src/lib/eventBus';
 
 export const INITIAL_ALARM_RECORDS: AlarmEventRecord[] = [
   // ====================== 1. 实时告警 (严格对齐 7 大策略类型与 3 大空间范围) ======================
@@ -246,8 +247,8 @@ export function saveStoredAlarmRecords(records: AlarmEventRecord[]): void {
     const serialized = JSON.stringify(records);
     localStorage.setItem(ALARM_STORAGE_KEY, serialized);
     localStorage.setItem(LEGACY_ALARM_STORAGE_KEY, serialized);
-    window.dispatchEvent(new CustomEvent('alarm_records_updated', { detail: { records } }));
-    window.dispatchEvent(new CustomEvent('shipyard_alarm_updated', { detail: { records } }));
+    emitAppEvent(APP_EVENTS.ALARM_RECORDS_UPDATED, { records });
+    emitAppEvent(APP_EVENTS.SHIPYARD_ALARM_UPDATED, { records });
   } catch (e) {
     console.error('Failed to save alarm records to localStorage', e);
   }

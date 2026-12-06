@@ -8,6 +8,8 @@ import { Layout } from './components/layout/Layout';
 import { Login } from './components/views/Login';
 import { MobileAlarmApp } from './components/mobile/MobileAlarmApp';
 import { ViewType } from './types';
+import { APP_EVENTS, onAppEvent } from './lib/eventBus';
+import { STORAGE_KEYS, readStorageJson, writeStorageJson, removeStorageItem } from './lib/storage';
 
 export interface UserSession {
   username: string;
@@ -18,14 +20,9 @@ export interface UserSession {
 }
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<UserSession | null>(() => {
-    try {
-      const saved = localStorage.getItem('shipyard_session_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [currentUser, setCurrentUser] = useState<UserSession | null>(() =>
+    readStorageJson<UserSession | null>(STORAGE_KEYS.SESSION_USER, null)
+  );
 
   // 是否处于独立移动端 H5 模式 (通过URL参数 ?view=m_alarm 或事件切换)
   const [isMobileMode, setIsMobileMode] = useState<boolean>(() => {
@@ -48,34 +45,28 @@ export default function App() {
 
   // 全局移动端导航事件监听
   useEffect(() => {
-    const handleNavigateMobile = (e: any) => {
-      if (e.detail?.alarmId) {
-        setMobileAlarmId(e.detail.alarmId);
+    return onAppEvent(APP_EVENTS.NAVIGATE_MOBILE_ALARM, (detail) => {
+      if (detail?.alarmId) {
+        setMobileAlarmId(detail.alarmId);
       }
       setIsMobileMode(true);
-    };
-    window.addEventListener('navigate_mobile_alarm', handleNavigateMobile);
-    return () => window.removeEventListener('navigate_mobile_alarm', handleNavigateMobile);
+    });
   }, []);
 
   // 全局退出登录事件监听，方便跨组件解耦通信
   useEffect(() => {
-    const handleGlobalLogout = () => {
+    return onAppEvent(APP_EVENTS.APP_LOGOUT, () => {
       handleLogout();
-    };
-    window.addEventListener('app_logout', handleGlobalLogout);
-    return () => window.removeEventListener('app_logout', handleGlobalLogout);
+    });
   }, []);
 
   // 监听当前登录用户权限配置实时变更
   useEffect(() => {
-    const handleSessionPermUpdated = (e: any) => {
-      if (e.detail && typeof e.detail.username === 'string') {
-        setCurrentUser(e.detail);
+    return onAppEvent(APP_EVENTS.SESSION_PERMISSIONS_UPDATED, (detail) => {
+      if (detail && typeof detail.username === 'string') {
+        setCurrentUser(detail);
       }
-    };
-    window.addEventListener('session_permissions_updated', handleSessionPermUpdated);
-    return () => window.removeEventListener('session_permissions_updated', handleSessionPermUpdated);
+    });
   }, []);
 
   const handleLogin = (userInfo?: Partial<UserSession>) => {
@@ -93,20 +84,12 @@ export default function App() {
           name: '张工 (系统管理员)' 
         };
     setCurrentUser(user);
-    try {
-      localStorage.setItem('shipyard_session_user', JSON.stringify(user));
-    } catch {
-      // ignore
-    }
+    writeStorageJson(STORAGE_KEYS.SESSION_USER, user);
   };
 
   const handleLogout = () => {
     setCurrentUser(null);
-    try {
-      localStorage.removeItem('shipyard_session_user');
-    } catch {
-      // ignore
-    }
+    removeStorageItem(STORAGE_KEYS.SESSION_USER);
   };
 
   // 1. 如果处于独立移动端H5模式 (无论是手机浏览器打开还是PC端点击切换)

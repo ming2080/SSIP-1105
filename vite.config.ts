@@ -12,18 +12,12 @@ const serveYxkjPlugin = () => ({
         const match = req.url.match(/yxkj-v\d+\.html/);
         if (match) {
           const fileName = match[0];
-          const possiblePaths = [
-            path.resolve(__dirname, 'src', fileName),
-            path.resolve(__dirname, 'public', fileName),
-            path.resolve(__dirname, 'public', 'src', fileName),
-          ];
-          for (const p of possiblePaths) {
-            if (fs.existsSync(p)) {
-              res.setHeader('Content-Type', 'text/html; charset=utf-8');
-              res.setHeader('Cache-Control', 'no-store');
-              res.end(fs.readFileSync(p));
-              return;
-            }
+          const targetPath = path.resolve(__dirname, 'public', fileName);
+          if (fs.existsSync(targetPath)) {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-store');
+            res.end(fs.readFileSync(targetPath));
+            return;
           }
         }
       }
@@ -38,6 +32,18 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+      },
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'vendor-three': ['three'],
+            'vendor-charts': ['recharts'],
+            'vendor-xlsx': ['xlsx'],
+            'vendor-ui': ['lucide-react', 'motion'],
+          },
+        },
       },
     },
     server: {

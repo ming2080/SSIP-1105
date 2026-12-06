@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  * 
  * 智慧船厂 - 作业面大屏视图
- * 对应源码路径: src/yxkj-v8.html
+ * 对应源码路径: public/yxkj-v8.html
  * 支持普通控制台大屏与展厅展示（默认全屏不退出、仅码头船舶项目自动轮播、与驾驶舱触摸互切）
  */
 

@@ -5,6 +5,8 @@
  * 智慧船厂 - 作业面管理数据源与持久化存储服务
  */
 
+import { APP_EVENTS, emitAppEvent } from '@/src/lib/eventBus';
+
 export interface WorkfacePersonnel {
   id: string;
   name: string;
@@ -1145,8 +1147,8 @@ export function getStoredWorkfaces(): WorkfaceRecord[] {
 export function saveStoredWorkfaces(list: WorkfaceRecord[]) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-    window.dispatchEvent(new CustomEvent('workfaces_updated', { detail: list }));
-    window.dispatchEvent(new CustomEvent('shipyard_workfaces_changed', { detail: list }));
+    emitAppEvent(APP_EVENTS.WORKFACES_UPDATED, list);
+    emitAppEvent(APP_EVENTS.WORKFACES_CHANGED, list);
   } catch (e) {
     console.error('Failed to save workfaces to localStorage', e);
   }
