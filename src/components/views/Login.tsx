@@ -9,20 +9,16 @@ import {
 } from 'lucide-react';
 import { ViewType } from '@/src/types';
 import {
-  getStoredSystemUsers,
-  getEffectiveMenuPermissions,
-  getEffectiveDefaultView,
   ROLE_MENU_DEFAULTS
 } from '@/src/data/userManagementData';
+import {
+  getReconciledSystemUsers,
+  buildSessionFromSystemUser
+} from '@/src/data/userPersonnelLink';
+import { SessionUserDetail } from '@/src/lib/eventBus';
 
 interface LoginProps {
-  onLogin: (userInfo?: {
-    username: string;
-    role: string;
-    name: string;
-    menuPermissions?: ViewType[];
-    defaultView?: ViewType;
-  }) => void;
+  onLogin: (userInfo?: Partial<SessionUserDetail>) => void;
 }
 
 // 智慧船厂现场 IoT 传感器与数字孪生空间节点配置
@@ -166,14 +162,16 @@ export function Login({ onLogin }: LoginProps) {
     setTimeout(() => {
       setIsLoading(false);
       const trimmedUser = username.trim();
-      const storedUsers = getStoredSystemUsers();
+      const storedUsers = getReconciledSystemUsers();
       const matchedUser = storedUsers.find(
-        u => (u.userName || u.username || '').toLowerCase() === trimmedUser.toLowerCase()
+        u =>
+          (u.userName || u.username || '').toLowerCase() === trimmedUser.toLowerCase() ||
+          (u.empCode && u.empCode.toLowerCase() === trimmedUser.toLowerCase())
       );
 
       if (matchedUser) {
         if (matchedUser.status === '1' || matchedUser.status === 'disabled') {
-          setErrorMessage('该账号已被停用，请联系管理员启用后再登录');
+          setErrorMessage('该账号已被停用（或关联人员已离职），请联系管理员处理后再登录');
           return;
         }
         const expectedPwd = matchedUser.password || '123456';
@@ -181,13 +179,7 @@ export function Login({ onLogin }: LoginProps) {
           setErrorMessage('登录口令不正确');
           return;
         }
-        onLogin({
-          username: matchedUser.userName || matchedUser.username || trimmedUser,
-          role: matchedUser.role || '系统管理员',
-          name: `${matchedUser.nickName || matchedUser.name || trimmedUser} (${matchedUser.role || '系统用户'})`,
-          menuPermissions: getEffectiveMenuPermissions(matchedUser),
-          defaultView: getEffectiveDefaultView(matchedUser)
-        });
+        onLogin(buildSessionFromSystemUser(matchedUser));
         return;
       }
 
@@ -659,69 +651,36 @@ export function Login({ onLogin }: LoginProps) {
                 体验演示账号（点击快速登入）：
               </div>
               <div className="grid grid-cols-5 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleQuickFill('admin', '123456')}
-                  className={`py-1.5 px-1 rounded-md text-[11px] font-medium transition-all cursor-pointer border text-center ${
-                    username === 'admin' 
-                      ? 'bg-blue-50 text-blue-600 border-blue-400 font-bold shadow-2xs' 
-                      : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'
-                  }`}
-                >
-                  管理员
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleQuickFill('exhibition', '123456')}
-                  className={`py-1.5 px-1 rounded-md text-[11px] font-medium transition-all cursor-pointer border text-center ${
-                    username === 'exhibition' 
-                      ? 'bg-indigo-50 text-indigo-700 border-indigo-400 font-bold shadow-2xs' 
-                      : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'
-                  }`}
-                  title="展厅专用账号：登录后默认独立全屏进入驾驶舱（展示）"
-                >
-                  展厅大屏
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleQuickFill('safety', '123456')}
-                  className={`py-1.5 px-1 rounded-md text-[11px] font-medium transition-all cursor-pointer border text-center ${
-                    username === 'safety' 
-                      ? 'bg-blue-50 text-blue-600 border-blue-400 font-bold shadow-2xs' 
-                      : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'
-                  }`}
-                >
-                  安全总监
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleQuickFill('inspector', '123456')}
-                  className={`py-1.5 px-1 rounded-md text-[11px] font-medium transition-all cursor-pointer border text-center ${
-                    username === 'inspector' 
-                      ? 'bg-blue-50 text-blue-600 border-blue-400 font-bold shadow-2xs' 
-                      : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'
-                  }`}
-                >
-                  当班安全员
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleQuickFill('remote_safe', '123456')}
-                  className={`py-1.5 px-1 rounded-md text-[11px] font-medium transition-all cursor-pointer border text-center ${
-                    username === 'remote_safe' 
-                      ? 'bg-blue-50 text-blue-600 border-blue-400 font-bold shadow-2xs' 
-                      : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'
-                  }`}
-                >
-                  远程安全员
-                </button>
+                {[
+                  { u: 'admin', label: '管理员', title: '林建国 · 系统管理员' },
+                  { u: 'zhangzq', label: '部门审批', title: '张志强 · 作业部门负责人' },
+                  { u: 'huangpz', label: '安全员', title: '黄潘增 · 安环审批' },
+                  { u: 'yangpl', label: '项目经理', title: '杨培林 · 项目终审' },
+                  { u: 'exhibition', label: '展厅大屏', title: '展厅独立全屏展示账号' }
+                ].map(item => (
+                  <button
+                    key={item.u}
+                    type="button"
+                    onClick={() => handleQuickFill(item.u, '123456')}
+                    title={item.title}
+                    className={`py-1.5 px-1 rounded-md text-[11px] font-medium transition-all cursor-pointer border text-center truncate ${
+                      username === item.u
+                        ? item.u === 'exhibition'
+                          ? 'bg-indigo-50 text-indigo-700 border-indigo-400 font-bold shadow-2xs'
+                          : 'bg-blue-50 text-blue-600 border-blue-400 font-bold shadow-2xs'
+                        : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
               </div>
 
               {/* 游客直接免密进入工作台通道 */}
               <div className="mt-4 text-center">
                 <button
                   type="button"
-                  onClick={() => onLogin({ username: 'admin', role: '系统管理员', name: '张工 (系统管理员)' })}
+                  onClick={() => onLogin({ username: 'admin' })}
                   className="text-xs font-medium text-blue-600 hover:text-blue-700 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <span>游客直接免密进入工作台</span>

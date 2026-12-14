@@ -21,6 +21,7 @@ export const STORAGE_KEYS = {
   DHR_SYNC_LOGS: 'shipyard_dhr_sync_logs',
   JOB_MENU_MIGRATED: 'shipyard_job_menu_migrated_v1',
   SESSION_JOB_MIGRATED: 'shipyard_session_job_migrated_v1',
+  USER_PERSONNEL_LINK_MIGRATED: 'shipyard_user_personnel_link_v1',
 } as const;
 
 export function readStorageJson<T>(key: string, fallback: T): T {

@@ -11,52 +11,57 @@
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { 
-  Search, 
-  RotateCcw, 
-  Plus, 
-  Edit3, 
-  KeyRound, 
-  CheckCircle2, 
-  AlertCircle,
+import {
+  Search,
+  RotateCcw,
+  Plus,
+  CheckCircle2,
   Users,
   Building2,
   ChevronRight,
   ChevronDown,
   FolderTree,
-  Phone,
-  PowerOff,
-  Power,
-  Lock,
-  ShieldCheck
+  ShieldCheck,
+  Link2
 } from 'lucide-react';
-import { 
-  SystemUser, 
-  SystemUserRole,
-  getStoredSystemUsers,
-  getEffectiveMenuPermissions
+import {
+  SystemUser,
+  PermitApprovalRole,
+  PERMIT_APPROVAL_ROLE_OPTIONS
 } from '@/src/data/userManagementData';
-import { 
-  DepartmentNode, 
-  getStoredDepartments, 
+import { DhrPersonnelItem } from '@/src/data/dhrPersonnelData';
+import {
+  getReconciledSystemUsers,
+  getStoredPersonnelList,
+  saveSystemUsersAndSyncPersonnel,
+  isPersonnelActive,
+  getPersonnelStatusLabel,
+  isSystemUserEnabled
+} from '@/src/data/userPersonnelLink';
+import {
+  DepartmentNode,
+  getStoredDepartments,
   getAllDescendantIds,
-  flattenDepartments 
+  flattenDepartments
 } from '@/src/data/departmentData';
+import { APP_EVENTS, onAppEvents } from '@/src/lib/eventBus';
 import { CreateUserModal } from './CreateUserModal';
 import { ResetPasswordModal } from './ResetPasswordModal';
 import { UserPermissionModal } from './UserPermissionModal';
-import { ViewType } from '@/src/types';
+import { getStoredProjects } from '@/src/data/mockProjects';
 
 interface UserManagementProps {
   onNavigateToPersonnel?: () => void;
   onNavigateToTeams?: () => void;
   targetEmpId?: string;
+  onConsumeTargetEmpId?: () => void;
 }
 
-export function UserManagement({ 
-  onNavigateToPersonnel, 
+export function UserManagement({
+  onNavigateToPersonnel,
   onNavigateToTeams,
-  targetEmpId 
+  targetEmpId,
+  onConsumeTargetEmpId
 }: UserManagementProps = {}) {
   // 组织架构树数据（与人员管理/组织管理共用一套）
   const [departments, setDepartments] = useState<DepartmentNode[]>(() => getStoredDepartments());
@@ -75,8 +80,28 @@ export function UserManagement({
     return () => window.removeEventListener('departments_updated', handleDeptUpdated);
   }, []);
 
-  // 用户列表数据
-  const [userList, setUserList] = useState<SystemUser[]>(() => getStoredSystemUsers());
+  // 用户列表 & 人员主数据（双向同步）
+  const [userList, setUserList] = useState<SystemUser[]>(() => getReconciledSystemUsers());
+  const [personnelList, setPersonnelList] = useState<DhrPersonnelItem[]>(() => getStoredPersonnelList());
+
+  useEffect(() => {
+    const syncAll = () => {
+      setUserList(getReconciledSystemUsers());
+      setPersonnelList(getStoredPersonnelList());
+    };
+    return onAppEvents([APP_EVENTS.PERSONNEL_UPDATED, APP_EVENTS.SYSTEM_USERS_UPDATED], syncAll);
+  }, []);
+
+  const personnelById = useMemo(
+    () => new Map<string, DhrPersonnelItem>(personnelList.map(p => [p.empID, p])),
+    [personnelList]
+  );
+
+  const projectNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    getStoredProjects().forEach(p => map.set(p.id, p.name));
+    return map;
+  }, [userList]);
 
   // 查询过滤条件
   const [queryUserName, setQueryUserName] = useState('');
@@ -84,8 +109,17 @@ export function UserManagement({
   const [queryStatus, setQueryStatus] = useState<'all' | '0' | '1'>('all');
 
   // 弹窗状态
-  const [isModalOpen, setIsModalOpen] = useState(!!targetEmpId);
+  const [isModalOpen, setIsModalOpen] = useState(Boolean(targetEmpId));
   const [editingUser, setEditingUser] = useState<SystemUser | null>(null);
+  const [pendingTargetEmpId, setPendingTargetEmpId] = useState<string | undefined>(targetEmpId);
+
+  useEffect(() => {
+    if (targetEmpId) {
+      setPendingTargetEmpId(targetEmpId);
+      setEditingUser(null);
+      setIsModalOpen(true);
+    }
+  }, [targetEmpId]);
 
   // 重置密码弹窗状态
   const [isResetPwdModalOpen, setIsResetPwdModalOpen] = useState(false);
@@ -100,41 +134,13 @@ export function UserManagement({
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 2500);
-  };
-
-  const syncCurrentSessionIfMatched = (updatedUsers: SystemUser[]) => {
-    try {
-      const rawSession = localStorage.getItem('shipyard_session_user');
-      if (!rawSession) return;
-      const session = JSON.parse(rawSession);
-      const matched = updatedUsers.find(
-        u => (u.userName || u.username) === session.username
-      );
-      if (matched) {
-        const nextSession = {
-          ...session,
-          role: matched.role || session.role,
-          name: matched.nickName || matched.name || session.name,
-          menuPermissions: getEffectiveMenuPermissions(matched),
-          defaultView: matched.defaultView || session.defaultView
-        };
-        localStorage.setItem('shipyard_session_user', JSON.stringify(nextSession));
-        window.dispatchEvent(new CustomEvent('session_permissions_updated', { detail: nextSession }));
-      }
-    } catch {
-      // ignore
-    }
+    setTimeout(() => setToastMessage(null), 2800);
   };
 
   const saveUsers = (newList: SystemUser[]) => {
-    setUserList(newList);
-    try {
-      localStorage.setItem('shipyard_system_users', JSON.stringify(newList));
-    } catch {
-      // ignore
-    }
-    syncCurrentSessionIfMatched(newList);
+    const { users, personnel } = saveSystemUsersAndSyncPersonnel(newList);
+    setUserList(users);
+    setPersonnelList(personnel);
   };
 
   // 重置搜索表单
@@ -238,25 +244,27 @@ export function UserManagement({
     showToast(`用户【${resetPwdUser?.userName}】登录密码已重置成功！`);
   };
 
-  // 保存用户菜单权限与默认首页配置
+  // 保存用户的作业票审批权限及区域安全员分管船舶项目（其他菜单权限由角色管理维护）
   const handleSavePermissions = (
     userId: number | string,
-    payload: { role: SystemUserRole; menuPermissions: ViewType[]; defaultView: ViewType }
+    payload: {
+      permitApprovalRoles: PermitApprovalRole[];
+      managedProjectIds: string[];
+    }
   ) => {
     const updatedList = userList.map(u => {
       const isMatch = (u.userId !== undefined && u.userId === userId) || u.userName === userId;
       if (isMatch) {
         return {
           ...u,
-          role: payload.role,
-          menuPermissions: payload.menuPermissions,
-          defaultView: payload.defaultView
+          permitApprovalRoles: payload.permitApprovalRoles,
+          managedProjectIds: payload.managedProjectIds
         };
       }
       return u;
     });
     saveUsers(updatedList);
-    showToast(`已更新【${permissionUser?.nickName || permissionUser?.userName}】的菜单权限配置`);
+    showToast(`已更新【${permissionUser?.nickName || permissionUser?.userName}】的作业票审批权限`);
   };
 
   // 递归查找选中的部门名称及所有子部门
@@ -272,26 +280,30 @@ export function UserManagement({
   // 过滤后的数据列表
   const filteredUsers = useMemo(() => {
     return userList.filter(user => {
+      const linkedPerson = user.empId ? personnelById.get(user.empId) : undefined;
+
       // 组织架构树部门过滤
       if (selectedDeptNames && selectedDeptNames.length > 0) {
         const uDept = user.deptName || '';
-        const matchDept = selectedDeptNames.some(dName => 
-          uDept.includes(dName) || dName.includes(uDept)
+        const pDept = linkedPerson?.deptname || '';
+        const matchDept = selectedDeptNames.some(
+          dName => uDept.includes(dName) || dName.includes(uDept) || pDept.includes(dName)
         );
         if (!matchDept) return false;
       }
 
-      // 用户名称/昵称过滤
+      // 用户名称/昵称/工号过滤
       if (queryUserName.trim()) {
         const kw = queryUserName.trim().toLowerCase();
         const matchUName = (user.userName || user.username || '').toLowerCase().includes(kw);
         const matchNName = (user.nickName || user.name || '').toLowerCase().includes(kw);
-        if (!matchUName && !matchNName) return false;
+        const matchEmpCode = (linkedPerson?.empcode || user.empCode || '').toLowerCase().includes(kw);
+        if (!matchUName && !matchNName && !matchEmpCode) return false;
       }
 
       // 手机号码过滤
       if (queryPhone.trim()) {
-        const phone = user.phonenumber || user.phone || '';
+        const phone = user.phonenumber || user.phone || linkedPerson?.cellphone || '';
         if (!phone.includes(queryPhone.trim())) return false;
       }
 
@@ -304,7 +316,7 @@ export function UserManagement({
 
       return true;
     });
-  }, [userList, selectedDeptNames, queryUserName, queryPhone, queryStatus]);
+  }, [userList, personnelById, selectedDeptNames, queryUserName, queryPhone, queryStatus]);
 
   // 递归渲染左侧部门树
   const renderDeptTree = (nodes: DepartmentNode[], level = 0) => {
@@ -415,38 +427,34 @@ export function UserManagement({
 
         {/* 右侧：用户列表与管理操作 (9列宽) */}
         <div className="lg:col-span-9 space-y-3">
-          
           {/* 1. 顶部查询筛选卡片 */}
           <div className="bg-white border border-slate-200/80 rounded-xl p-4 shadow-2xs">
-            <form 
-              onSubmit={e => { e.preventDefault(); }} 
-              className="flex flex-wrap items-center gap-x-6 gap-y-3 text-xs"
+            <form
+              onSubmit={e => { e.preventDefault(); }}
+              className="flex flex-wrap items-center gap-x-5 gap-y-2.5 text-xs"
             >
-              {/* 用户名称查询 */}
               <div className="flex items-center gap-2">
                 <label className="text-slate-600 font-medium whitespace-nowrap">用户名称</label>
-                <input 
+                <input
                   type="text"
                   value={queryUserName}
                   onChange={e => setQueryUserName(e.target.value)}
-                  placeholder="请输入用户名称/昵称"
+                  placeholder="账号 / 姓名 / 工号"
                   className="px-3 py-1.5 border border-slate-200 rounded-md focus:outline-hidden focus:border-blue-500 w-44 bg-white text-slate-800"
                 />
               </div>
 
-              {/* 手机号码查询 */}
               <div className="flex items-center gap-2">
                 <label className="text-slate-600 font-medium whitespace-nowrap">手机号码</label>
-                <input 
+                <input
                   type="text"
                   value={queryPhone}
                   onChange={e => setQueryPhone(e.target.value)}
                   placeholder="请输入手机号码"
-                  className="px-3 py-1.5 border border-slate-200 rounded-md focus:outline-hidden focus:border-blue-500 w-40 bg-white text-slate-800 font-mono"
+                  className="px-3 py-1.5 border border-slate-200 rounded-md focus:outline-hidden focus:border-blue-500 w-36 bg-white text-slate-800 font-mono"
                 />
               </div>
 
-              {/* 状态查询 */}
               <div className="flex items-center gap-2">
                 <label className="text-slate-600 font-medium whitespace-nowrap">状态</label>
                 <select
@@ -454,13 +462,12 @@ export function UserManagement({
                   onChange={e => setQueryStatus(e.target.value as any)}
                   className="px-3 py-1.5 border border-slate-200 rounded-md focus:outline-hidden focus:border-blue-500 bg-white text-slate-800 w-28"
                 >
-                  <option value="all">所有状态</option>
-                  <option value="0">启用 (正常)</option>
+                  <option value="all">全部状态</option>
+                  <option value="0">启用</option>
                   <option value="1">停用</option>
                 </select>
               </div>
 
-              {/* 操作按钮组 */}
               <div className="flex items-center gap-2 ml-auto">
                 <button
                   type="button"
@@ -484,41 +491,37 @@ export function UserManagement({
 
           {/* 2. 主体表格卡片 */}
           <div className="bg-white border border-slate-200/80 rounded-xl p-4 shadow-2xs space-y-3">
-            
-            {/* 表格上方快捷操作按钮 */}
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingUser(null);
-                    setIsModalOpen(true);
-                  }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200 rounded-md text-xs font-semibold transition-colors cursor-pointer shadow-2xs"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>新增用户</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingUser(null);
+                  setPendingTargetEmpId(undefined);
+                  setIsModalOpen(true);
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200 rounded-md text-xs font-semibold transition-colors cursor-pointer shadow-2xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>新增用户</span>
+              </button>
 
               <div className="text-xs text-slate-400">
-                共 <span className="font-mono font-bold text-slate-700">{filteredUsers.length}</span> 条系统用户记录
+                共 <span className="font-mono font-bold text-slate-700">{filteredUsers.length}</span> 条记录
               </div>
             </div>
 
-            {/* 核心数据表格 (去除删除列，改为启用/停用操作) */}
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600">
-                    <th className="py-3 px-4 font-medium w-24">用户编号</th>
-                    <th className="py-3 px-4 font-medium w-36">用户名称</th>
-                    <th className="py-3 px-4 font-medium w-32">用户昵称</th>
-                    <th className="py-3 px-4 font-medium min-w-[160px]">部门</th>
-                    <th className="py-3 px-4 font-medium w-36">手机号码</th>
-                    <th className="py-3 px-4 font-medium w-28 text-center">状态</th>
-                    <th className="py-3 px-4 font-medium w-44">创建时间</th>
-                    <th className="py-3 px-4 font-medium w-36 text-right pr-4">操作</th>
+                    <th className="py-3 px-3 font-medium whitespace-nowrap">用户名称</th>
+                    <th className="py-3 px-3 font-medium whitespace-nowrap">用户昵称</th>
+                    <th className="py-3 px-3 font-medium whitespace-nowrap">关联人员</th>
+                    <th className="py-3 px-3 font-medium whitespace-nowrap">审批权限</th>
+                    <th className="py-3 px-3 font-medium whitespace-nowrap">部门</th>
+                    <th className="py-3 px-3 font-medium whitespace-nowrap">手机号码</th>
+                    <th className="py-3 px-3 font-medium text-center whitespace-nowrap">状态</th>
+                    <th className="py-3 px-3 font-medium text-right pr-3 whitespace-nowrap">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -531,46 +534,130 @@ export function UserManagement({
                     </tr>
                   ) : (
                     filteredUsers.map((user) => {
-                      const isEnabled = user.status === '0' || user.status === 'enabled';
+                      const isEnabled = isSystemUserEnabled(user);
                       const uId = user.userId ?? user.id ?? '—';
                       const uName = user.userName || user.username || '—';
                       const nName = user.nickName || user.name || '—';
                       const dName = user.deptName || '—';
                       const phone = user.phonenumber || user.phone || '';
-                      const cTime = user.createTime || user.createdAt || '—';
+                      const linkedPerson = user.empId ? personnelById.get(user.empId) : undefined;
+                      const personActive = isPersonnelActive(linkedPerson);
+                      const approvalRoles = user.permitApprovalRoles || [];
 
                       return (
                         <tr key={`${uId}-${uName}`} className="hover:bg-slate-50/80 transition-colors">
-                          
-                          {/* 1. 用户编号 */}
-                          <td className="py-3 px-4 text-slate-600 font-mono text-[13px]">
-                            {uId}
-                          </td>
-
-                          {/* 2. 用户名称 */}
-                          <td className="py-3 px-4 font-medium text-slate-900 font-mono text-[13px]">
+                          <td className="py-2.5 px-3 font-medium text-slate-900 font-mono whitespace-nowrap">
                             {uName}
                           </td>
 
-                          {/* 3. 用户昵称 */}
-                          <td className="py-3 px-4 text-slate-800 text-[13px]">
+                          <td className="py-2.5 px-3 text-slate-800 whitespace-nowrap">
                             {nName}
                           </td>
 
-                          {/* 4. 部门 */}
-                          <td className="py-3 px-4 text-slate-700 text-[13px]">
-                            <span className="truncate max-w-[200px] inline-block" title={dName}>
+                          {/* 关联人员（简洁展示姓名+工号，未关联支持快捷去绑定） */}
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            {linkedPerson ? (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border ${
+                                  personActive
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-rose-50 text-rose-700 border-rose-200'
+                                }`}
+                                title={`${linkedPerson.name} · ${linkedPerson.empcode || linkedPerson.empID} · ${linkedPerson.gwName || ''}`}
+                              >
+                                <Link2 className="w-3 h-3 shrink-0" />
+                                <span>{linkedPerson.name}</span>
+                                <span className="font-mono text-[10px] opacity-75">
+                                  {linkedPerson.empcode || linkedPerson.empID}
+                                </span>
+                                {!personActive && (
+                                  <span className="text-[10px] font-bold">({getPersonnelStatusLabel(linkedPerson)})</span>
+                                )}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingUser(user);
+                                  setIsModalOpen(true);
+                                }}
+                                className="text-[11px] text-slate-400 hover:text-blue-600 underline decoration-dashed cursor-pointer"
+                                title="点击从人员库绑定人员"
+                              >
+                                未关联
+                              </button>
+                            )}
+                          </td>
+
+                          {/* 独立维护的作业票审批权限 */}
+                          <td className="py-2.5 px-3 max-w-[220px]">
+                            {approvalRoles.length > 0 ? (
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap gap-1">
+                                  {approvalRoles.slice(0, 2).map(ar => {
+                                    const meta = PERMIT_APPROVAL_ROLE_OPTIONS.find(o => o.id === ar);
+                                    return (
+                                      <span
+                                        key={ar}
+                                        className={`px-1.5 py-0.2 rounded text-[10px] font-medium border ${
+                                          meta?.badgeClass || 'bg-blue-50 text-blue-700 border-blue-200'
+                                        }`}
+                                        title={ar}
+                                      >
+                                        {meta?.shortLabel || ar}
+                                      </span>
+                                    );
+                                  })}
+                                  {approvalRoles.length > 2 && (
+                                    <span
+                                      className="px-1.5 py-0.2 rounded text-[10px] bg-slate-100 text-slate-600 font-mono"
+                                      title={approvalRoles.join('、')}
+                                    >
+                                      +{approvalRoles.length - 2}
+                                    </span>
+                                  )}
+                                </div>
+                                {approvalRoles.includes('安全环保部区域安全员') && (
+                                  <div
+                                    className="text-[10px] text-amber-700 truncate max-w-[200px]"
+                                    title={
+                                      (user.managedProjectIds || []).length > 0
+                                        ? `分管船舶项目：${(user.managedProjectIds || []).map(id => projectNameById.get(id) || id).join('、')}`
+                                        : '尚未关联分管船舶项目'
+                                    }
+                                  >
+                                    {(user.managedProjectIds || []).length > 0
+                                      ? `分管 ${(user.managedProjectIds || []).length} 个船舶项目`
+                                      : '未关联分管船舶项目'}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPermissionUser(user);
+                                  setIsPermissionModalOpen(true);
+                                }}
+                                className="text-[11px] text-slate-400 hover:text-indigo-600 underline decoration-dashed cursor-pointer"
+                                title="点击单独配置作业票审批权限"
+                              >
+                                未配置
+                              </button>
+                            )}
+                          </td>
+
+                          <td className="py-2.5 px-3 text-slate-700">
+                            <span className="truncate max-w-[160px] inline-block" title={dName}>
                               {dName}
                             </span>
                           </td>
 
-                          {/* 5. 手机号码 */}
-                          <td className="py-3 px-4 font-mono text-slate-600 text-[13px]">
-                            {phone || <span className="text-slate-300 font-normal select-none">—</span>}
+                          <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">
+                            {phone || <span className="text-slate-300 select-none">—</span>}
                           </td>
 
-                          {/* 6. 状态 (经典蓝色 Switch 滑块开关) */}
-                          <td className="py-3 px-4 text-center">
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
                             <button
                               type="button"
                               role="switch"
@@ -579,7 +666,7 @@ export function UserManagement({
                               className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
                                 isEnabled ? 'bg-[#1890ff]' : 'bg-slate-300'
                               }`}
-                              title={`当前状态: ${isEnabled ? '正常启用 (点击停用)' : '已停用 (点击启用)'}`}
+                              title={isEnabled ? '已启用 (点击停用)' : '已停用 (点击启用)'}
                             >
                               <span
                                 aria-hidden="true"
@@ -590,13 +677,7 @@ export function UserManagement({
                             </button>
                           </td>
 
-                          {/* 7. 创建时间 */}
-                          <td className="py-3 px-4 font-mono text-slate-500 text-[12px] whitespace-nowrap">
-                            {cTime}
-                          </td>
-
-                          {/* 8. 操作 (权限配置、修改、重置密码、启用/停用；已按要求去除删除功能) */}
-                          <td className="py-3 px-4 text-right pr-4 whitespace-nowrap">
+                          <td className="py-2.5 px-3 text-right pr-3 whitespace-nowrap">
                             <div className="flex items-center justify-end gap-2.5 text-xs font-medium">
                               <button
                                 type="button"
@@ -604,11 +685,11 @@ export function UserManagement({
                                   setPermissionUser(user);
                                   setIsPermissionModalOpen(true);
                                 }}
-                                className="inline-flex items-center gap-1 text-indigo-600 hover:text-indigo-800 transition-colors cursor-pointer"
-                                title="配置菜单访问权限与默认页面"
+                                className="inline-flex items-center gap-0.5 text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                                title="配置作业票审批权限"
                               >
                                 <ShieldCheck className="w-3.5 h-3.5" />
-                                <span>权限配置</span>
+                                <span>审批权限</span>
                               </button>
 
                               <button
@@ -617,8 +698,7 @@ export function UserManagement({
                                   setEditingUser(user);
                                   setIsModalOpen(true);
                                 }}
-                                className="text-blue-600 hover:text-blue-800 transition-colors cursor-pointer"
-                                title="修改用户信息"
+                                className="text-blue-600 hover:text-blue-800 cursor-pointer"
                               >
                                 修改
                               </button>
@@ -629,26 +709,22 @@ export function UserManagement({
                                   setResetPwdUser(user);
                                   setIsResetPwdModalOpen(true);
                                 }}
-                                className="text-amber-600 hover:text-amber-800 transition-colors cursor-pointer font-medium"
-                                title="重置登录密码"
+                                className="text-amber-600 hover:text-amber-800 cursor-pointer"
                               >
                                 重置密码
                               </button>
 
-                              {/* 启用 / 停用切换按钮 */}
                               <button
                                 type="button"
                                 onClick={() => handleToggleStatus(user)}
-                                className={`transition-colors cursor-pointer font-medium ${
+                                className={`cursor-pointer ${
                                   isEnabled ? 'text-rose-600 hover:text-rose-800' : 'text-emerald-600 hover:text-emerald-800'
                                 }`}
-                                title={isEnabled ? '停用此用户' : '启用此用户'}
                               >
                                 {isEnabled ? '停用' : '启用'}
                               </button>
                             </div>
                           </td>
-
                         </tr>
                       );
                     })
@@ -656,7 +732,6 @@ export function UserManagement({
                 </tbody>
               </table>
             </div>
-
           </div>
         </div>
 
@@ -668,10 +743,12 @@ export function UserManagement({
         onClose={() => {
           setIsModalOpen(false);
           setEditingUser(null);
+          setPendingTargetEmpId(undefined);
+          onConsumeTargetEmpId?.();
         }}
         onSave={handleSaveUser}
         editingUser={editingUser}
-        targetEmpId={targetEmpId}
+        targetEmpId={pendingTargetEmpId}
       />
 
       {/* 重置密码弹窗 */}

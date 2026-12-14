@@ -34,26 +34,35 @@ import {
   FolderTree,
   History,
   X,
-  UploadCloud
+  UploadCloud,
+  Link2,
+  UserPlus
 } from 'lucide-react';
-import { 
-  DhrPersonnelItem, 
-  INITIAL_PERSONNEL_ITEMS, 
+import {
+  DhrPersonnelItem,
   DhrDepartment,
   DHR_EMPLOYMENT_TYPES,
   DHR_POST_JOBS
 } from '@/src/data/dhrPersonnelData';
-import { 
-  getStoredDepartments, 
-  getAllDescendantIds, 
+import {
+  getStoredPersonnelList,
+  savePersonnelAndSyncUsers,
+  createSystemUserForPersonnel,
+  isPersonnelActive,
+  getPersonnelStatusLabel
+} from '@/src/data/userPersonnelLink';
+import { APP_EVENTS, onAppEvents } from '@/src/lib/eventBus';
+import {
+  getStoredDepartments,
+  getAllDescendantIds,
   flattenDepartments,
-  DepartmentNode 
+  DepartmentNode
 } from '@/src/data/departmentData';
 import { syncTagOnPersonnelIssue } from '@/src/data/tagData';
 import { DhrSyncModal } from './DhrSyncModal';
 import { DhrSyncLogsModal } from './DhrSyncLogsModal';
 import { TagIssueModal } from './TagIssueModal';
-import { PersonnelDetailModal } from './PersonnelDetailModal';
+import { PersonnelDetailModal, CreatePersonnelAccountOptions } from './PersonnelDetailModal';
 import { PersonnelImportModal } from './PersonnelImportModal';
 
 interface PersonnelManagementProps {
@@ -79,15 +88,8 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
     return () => window.removeEventListener('departments_updated', handleUpdate);
   }, []);
 
-  // 人员主数据列表
-  const [personnelList, setPersonnelList] = useState<DhrPersonnelItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('shipyard_personnel_list');
-      return saved ? JSON.parse(saved) : INITIAL_PERSONNEL_ITEMS;
-    } catch {
-      return INITIAL_PERSONNEL_ITEMS;
-    }
-  });
+  // 人员主数据列表（自动与用户管理双向核对）
+  const [personnelList, setPersonnelList] = useState<DhrPersonnelItem[]>(() => getStoredPersonnelList());
 
   // 组织架构与选中的部门过滤
   const [selectedDeptId, setSelectedDeptId] = useState<string>(() => targetDeptId || 'ALL');
@@ -137,33 +139,18 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  // 持久化保存并广播
+  // 持久化保存并与用户管理双向同步广播
   const savePersonnelList = (newList: DhrPersonnelItem[]) => {
-    setPersonnelList(newList);
-    try {
-      localStorage.setItem('shipyard_personnel_list', JSON.stringify(newList));
-      window.dispatchEvent(new CustomEvent('personnel_updated', { detail: newList }));
-    } catch {
-      // ignore
-    }
+    const { personnel } = savePersonnelAndSyncUsers(newList);
+    setPersonnelList(personnel);
   };
 
-  // 监听外部对人员库的更新（如定位标签管理端发卡/解绑/修改）
+  // 监听外部对人员库及系统用户的更新（如用户管理绑定/解绑/赋权、标签发卡）
   useEffect(() => {
-    const handlePersonnelUpdated = (e: any) => {
-      if (e.detail && Array.isArray(e.detail)) {
-        setPersonnelList(e.detail);
-      } else {
-        const saved = localStorage.getItem('shipyard_personnel_list');
-        if (saved) {
-          try {
-            setPersonnelList(JSON.parse(saved));
-          } catch {}
-        }
-      }
+    const refresh = () => {
+      setPersonnelList(getStoredPersonnelList());
     };
-    window.addEventListener('personnel_updated', handlePersonnelUpdated);
-    return () => window.removeEventListener('personnel_updated', handlePersonnelUpdated);
+    return onAppEvents([APP_EVENTS.PERSONNEL_UPDATED, APP_EVENTS.SYSTEM_USERS_UPDATED], refresh);
   }, []);
 
   // 切换部门展开收起
@@ -331,8 +318,12 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
     showToast(action === 'unbind' ? '已成功解绑并回收定位工牌标签' : `已成功为员工发放定位标签 【${newTagCode}】`);
   };
 
-  // 处理新增/编辑人员保存
-  const handleSavePersonnel = (personData: Partial<DhrPersonnelItem>, createAccount = false) => {
+  // 处理新增/编辑人员保存（支持同步在用户管理创建并绑定实名账号）
+  const handleSavePersonnel = (
+    personData: Partial<DhrPersonnelItem>,
+    createAccount = false,
+    accountOptions?: CreatePersonnelAccountOptions
+  ) => {
     if (detailModalMode === 'create') {
       const newEmpId = `EMP-${Math.floor(1000 + Math.random() * 9000)}`;
       const newPerson: DhrPersonnelItem = {
@@ -346,23 +337,30 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
         IDCard: personData.IDCard || '350123199501010018',
         gw: personData.gw || '35',
         gwName: personData.gwName || '船舶电焊工',
-        entryDate: personData.entryDate || '2026-09-14',
+        entryDate: personData.entryDate || new Date().toISOString().slice(0, 10),
         cellphone: personData.cellphone || '',
         sex: personData.sex || '1',
-        potype: '1',
+        potype: personData.potype || '1',
         deleted: 0,
         presenceStatus: personData.presenceStatus || 1,
         tagStatus: personData.tagStatus || 'unbound',
         tagCode: personData.tagCode,
-        hasUserAccount: createAccount,
-        systemUsername: createAccount ? (personData.cellphone || `user_${newEmpId}`) : undefined,
-        systemUserRole: createAccount ? '普通作业员' : undefined,
+        hasUserAccount: false,
         projectName: personData.projectName || '25000 DWT 多用途重吊船'
       };
 
       const nextList = [newPerson, ...personnelList];
       savePersonnelList(nextList);
-      showToast(`已成功录入人员【${newPerson.name}】档案${createAccount ? '，并同步激活系统用户账号' : ''}`);
+
+      if (createAccount) {
+        const createdUser = createSystemUserForPersonnel(newPerson, accountOptions);
+        setPersonnelList(getStoredPersonnelList());
+        showToast(
+          `已录入人员【${newPerson.name}】，并同步开通实名账号【${createdUser.userName}】(${createdUser.role})`
+        );
+      } else {
+        showToast(`已成功录入人员【${newPerson.name}】档案`);
+      }
     } else if (detailModalMode === 'edit' && detailPerson) {
       const updated = personnelList.map(p => {
         if (p.empID === detailPerson.empID) {
@@ -371,7 +369,12 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
         return p;
       });
       savePersonnelList(updated);
-      showToast(`已更新员工【${detailPerson.name}】的业务信息`);
+      const becameInactive = detailPerson.hasUserAccount && personData.potype && ['15', '18', '21', '27'].includes(personData.potype);
+      showToast(
+        becameInactive
+          ? `已更新【${detailPerson.name}】状态为非在职，关联账号【${detailPerson.systemUsername}】已自动停用并收回审批资格`
+          : `已更新员工【${detailPerson.name}】档案${detailPerson.hasUserAccount ? '，并同步至关联系统用户' : ''}`
+      );
     }
   };
 
@@ -474,7 +477,7 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
               </select>
 
               {/* 用工类型 */}
-              <select 
+              <select
                 value={filterYgType}
                 onChange={e => setFilterYgType(e.target.value)}
                 className="text-xs px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white text-slate-700 focus:outline-hidden focus:border-blue-500 hidden sm:block"
@@ -548,7 +551,7 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
                   <th className="py-2.5 px-3 font-semibold">工号</th>
                   <th className="py-2.5 px-3 font-semibold">部门和班组</th>
                   <th className="py-2.5 px-3 font-semibold">工种</th>
-                  <th className="py-2.5 px-3 font-semibold">用工类型</th>
+                  <th className="py-2.5 px-3 font-semibold">关联账号</th>
                   <th className="py-2.5 px-3 font-semibold">在线状态</th>
                   <th className="py-2.5 px-3 font-semibold">定位标签编号</th>
                   <th className="py-2.5 px-3 font-semibold text-right">业务操作</th>
@@ -566,9 +569,16 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
                   filteredPersonnel.map((person) => (
                     <tr key={person.empID} className="hover:bg-blue-50/30 transition-colors group">
                       
-                      {/* 人员姓名 (一维显示) */}
+                      {/* 人员姓名 */}
                       <td className="py-2.5 px-3 font-medium text-slate-900 whitespace-nowrap">
-                        {person.name}
+                        <div className="flex items-center gap-1.5">
+                          <span>{person.name}</span>
+                          {!isPersonnelActive(person) && (
+                            <span className="text-[10px] px-1 py-0.2 rounded bg-rose-100 text-rose-700 font-bold">
+                              {getPersonnelStatusLabel(person)}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* 工号 (独立列) */}
@@ -578,19 +588,44 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
 
                       {/* 部门和班组 (不显示班组编号) */}
                       <td className="py-2.5 px-3 text-slate-600">
-                        <span className="truncate max-w-[220px] inline-block" title={person.deptname}>
+                        <span className="truncate max-w-[190px] inline-block" title={person.deptname}>
                           {person.deptname.split('//').slice(-2).join(' / ')}
                         </span>
                       </td>
 
                       {/* 工种 (独立列) */}
                       <td className="py-2.5 px-3 text-slate-800 whitespace-nowrap">
-                        {person.gwName || '普通工人'}
+                        <div>{person.gwName || '普通工人'}</div>
+                        <div className="text-[10px] text-slate-400">{person.ygtypeName || '东南员工'}</div>
                       </td>
 
-                      {/* 用工类型 (独立列) */}
-                      <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                        {person.ygtypeName || '东南员工'}
+                      {/* 关联账号（简洁展示） */}
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        {person.hasUserAccount && person.systemUsername ? (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-medium border ${
+                              person.systemUserStatus === '1'
+                                ? 'bg-slate-100 text-slate-400 border-slate-200 line-through'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            }`}
+                            title={`关联账号：${person.systemUsername} (${person.systemUserRole || '系统用户'})`}
+                          >
+                            <Link2 className="w-3 h-3 shrink-0" />
+                            <span>{person.systemUsername}</span>
+                          </span>
+                        ) : onOpenUserManagement && isPersonnelActive(person) ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenUserManagement(person.empID)}
+                            className="inline-flex items-center gap-0.5 text-[11px] text-blue-600 hover:text-blue-800 font-medium cursor-pointer"
+                            title="前往用户管理为该人员开通系统账号"
+                          >
+                            <UserPlus className="w-3 h-3" />
+                            <span>开通账号</span>
+                          </button>
+                        ) : (
+                          <span className="text-slate-300 select-none">—</span>
+                        )}
                       </td>
 
                       {/* 在线状态 */}
@@ -737,7 +772,7 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
       />
 
       {/* 人员详细档案与新建编辑弹窗 */}
-      <PersonnelDetailModal 
+      <PersonnelDetailModal
         isOpen={isDetailModalOpen}
         onClose={() => {
           setIsDetailModalOpen(false);
@@ -746,6 +781,7 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
         person={detailPerson}
         mode={detailModalMode}
         onSave={handleSavePersonnel}
+        onOpenUserManagement={onOpenUserManagement}
       />
 
       {/* 回收定位标签二次确认弹窗 */}

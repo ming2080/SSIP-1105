@@ -3,7 +3,7 @@ import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { ViewType } from '@/src/types';
 import { getEffectiveDefaultView, getEffectiveMenuPermissions } from '@/src/data/userManagementData';
-import { APP_EVENTS, onAppEvent } from '@/src/lib/eventBus';
+import { APP_EVENTS, SessionUserDetail, onAppEvent } from '@/src/lib/eventBus';
 import {
   parseRouteFromLocation,
   syncViewToUrl,
@@ -94,7 +94,7 @@ function ViewLoadingFallback({ dark = false }: { dark?: boolean }) {
 }
 
 interface LayoutProps {
-  currentUser?: { username: string; role: string; name: string; menuPermissions?: ViewType[]; defaultView?: ViewType };
+  currentUser?: SessionUserDetail;
   onLogout?: () => void;
 }
 
@@ -319,7 +319,9 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
         return (
           <UserManagement
             onNavigateToPersonnel={() => handleNavigate('personnel_mgmt')}
+            onNavigateToTeams={() => handleNavigate('team_mgmt')}
             targetEmpId={selectedEmpForUserCreation}
+            onConsumeTargetEmpId={() => setSelectedEmpForUserCreation(undefined)}
           />
         );
       case 'fence':

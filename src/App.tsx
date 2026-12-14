@@ -8,16 +8,11 @@ import { Layout } from './components/layout/Layout';
 import { Login } from './components/views/Login';
 import { MobileAlarmApp } from './components/mobile/MobileAlarmApp';
 import { ViewType } from './types';
-import { APP_EVENTS, onAppEvent } from './lib/eventBus';
+import { APP_EVENTS, SessionUserDetail, onAppEvent } from './lib/eventBus';
 import { STORAGE_KEYS, readStorageJson, writeStorageJson, removeStorageItem } from './lib/storage';
+import { getReconciledSystemUsers, buildSessionFromSystemUser } from './data/userPersonnelLink';
 
-export interface UserSession {
-  username: string;
-  role: string;
-  name: string;
-  menuPermissions?: ViewType[];
-  defaultView?: ViewType;
-}
+export type UserSession = SessionUserDetail;
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<UserSession | null>(() =>
@@ -70,18 +65,23 @@ export default function App() {
   }, []);
 
   const handleLogin = (userInfo?: Partial<UserSession>) => {
-    const user: UserSession = (userInfo && typeof userInfo.username === 'string')
+    const users = getReconciledSystemUsers();
+    const targetUsername = userInfo?.username || 'admin';
+    const matchedSystemUser = users.find(
+      u => (u.userName || u.username || '').toLowerCase() === targetUsername.toLowerCase()
+    );
+
+    const user: UserSession = matchedSystemUser
       ? {
-          username: userInfo.username,
-          role: userInfo.role || '系统管理员',
-          name: userInfo.name || '张工 (系统管理员)',
-          menuPermissions: userInfo.menuPermissions,
-          defaultView: userInfo.defaultView
+          ...buildSessionFromSystemUser(matchedSystemUser),
+          ...userInfo,
+          username: matchedSystemUser.userName || targetUsername
         }
-      : { 
-          username: 'admin', 
-          role: '系统管理员', 
-          name: '张工 (系统管理员)' 
+      : {
+          username: targetUsername,
+          role: userInfo?.role || '系统管理员',
+          name: userInfo?.name || '林建国 (系统管理员)',
+          ...userInfo
         };
     setCurrentUser(user);
     writeStorageJson(STORAGE_KEYS.SESSION_USER, user);

@@ -16,15 +16,18 @@ import {
   Tv,
   X
 } from 'lucide-react';
-import { APP_EVENTS, emitAppEvent } from '@/src/lib/eventBus';
+import { APP_EVENTS, SessionUserDetail, emitAppEvent } from '@/src/lib/eventBus';
+import { resolveSessionIdentity } from '@/src/data/userPersonnelLink';
+import { PERMIT_APPROVAL_ROLE_OPTIONS } from '@/src/data/userManagementData';
 
 interface HeaderProps {
   title: string;
-  currentUser?: { username: string; role: string; name: string };
+  currentUser?: Partial<SessionUserDetail> | null;
   onLogout?: () => void;
 }
 
 export function Header({ title, currentUser, onLogout }: HeaderProps) {
+  const identity = resolveSessionIdentity(currentUser);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -185,7 +188,7 @@ export function Header({ title, currentUser, onLogout }: HeaderProps) {
             {/* 头像区域（带在线状态绿点） */}
             <div className="relative shrink-0">
               <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-cyan-500 text-white font-bold text-xs flex items-center justify-center shadow-md shadow-blue-500/20 group-hover:scale-105 transition-transform">
-                <span>管</span>
+                <span>{identity.displayName.slice(0, 1) || '管'}</span>
               </div>
               <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-emerald-500 rounded-full border-2 border-white shadow-2xs"></span>
             </div>
@@ -193,10 +196,15 @@ export function Header({ title, currentUser, onLogout }: HeaderProps) {
             {/* 名称与角色展示 */}
             <div className="text-left hidden sm:block">
               <div className="text-xs font-bold text-slate-800 leading-tight group-hover:text-blue-600 transition-colors flex items-center gap-1">
-                <span>{currentUser?.name?.split(' ')[0] || '系统管理员'}</span>
+                <span>{identity.displayName}</span>
+                {identity.empCode && (
+                  <span className="text-[10px] font-mono font-normal text-slate-400">
+                    {identity.empCode}
+                  </span>
+                )}
               </div>
               <div className="text-[10px] text-slate-400 leading-tight font-medium">
-                {currentUser?.role || '超级管理员'}
+                {identity.role}
               </div>
             </div>
 
@@ -314,32 +322,40 @@ export function Header({ title, currentUser, onLogout }: HeaderProps) {
 
             <div className="space-y-3 text-xs mb-5">
               <div className="flex justify-between py-2 border-b border-slate-100">
-                <span className="text-slate-400">用户姓名</span>
-                <span className="font-bold text-slate-800">系统管理员 (张工)</span>
+                <span className="text-slate-400">实名姓名 / 账号</span>
+                <span className="font-bold text-slate-800">
+                  {identity.displayName} <span className="font-mono font-normal text-slate-500">({identity.username})</span>
+                </span>
               </div>
               <div className="flex justify-between py-2 border-b border-slate-100">
-                <span className="text-slate-400">工号编号</span>
-                <span className="font-mono text-slate-800 font-bold">SH-2026-8801</span>
+                <span className="text-slate-400">关联人员工号</span>
+                <span className="font-mono text-slate-800 font-bold">
+                  {identity.isLinked ? (identity.empCode || identity.empId) : '未关联人员档案'}
+                </span>
               </div>
               <div className="flex justify-between py-2 border-b border-slate-100">
-                <span className="text-slate-400">所属部门</span>
-                <span className="text-slate-800 font-medium">工程技术与安全管理部</span>
+                <span className="text-slate-400">所属部门 / 岗位</span>
+                <span className="text-slate-800 font-medium">
+                  {identity.deptName || '未配置'}{identity.postName ? ` · ${identity.postName}` : ''}
+                </span>
               </div>
               <div className="flex justify-between py-2 border-b border-slate-100">
                 <span className="text-slate-400">系统角色</span>
                 <span className="text-blue-600 font-semibold bg-blue-50 px-2 py-0.5 rounded-full border border-blue-100">
-                  超级管理员 (全部模块管控)
+                  {identity.role}
                 </span>
               </div>
               <div className="flex justify-between py-2 border-b border-slate-100">
-                <span className="text-slate-400">登录状态</span>
-                <span className="text-emerald-600 font-semibold flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> 在线就绪
+                <span className="text-slate-400">审批权限</span>
+                <span className="text-slate-700 font-medium text-right max-w-[230px]">
+                  {!identity.isLinked
+                    ? '未关联人员（暂不可审批）'
+                    : identity.permitApprovalRoles.length > 0
+                      ? identity.permitApprovalRoles
+                          .map(r => PERMIT_APPROVAL_ROLE_OPTIONS.find(o => o.id === r)?.shortLabel || r)
+                          .join('、')
+                      : '未配置审批权限'}
                 </span>
-              </div>
-              <div className="flex justify-between py-2 border-b border-slate-100">
-                <span className="text-slate-400">本次登录时间</span>
-                <span className="font-mono text-slate-600">2026-08-28 08:30:15</span>
               </div>
             </div>
 

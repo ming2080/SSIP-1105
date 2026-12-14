@@ -24,9 +24,19 @@ export interface NavigateMobileAlarmDetail {
 }
 
 export interface SessionUserDetail {
+  userId?: number | string;
   username: string;
   role: string;
   name: string;
+  empId?: string;
+  empCode?: string;
+  empName?: string;
+  deptId?: string;
+  deptName?: string;
+  postName?: string;
+  phone?: string;
+  permitApprovalRoles?: string[];
+  approvalDeptScope?: 'own_dept' | 'all_depts';
   menuPermissions?: ViewType[];
   defaultView?: ViewType;
 }
@@ -36,6 +46,7 @@ export const APP_EVENTS = {
   NAVIGATE_VIEW: 'navigate_view',
   NAVIGATE_MOBILE_ALARM: 'navigate_mobile_alarm',
   SESSION_PERMISSIONS_UPDATED: 'session_permissions_updated',
+  SYSTEM_USERS_UPDATED: 'system_users_updated',
   TOGGLE_FULLSCREEN_MONITOR: 'toggle_fullscreen_monitor',
   ALARM_RULES_UPDATED: 'alarm_rules_updated',
   ALARM_RECORDS_UPDATED: 'alarm_records_updated',
@@ -61,6 +72,7 @@ export interface AppEventPayloadMap {
   [APP_EVENTS.NAVIGATE_VIEW]: NavigateViewDetail;
   [APP_EVENTS.NAVIGATE_MOBILE_ALARM]: NavigateMobileAlarmDetail;
   [APP_EVENTS.SESSION_PERMISSIONS_UPDATED]: SessionUserDetail;
+  [APP_EVENTS.SYSTEM_USERS_UPDATED]: unknown;
   [APP_EVENTS.TOGGLE_FULLSCREEN_MONITOR]: undefined;
   [APP_EVENTS.ALARM_RULES_UPDATED]: { rules?: unknown } | unknown;
   [APP_EVENTS.ALARM_RECORDS_UPDATED]: { records?: unknown } | unknown;

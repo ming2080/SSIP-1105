@@ -57,10 +57,12 @@ import { MOCK_PROJECTS } from '@/src/data/mockProjects';
 import { ViewType } from '@/src/types';
 import { ConfinedSpacePermitModal } from './ConfinedSpacePermitModal';
 import { ConfinedSpacePermitDetailModal } from './ConfinedSpacePermitDetailModal';
+import { resolveSessionIdentity, evaluateUserAcceptanceAuth } from '@/src/data/userPersonnelLink';
+import { SessionUserDetail } from '@/src/lib/eventBus';
 
 interface JobManagementProps {
   initialTab?: string;
-  currentUser?: { username: string; role: string; name: string };
+  currentUser?: Partial<SessionUserDetail> | null;
   onNavigate?: (view: ViewType) => void;
   onNavigateToPermit?: (permitId: string) => void;
   onNavigateToTracking?: (personId?: string) => void;
@@ -129,12 +131,17 @@ export function JobManagement({
     }
   }, [rolePerspective, stateFilter]);
 
+  const currentIdentity = useMemo(() => resolveSessionIdentity(currentUser), [currentUser]);
+
   const operatorName = useMemo(() => {
+    if (currentIdentity.isLinked) {
+      return currentIdentity.signerLabel;
+    }
     if (currentUser?.name) {
       return currentUser.role ? `${currentUser.name} (${currentUser.role})` : currentUser.name;
     }
     return rolePerspective === 'initiator' ? '作业方发起人' : '安全管理审核员';
-  }, [currentUser, rolePerspective]);
+  }, [currentIdentity, currentUser, rolePerspective]);
 
   // 打开纯预览 (查看详情 / 查看历史)
   const handleViewDetail = (
@@ -148,9 +155,15 @@ export function JobManagement({
     setSelectedPermitForDetail(p);
   };
 
-  // 打开完工现场验收确认弹窗（待验收状态由验收人执行确认验收）
+  // 打开完工现场验收确认弹窗（待验收状态由实名验收人执行确认验收）
   const handleOpenCloseAcceptance = (p: ConfinedSpacePermit) => {
     if (!canExecutePermitAction(p, 'confirm_acceptance', rolePerspective).allowed) return;
+    const accAuth = evaluateUserAcceptanceAuth(p, currentUser);
+    if (!accAuth.allowed) {
+      setActionBannerError(accAuth.reason || '当前账号无权执行完工现场验收');
+      return;
+    }
+    setActionBannerError('');
     setDetailModalTab('closure');
     setDetailModalReadOnly(false);
     setAutoOpenCloseModal(true);
@@ -911,6 +924,7 @@ export function JobManagement({
           preselectedWorkfaceId={preselectedWfIdForCreate}
           editingPermit={editingPermit}
           copyFromPermit={copyFromPermit}
+          currentUser={currentUser}
         />
       )}
 

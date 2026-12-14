@@ -81,9 +81,16 @@ import {
   getStoredCabinScanLogs,
   isSameCabinRef
 } from '@/src/data/cabinConfigData';
-import { StepApprovalModal } from './StepApprovalModal';
+import { StepApprovalModal, SignerAuditMeta } from './StepApprovalModal';
 import { GasTestingReportModal } from './GasTestingReportModal';
-import { APP_EVENTS, onAppEvents } from '@/src/lib/eventBus';
+import { APP_EVENTS, SessionUserDetail, onAppEvents } from '@/src/lib/eventBus';
+import {
+  resolveSessionIdentity,
+  resolveStepApproverPool,
+  evaluateUserStepApprovalAuth,
+  evaluateUserAcceptanceAuth,
+  resolveCcRecipientsForStep
+} from '@/src/data/userPersonnelLink';
 
 export type ConfinedSpaceDetailTab = 'overview' | 'personnel' | 'gas' | 'approval' | 'closure';
 
@@ -99,7 +106,7 @@ interface ConfinedSpacePermitDetailModalProps {
   hideClosureTab?: boolean;
   approvalTabLabel?: string;
   showApprovalHistoryMode?: boolean;
-  currentUser?: { username: string; role: string; name: string };
+  currentUser?: Partial<SessionUserDetail> | null;
   rolePerspective?: PermitRolePerspective;
   onCopyCreate?: (permit: ConfinedSpacePermit) => void;
   enableDetailLifecycleActions?: boolean;
@@ -179,14 +186,25 @@ export function ConfinedSpacePermitDetailModal({
     return null;
   }, [currentUser]);
 
+  const currentIdentity = useMemo(
+    () => resolveSessionIdentity(currentUser || activeUser),
+    [currentUser, activeUser, isOpen]
+  );
+
   const detailOperatorName = useMemo(() => {
+    if (currentIdentity.isLinked) {
+      return currentIdentity.signerLabel;
+    }
     if (activeUser?.name) {
       return activeUser.role ? `${activeUser.name} (${activeUser.role})` : activeUser.name;
     }
     return rolePerspective === 'initiator' ? '作业方发起人' : '安全管理审核员';
-  }, [activeUser, rolePerspective]);
+  }, [currentIdentity, activeUser, rolePerspective]);
 
   const defaultConfirmerName = useMemo(() => {
+    if (currentIdentity.isLinked) {
+      return currentIdentity.signerLabel;
+    }
     if (activeUser?.name) {
       return activeUser.role ? `${activeUser.name} (${activeUser.role})` : activeUser.name;
     }
@@ -194,7 +212,7 @@ export function ConfinedSpacePermitDetailModal({
       return `${permit.guardian} (现场专职监护人)`;
     }
     return '';
-  }, [activeUser, permit?.guardian]);
+  }, [currentIdentity, activeUser, permit?.guardian]);
 
   useEffect(() => {
     if (isOpen) {
@@ -240,6 +258,7 @@ export function ConfinedSpacePermitDetailModal({
       [
         APP_EVENTS.TAGS_UPDATED,
         APP_EVENTS.PERSONNEL_UPDATED,
+        APP_EVENTS.SYSTEM_USERS_UPDATED,
         APP_EVENTS.WORKFACES_UPDATED,
         APP_EVENTS.CABIN_SCAN_UPDATED,
         APP_EVENTS.CABIN_PERSONNEL_UPDATED,
@@ -891,29 +910,40 @@ export function ConfinedSpacePermitDetailModal({
     setApprovingStepIndex(index);
   };
 
-  // 处理逐级审批签署提交 (支持审核通过与驳回整改；全部审批通过时自动触发抄送节点)
+  // 处理逐级审批签署提交 (支持审核通过与驳回整改；落盘实名人员/账号信息；全部审批通过时自动抄送实名安全员)
   const handleStepApprovalSubmit = (
-    stepIndex: number, 
-    decision: 'approved' | 'rejected', 
-    comment: string, 
-    checkedItems: string[], 
+    stepIndex: number,
+    decision: 'approved' | 'rejected',
+    comment: string,
+    checkedItems: string[],
     rejectReason?: string,
-    signerName?: string
+    signerName?: string,
+    signerMeta?: SignerAuditMeta
   ) => {
     if (!permit) return;
-    if (decision === 'approved' && !canApprovePermitStep(permit, stepIndex).allowed) {
+    const auth = evaluateUserStepApprovalAuth(permit, stepIndex, currentUser || activeUser);
+    if (decision === 'approved' && !auth.canApprove) {
+      return;
+    }
+    if (decision === 'rejected' && !auth.canReject) {
       return;
     }
 
     const nowTimeStr = formatLocalDateTime(new Date());
     const targetStep = permit.approvalSteps[stepIndex];
-    const resolvedOperator = signerName?.trim() || targetStep?.approverName || '岗位授权人';
+    const resolvedOperator = signerMeta?.approverName || signerName?.trim() || currentIdentity.signerLabel || '岗位授权人';
 
     let updatedSteps = permit.approvalSteps.map((s, idx) => {
       if (idx === stepIndex) {
         return {
           ...s,
           approverName: resolvedOperator,
+          approverUserId: signerMeta?.approverUserId ?? currentIdentity.user?.userId,
+          approverUsername: signerMeta?.approverUsername ?? currentIdentity.username,
+          approverEmpId: signerMeta?.approverEmpId ?? currentIdentity.empId,
+          approverEmpCode: signerMeta?.approverEmpCode ?? currentIdentity.empCode,
+          approverDeptName: signerMeta?.approverDeptName ?? currentIdentity.deptName,
+          approverPostName: signerMeta?.approverPostName ?? currentIdentity.postName,
           status: decision,
           comment: comment || s.comment,
           checkedItems,
@@ -934,6 +964,11 @@ export function ConfinedSpacePermitDetailModal({
         action: decision,
         roleName: targetStep?.roleName || `第${stepIndex + 1}级审批`,
         operatorName: resolvedOperator,
+        operatorUserId: signerMeta?.approverUserId ?? currentIdentity.user?.userId,
+        operatorUsername: signerMeta?.approverUsername ?? currentIdentity.username,
+        operatorEmpId: signerMeta?.approverEmpId ?? currentIdentity.empId,
+        operatorEmpCode: signerMeta?.approverEmpCode ?? currentIdentity.empCode,
+        operatorDeptName: signerMeta?.approverDeptName ?? currentIdentity.deptName,
         time: nowTimeStr,
         comment: comment || targetStep?.comment,
         rejectReason: decision === 'rejected' ? rejectReason : undefined
@@ -957,17 +992,21 @@ export function ConfinedSpacePermitDetailModal({
         lastRoutineCheckTime = lastRoutineCheckTime || nowTimeStr;
         countdownEndTime =
           permit.workEndTime || formatLocalDateTime(new Date(Date.now() + 24 * 3600000));
-        updatedSteps = updatedSteps.map(s =>
-          s.stepType === 'cc'
-            ? {
-                ...s,
-                status: 'approved' as const,
-                approverName: s.approverName || s.roleName,
-                comment: s.comment || `审批已通过，系统已自动抄送${s.roleName}知会。`,
-                time: s.time || nowTimeStr
-              }
-            : s
-        );
+        updatedSteps = updatedSteps.map(s => {
+          if (s.stepType !== 'cc') return s;
+          const recipients = resolveCcRecipientsForStep(permit, s);
+          const recipientSummary = recipients.length > 0
+            ? recipients.map(r => `${r.empName}(${r.empCode})`).join('、')
+            : s.roleName;
+          return {
+            ...s,
+            status: 'approved' as const,
+            approverName: recipientSummary,
+            ccRecipients: recipients,
+            comment: s.comment || `审批已通过，系统已自动抄送实名岗位人员：${recipientSummary}。`,
+            time: s.time || nowTimeStr
+          };
+        });
         updatedSteps
           .filter(s => s.stepType === 'cc')
           .forEach((ccStep, ccIdx) => {
@@ -1056,10 +1095,16 @@ export function ConfinedSpacePermitDetailModal({
     setShowRoutineGasModal(false);
   };
 
-  // 提交现场验收处理（确认验收 / 验收退回互斥切换）
+  // 提交现场验收处理（确认验收 / 验收退回互斥切换；校验实名人员关联与验收岗位授权）
   const handleConfirmClose = (e: React.FormEvent) => {
     e.preventDefault();
     if (!permit) return;
+
+    const acceptanceAuth = evaluateUserAcceptanceAuth(permit, currentUser || activeUser);
+    if (!acceptanceAuth.allowed) {
+      setCloseError(acceptanceAuth.reason || '当前账号无权执行完工现场验收');
+      return;
+    }
 
     if (closeActionMode === 'return') {
       const trimmedReason = returnReason.trim();
@@ -2287,8 +2332,18 @@ export function ConfinedSpacePermitDetailModal({
 
                               <div className="space-y-2">
                                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
-                                  <span>
-                                    操作人：<strong className="text-slate-900">{item.operatorName || permit.applicant}</strong>
+                                  <span className="flex items-center gap-1.5 flex-wrap">
+                                    <span>操作人：<strong className="text-slate-900">{item.operatorName || permit.applicant}</strong></span>
+                                    {item.operatorEmpCode && (
+                                      <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                        {item.operatorEmpCode}
+                                      </span>
+                                    )}
+                                    {item.operatorUsername && (
+                                      <span className="font-mono text-[10px] text-slate-400">
+                                        @{item.operatorUsername}
+                                      </span>
+                                    )}
                                   </span>
                                   <span className="font-mono text-slate-500 flex items-center gap-1">
                                     <Clock className="w-3 h-3" />
@@ -2321,10 +2376,13 @@ export function ConfinedSpacePermitDetailModal({
                           );
                         })}
 
-                        {/* 若仍在审批流程中，补充展示后续尚未签批的节点 */}
+                        {/* 若仍在审批流程中，补充展示后续尚未签批的节点及实名授权人池 */}
                         {pendingSteps.map((step, pIdx) => {
                           const isCc = step.stepType === 'cc';
                           const displayIndex = historyItems.length + pIdx + 1;
+                          const pool = resolveStepApproverPool(permit, step);
+                          const directList = pool.authorized.filter(c => !c.isAdminFallback);
+                          const displayList = directList.length > 0 ? directList : pool.authorized;
                           return (
                             <div
                               key={`pending-${step.roleName}-${pIdx}`}
@@ -2352,14 +2410,35 @@ export function ConfinedSpacePermitDetailModal({
                                   <span>{isCc ? '待抄送' : '未审批'}</span>
                                 </span>
                               </div>
-                              <div className="space-y-1 text-[11px] text-slate-500">
+                              <div className="space-y-1.5 text-[11px] text-slate-500">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <span>{isCc ? '抄送对象：待前序审批通过后触发' : '审批人：暂未签批'}</span>
+                                  <span className="flex items-center gap-1.5 flex-wrap">
+                                    <span>{isCc ? '拟抄送实名人员：' : '本节点授权审批人：'}</span>
+                                    {displayList.length > 0 ? (
+                                      displayList.map(c => (
+                                        <span
+                                          key={c.empId}
+                                          className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-white border border-slate-200 text-slate-700 font-semibold text-[10px]"
+                                          title={`账号 ${c.userName} · ${c.deptName}`}
+                                        >
+                                          <span>{c.empName}</span>
+                                          <span className="font-mono text-slate-400 text-[9px]">{c.empCode}</span>
+                                        </span>
+                                      ))
+                                    ) : (
+                                      <span className="text-amber-700 font-medium">暂无可用实名授权人员</span>
+                                    )}
+                                  </span>
                                   <span className="font-mono">{isCc ? '抄送时间：-' : '审批时间：未审批'}</span>
                                 </div>
+                                {pool.excludedSelfConflict.length > 0 && (
+                                  <div className="text-[10px] text-orange-700 font-medium">
+                                    同人回避排除：{pool.excludedSelfConflict.map(c => `${c.empName}(${c.empCode})`).join('、')}
+                                  </div>
+                                )}
                                 <div>
                                   {isCc
-                                    ? '抄送说明：审批通过后系统将自动抄送该审批人知会，无需签批'
+                                    ? '抄送说明：审批通过后系统将自动抄送以上实名人员知会，无需签批'
                                     : '审批意见：暂未审批，无审批意见'}
                                 </div>
                               </div>
@@ -2535,30 +2614,36 @@ export function ConfinedSpacePermitDetailModal({
                           </div>
                         )}
 
-                        {!isReadOnly && (step.status === 'pending' || step.status === 'rejected') && (
-                          <div className="pt-1 border-t border-slate-200/60 flex justify-end">
-                            <button
-                              type="button"
-                              disabled={!stepGate.allowed}
-                              onClick={() => {
-                                if (stepGate.allowed) {
-                                  handleOpenStepApproval(idx);
-                                }
-                              }}
-                              title={stepGate.allowed ? undefined : stepGate.reason}
-                              className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed text-white rounded font-bold text-[11px] transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
-                            >
-                              <FileSignature className="w-3 h-3" />
-                              <span>
-                                {!stepGate.allowed
-                                  ? stepGate.shortLabel
-                                  : step.status === 'rejected'
-                                    ? '重新审核'
-                                    : '审核此节点'}
-                              </span>
-                            </button>
-                          </div>
-                        )}
+                        {!isReadOnly && (step.status === 'pending' || step.status === 'rejected') && (() => {
+                          const nodeAuth = evaluateUserStepApprovalAuth(permit, idx, currentUser || activeUser);
+                          const canClick = stepGate.allowed && (step.status === 'rejected' || nodeAuth.canApprove);
+                          return (
+                            <div className="pt-1 border-t border-slate-200/60 flex justify-end">
+                              <button
+                                type="button"
+                                disabled={!canClick}
+                                onClick={() => {
+                                  if (canClick) {
+                                    handleOpenStepApproval(idx);
+                                  }
+                                }}
+                                title={canClick ? undefined : (nodeAuth.reason || stepGate.reason)}
+                                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed text-white rounded font-bold text-[11px] transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
+                              >
+                                <FileSignature className="w-3 h-3" />
+                                <span>
+                                  {!stepGate.allowed
+                                    ? stepGate.shortLabel
+                                    : !nodeAuth.canApprove && step.status === 'pending'
+                                      ? nodeAuth.badgeLabel
+                                      : step.status === 'rejected'
+                                        ? '重新审核'
+                                        : '审核此节点'}
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })}

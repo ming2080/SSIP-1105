@@ -29,14 +29,20 @@ import {
   canApprovePermitStep
 } from '@/src/data/confinedSpacePermitData';
 import { getStoredWorkfaces } from '@/src/data/workfaceData';
+import {
+  evaluateUserStepApprovalAuth,
+  buildSignerAuditMeta
+} from '@/src/data/userPersonnelLink';
+import { SessionUserDetail } from '@/src/lib/eventBus';
 
 export type StepApprovalDecisionMode = 'approve' | 'reject';
+export type SignerAuditMeta = ReturnType<typeof buildSignerAuditMeta>;
 
 interface StepApprovalModalProps {
   isOpen: boolean;
   permit: ConfinedSpacePermit;
   stepIndex: number;
-  currentUser?: { username: string; role: string; name: string };
+  currentUser?: Partial<SessionUserDetail> | null;
   initialMode?: StepApprovalDecisionMode;
   onClose: () => void;
   onSubmitApproval: (
@@ -45,7 +51,8 @@ interface StepApprovalModalProps {
     comment: string,
     checkedItems: string[],
     rejectReason?: string,
-    signerName?: string
+    signerName?: string,
+    signerMeta?: SignerAuditMeta
   ) => void;
   onExtendedAction?: (updatedPermit: ConfinedSpacePermit) => void;
 }
@@ -103,6 +110,18 @@ export function StepApprovalModal({
     return canApprovePermitStep(permit, stepIndex);
   }, [permit, stepIndex]);
 
+  // 实时校验当前登录账号 <-> 关联人员档案 -> 当前审批节点的实名签批权限与同人回避规则
+  const authResult = useMemo(() => {
+    return evaluateUserStepApprovalAuth(permit, stepIndex, currentUser || activeUser);
+  }, [permit, stepIndex, currentUser, activeUser]);
+
+  const signerMeta = useMemo(
+    () => buildSignerAuditMeta(authResult.identity),
+    [authResult.identity]
+  );
+
+  const isIdentityBlocked = !authResult.canReject && authResult.status !== 'gas_blocked';
+
   const permitSpaces = useMemo(() => {
     const workfaces = getStoredWorkfaces();
     const rawNames = (permit.confinedSpaceName || '')
@@ -156,9 +175,14 @@ export function StepApprovalModal({
     e.preventDefault();
     setFormError(null);
 
+    if (isIdentityBlocked) {
+      setFormError(authResult.reason || '当前账号无权签批此节点，请核实人员实名关联与节点授权配置。');
+      return;
+    }
+
     if (decisionMode === 'approve') {
-      if (!stepGate.allowed) {
-        setFormError(stepGate.reason || '遵循“先检测后审批”顺序：未检测或检测未达标时不可审批通过。');
+      if (!stepGate.allowed || !authResult.canApprove) {
+        setFormError(authResult.reason || stepGate.reason || '遵循“先检测后审批”顺序：未检测或检测未达标时不可审批通过。');
         return;
       }
       const defaultChecked = roleConfig ? [...roleConfig.checklist] : [];
@@ -169,7 +193,8 @@ export function StepApprovalModal({
         finalComment,
         defaultChecked,
         undefined,
-        activeUser.name
+        signerMeta.approverName,
+        signerMeta
       );
       onClose();
       return;
@@ -186,7 +211,8 @@ export function StepApprovalModal({
         rejectReason.trim(),
         [],
         rejectReason.trim(),
-        activeUser.name
+        signerMeta.approverName,
+        signerMeta
       );
       onClose();
     }
@@ -441,7 +467,14 @@ export function StepApprovalModal({
             </div>
           )}
 
-          {!stepGate.allowed && (
+          {isIdentityBlocked && (
+            <div className="bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 text-rose-800 flex items-center gap-2 text-xs font-semibold">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>{authResult.reason}</span>
+            </div>
+          )}
+
+          {!isIdentityBlocked && !stepGate.allowed && (
             <div className="bg-red-50 border border-red-300 rounded-xl p-3 text-red-900 flex items-start gap-2 shadow-2xs">
               <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
               <div className="text-[11px] text-red-700 leading-relaxed font-semibold">
@@ -450,7 +483,7 @@ export function StepApprovalModal({
             </div>
           )}
 
-          {/* 二、审批操作区（突出重点：需填写审批结果与意见） */}
+          {/* 二、审批操作区 */}
           <div className="bg-white rounded-xl border-2 border-blue-400/90 ring-2 ring-blue-100/80 overflow-hidden shadow-md">
             <div className="px-4 py-2.5 bg-blue-50/90 border-b border-blue-200/80 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -466,7 +499,7 @@ export function StepApprovalModal({
                 <Lock className="w-3 h-3 text-slate-400" />
                 <span>审批人：</span>
                 <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <strong className="text-emerald-700">{activeUser.name}</strong>
+                <strong className="text-emerald-700">{authResult.identity.signerLabel}</strong>
               </span>
             </div>
 
@@ -575,22 +608,28 @@ export function StepApprovalModal({
             {decisionMode === 'approve' && (
               <button
                 type="submit"
-                disabled={!stepGate.allowed}
+                disabled={isIdentityBlocked || !stepGate.allowed || !authResult.canApprove}
                 className="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-lg shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
               >
                 <Check className="w-4 h-4" />
-                <span>{stepGate.allowed ? '确认同意' : stepGate.shortLabel}</span>
+                <span>
+                  {isIdentityBlocked
+                    ? authResult.badgeLabel
+                    : stepGate.allowed
+                      ? '确认同意'
+                      : stepGate.shortLabel}
+                </span>
               </button>
             )}
 
             {decisionMode === 'reject' && (
               <button
                 type="submit"
-                disabled={!rejectReason.trim()}
+                disabled={isIdentityBlocked || !rejectReason.trim()}
                 className="px-5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 disabled:cursor-not-allowed rounded-lg shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
               >
                 <RotateCcw className="w-4 h-4" />
-                <span>确认驳回修改</span>
+                <span>{isIdentityBlocked ? authResult.badgeLabel : '确认驳回修改'}</span>
               </button>
             )}
           </div>

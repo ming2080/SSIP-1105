@@ -23,35 +23,49 @@ import {
   Eye,
   EyeOff
 } from 'lucide-react';
-import { 
-  DhrPersonnelItem, 
-  DHR_EMPLOYMENT_TYPES, 
+import {
+  DhrPersonnelItem,
+  DHR_EMPLOYMENT_TYPES,
   DHR_POST_JOBS
 } from '@/src/data/dhrPersonnelData';
-import { 
-  getStoredDepartments, 
-  flattenDepartments, 
-  getDepartmentFullPath 
+import {
+  SystemUserRole,
+  ROLE_MENU_DEFAULTS
+} from '@/src/data/userManagementData';
+import {
+  getStoredDepartments,
+  flattenDepartments,
+  getDepartmentFullPath
 } from '@/src/data/departmentData';
+
+export interface CreatePersonnelAccountOptions {
+  role: SystemUserRole;
+}
 
 interface PersonnelDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   person: DhrPersonnelItem | null;
   mode: 'view' | 'create' | 'edit';
-  onSave?: (personData: Partial<DhrPersonnelItem>, createAccount?: boolean) => void;
+  onSave?: (
+    personData: Partial<DhrPersonnelItem>,
+    createAccount?: boolean,
+    accountOptions?: CreatePersonnelAccountOptions
+  ) => void;
+  onOpenUserManagement?: (empId?: string) => void;
 }
 
-export function PersonnelDetailModal({ isOpen, onClose, person, mode, onSave }: PersonnelDetailModalProps) {
+export function PersonnelDetailModal({
+  isOpen,
+  onClose,
+  person,
+  mode,
+  onSave,
+  onOpenUserManagement
+}: PersonnelDetailModalProps) {
   const [showIdCard, setShowIdCard] = useState(false);
   const [createAccount, setCreateAccount] = useState(false);
-
-  // 弹窗打开时，若是新建模式，确保默认为不勾选状态
-  useEffect(() => {
-    if (isOpen && mode === 'create') {
-      setCreateAccount(false);
-    }
-  }, [isOpen, mode]);
+  const [accountRole, setAccountRole] = useState<SystemUserRole>('车间主任/班组长');
 
   // 动态读取最新的部门与班组架构
   const deptTree = getStoredDepartments();
@@ -68,12 +82,58 @@ export function PersonnelDetailModal({ isOpen, onClose, person, mode, onSave }: 
     deptname: person?.deptname || '东南船厂//制造部//船体电焊一组',
     ygtype: person?.ygtype || '17',
     gw: person?.gw || '35',
+    potype: person?.potype || '1',
     entryDate: person?.entryDate || '2026-09-01',
     presenceStatus: person?.presenceStatus || 1,
     tagCode: person?.tagCode || '',
     tagStatus: person?.tagStatus || 'unbound',
     projectName: person?.projectName || '25000 DWT 多用途重吊船'
   });
+
+  // 弹窗打开或目标人员切换时，同步表单数据
+  useEffect(() => {
+    if (!isOpen) return;
+    setShowIdCard(false);
+    if (mode === 'create') {
+      setCreateAccount(false);
+      setAccountRole('车间主任/班组长');
+      setFormData({
+        name: '',
+        empcode: `DN-${Math.floor(8000 + Math.random() * 999)}`,
+        sex: '1',
+        cellphone: '',
+        IDCard: '',
+        DEPT_CODE: 'DEPT-0101',
+        deptname: '东南船厂//制造部//船体电焊一组',
+        ygtype: '17',
+        gw: '35',
+        potype: '1',
+        entryDate: new Date().toISOString().slice(0, 10),
+        presenceStatus: 1,
+        tagCode: '',
+        tagStatus: 'unbound',
+        projectName: '25000 DWT 多用途重吊船'
+      });
+    } else if (person) {
+      setFormData({
+        name: person.name,
+        empcode: person.empcode,
+        sex: person.sex,
+        cellphone: person.cellphone,
+        IDCard: person.IDCard,
+        DEPT_CODE: person.DEPT_CODE,
+        deptname: person.deptname,
+        ygtype: person.ygtype,
+        gw: person.gw,
+        potype: person.potype || '1',
+        entryDate: person.entryDate,
+        presenceStatus: person.presenceStatus,
+        tagCode: person.tagCode || '',
+        tagStatus: person.tagStatus,
+        projectName: person.projectName || '25000 DWT 多用途重吊船'
+      });
+    }
+  }, [isOpen, mode, person]);
 
   if (!isOpen) return null;
 
@@ -85,15 +145,19 @@ export function PersonnelDetailModal({ isOpen, onClose, person, mode, onSave }: 
     }
     const ygtypeName = DHR_EMPLOYMENT_TYPES[formData.ygtype || '17'] || '东南员工';
     const gwName = DHR_POST_JOBS[formData.gw || '35'] || '船舶电焊工';
-    
+
     if (onSave) {
-      onSave({
-        ...formData,
-        ygtypeName,
-        gwName,
-        potype: '1',
-        deleted: 0
-      }, createAccount);
+      onSave(
+        {
+          ...formData,
+          ygtypeName,
+          gwName,
+          potype: formData.potype || '1',
+          deleted: 0
+        },
+        createAccount,
+        createAccount ? { role: accountRole } : undefined
+      );
     }
     onClose();
   };
@@ -193,20 +257,36 @@ export function PersonnelDetailModal({ isOpen, onClose, person, mode, onSave }: 
                   </div>
                 </div>
 
-                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1">
-                  <span className="text-slate-400 text-[11px] block">系统用户账号状态 (1:0..1)</span>
-                  <div className="flex items-center gap-2">
-                    {person.hasUserAccount ? (
-                      <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded border border-emerald-200 font-medium">
-                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                        <span>已激活系统账号 ({person.systemUsername})</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
-                        <span>未激活账号 (仅作为人员库档案)</span>
-                      </span>
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400 text-[11px]">关联系统账号</span>
+                    {onOpenUserManagement && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenUserManagement(person.hasUserAccount ? undefined : person.empID);
+                        }}
+                        className="text-[10px] text-blue-600 hover:text-blue-800 font-semibold cursor-pointer"
+                      >
+                        {person.hasUserAccount ? '前往用户管理 →' : '开通账号 →'}
+                      </button>
                     )}
                   </div>
+                  {person.hasUserAccount ? (
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-medium ${
+                      person.systemUserStatus === '1'
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    }`}>
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>{person.systemUsername} · {person.systemUserRole || '系统用户'}</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                      <span>未开通系统账号</span>
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -324,29 +404,49 @@ export function PersonnelDetailModal({ isOpen, onClose, person, mode, onSave }: 
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <label className="block font-semibold text-slate-700">岗位工种</label>
-                <select 
-                  value={formData.gw || '35'} 
-                  onChange={e => setFormData({ ...formData, gw: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:border-blue-500 bg-white"
-                >
-                  <option value="35">船舶电焊工</option>
-                  <option value="84">船舶装配工</option>
-                  <option value="34">船舶电工</option>
-                  <option value="101">安全员</option>
-                  <option value="98">项目管理</option>
-                  <option value="37">吊车工</option>
-                  <option value="75">喷涂工</option>
-                  <option value="31">搭架工</option>
-                </select>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="block font-semibold text-slate-700">岗位工种</label>
+                  <select
+                    value={formData.gw || '35'}
+                    onChange={e => setFormData({ ...formData, gw: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:border-blue-500 bg-white"
+                  >
+                    <option value="35">船舶电焊工</option>
+                    <option value="84">船舶装配工</option>
+                    <option value="34">船舶电工</option>
+                    <option value="101">安全员</option>
+                    <option value="134">安全管理</option>
+                    <option value="98">项目管理</option>
+                    <option value="97">生产管理</option>
+                    <option value="93">建造管理</option>
+                    <option value="37">吊车工</option>
+                    <option value="75">喷涂工</option>
+                    <option value="77">油漆工</option>
+                    <option value="31">搭架工</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block font-semibold text-slate-700">在职状态</label>
+                  <select
+                    value={formData.potype || '1'}
+                    onChange={e => setFormData({ ...formData, potype: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:border-blue-500 bg-white"
+                  >
+                    <option value="1">在职</option>
+                    <option value="26">外包员工</option>
+                    <option value="15">离职</option>
+                    <option value="27">外包离司</option>
+                  </select>
+                </div>
               </div>
 
-              {/* 场景1联动：初次创建在人员库录入时勾选开通账号权限 */}
+              {/* 新建人员时可选同步开通系统账号 */}
               {mode === 'create' && (
-                <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3 space-y-1.5">
+                <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3 space-y-2">
                   <label className="flex items-center gap-2 cursor-pointer select-none">
-                    <input 
+                    <input
                       type="checkbox"
                       checked={createAccount}
                       onChange={e => setCreateAccount(e.target.checked)}
@@ -354,12 +454,32 @@ export function PersonnelDetailModal({ isOpen, onClose, person, mode, onSave }: 
                     />
                     <span className="font-bold text-blue-900 text-xs flex items-center gap-1">
                       <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
-                      <span>同时激活系统用户账号</span>
+                      <span>同时开通系统用户账号</span>
                     </span>
                   </label>
-                  <p className="text-[11px] text-blue-700 pl-6 leading-relaxed">
-                    默认不开通系统账号，只做为纯现场施工作业人员，账号默认为手机号，权限继承所属部门
-                  </p>
+
+                  {createAccount ? (
+                    <div className="pl-6 space-y-1">
+                      <select
+                        value={accountRole}
+                        onChange={e => setAccountRole(e.target.value as SystemUserRole)}
+                        className="w-full px-2.5 py-1.5 border border-blue-200 rounded-lg bg-white text-xs"
+                      >
+                        {(Object.keys(ROLE_MENU_DEFAULTS) as SystemUserRole[])
+                          .filter(r => r !== '展厅展示员')
+                          .map(r => (
+                            <option key={r} value={r}>{r}</option>
+                          ))}
+                      </select>
+                      <p className="text-[10px] text-blue-700">
+                        默认密码 123456；如需作业票审批权限可在「用户管理」单独配置
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-blue-700 pl-6">
+                      默认不开通系统账号，仅作为现场作业人员档案
+                    </p>
+                  )}
                 </div>
               )}
             </form>

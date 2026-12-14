@@ -18,11 +18,11 @@ import {
   Search,
   UserCheck,
   Layers,
-  Ban,
   Check,
   RotateCcw,
   Eye,
-  X
+  X,
+  Lock
 } from 'lucide-react';
 import {
   ConfinedSpacePermit,
@@ -35,13 +35,26 @@ import {
   getPermitApprovalHistory,
   formatLocalDateTime
 } from '@/src/data/confinedSpacePermitData';
+import {
+  getReconciledSystemUsers,
+  getStoredPersonnelList,
+  resolveSessionIdentity,
+  evaluateUserStepApprovalAuth,
+  resolveCcRecipientsForStep,
+  switchActiveSessionUser,
+  isSystemUserEnabled,
+  isPersonnelActive
+} from '@/src/data/userPersonnelLink';
+import { SystemUser, PERMIT_APPROVAL_ROLE_OPTIONS } from '@/src/data/userManagementData';
+import { DhrPersonnelItem } from '@/src/data/dhrPersonnelData';
+import { APP_EVENTS, SessionUserDetail, onAppEvents } from '@/src/lib/eventBus';
 import { WorkfaceRecord } from '@/src/data/workfaceData';
 import { ViewType } from '@/src/types';
 import { ConfinedSpacePermitDetailModal } from './ConfinedSpacePermitDetailModal';
-import { StepApprovalModal } from './StepApprovalModal';
+import { StepApprovalModal, SignerAuditMeta } from './StepApprovalModal';
 
 interface JobApprovalViewProps {
-  currentUser?: { username: string; role: string; name: string };
+  currentUser?: Partial<SessionUserDetail> | null;
   onNavigate?: (view: ViewType) => void;
 }
 
@@ -70,9 +83,27 @@ function getPermitApprovalStage(p: ConfinedSpacePermit): ApprovalStage | null {
 export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProps) {
   const [permits, setPermits] = useState<ConfinedSpacePermit[]>(() => getStoredConfinedPermits());
   const [confinedWorkfaces, setConfinedWorkfaces] = useState<WorkfaceRecord[]>(() => getAvailableConfinedWorkfaces());
+  const [systemUsers, setSystemUsers] = useState<SystemUser[]>(() => getReconciledSystemUsers());
+  const [personnelList, setPersonnelList] = useState<DhrPersonnelItem[]>(() => getStoredPersonnelList());
   const [activeFilterTab, setActiveFilterTab] = useState<ApprovalFilterTab>('all');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [levelFilter, setLevelFilter] = useState<string>('all');
+
+  const currentIdentity = useMemo(
+    () => resolveSessionIdentity(currentUser, systemUsers, personnelList),
+    [currentUser, systemUsers, personnelList]
+  );
+
+  // 可用于快速切换审批视角的实名在职启用账号
+  const switchableApproverUsers = useMemo(() => {
+    const pMap = new Map<string, DhrPersonnelItem>(personnelList.map(p => [p.empID, p]));
+    return systemUsers.filter(u => {
+      if (!isSystemUserEnabled(u)) return false;
+      if (u.accountType === 'public_terminal') return false;
+      const p = u.empId ? pMap.get(u.empId) : undefined;
+      return Boolean(p && isPersonnelActive(p));
+    });
+  }, [systemUsers, personnelList]);
 
   // 详情/会签弹窗状态
   const [selectedPermitForDetail, setSelectedPermitForDetail] = useState<ConfinedSpacePermit | null>(null);
@@ -162,13 +193,19 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
     const handleSync = () => {
       setPermits(getStoredConfinedPermits());
       setConfinedWorkfaces(getAvailableConfinedWorkfaces());
+      setSystemUsers(getReconciledSystemUsers());
+      setPersonnelList(getStoredPersonnelList());
     };
-    window.addEventListener('shipyard_confined_permit_changed', handleSync);
-    window.addEventListener('shipyard_workfaces_changed', handleSync);
-    return () => {
-      window.removeEventListener('shipyard_confined_permit_changed', handleSync);
-      window.removeEventListener('shipyard_workfaces_changed', handleSync);
-    };
+    return onAppEvents(
+      [
+        APP_EVENTS.CONFINED_PERMIT_CHANGED,
+        APP_EVENTS.WORKFACES_CHANGED,
+        APP_EVENTS.SYSTEM_USERS_UPDATED,
+        APP_EVENTS.PERSONNEL_UPDATED,
+        APP_EVENTS.DEPARTMENTS_UPDATED
+      ],
+      handleSync
+    );
   }, []);
 
   useEffect(() => {
@@ -217,30 +254,41 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
     }
   };
 
-  // 一键直达节点签批提交
+  // 一键直达节点签批提交（强制落盘实名用户 + 关联人员档案审计信息，二级终审自动抄送实名安全员）
   const handleQuickStepApprovalSubmit = (
     stepIndex: number,
     decision: 'approved' | 'rejected',
     comment: string,
     checkedItems: string[],
     rejectReason?: string,
-    signerName?: string
+    signerName?: string,
+    signerMeta?: SignerAuditMeta
   ) => {
     if (!quickSignTarget) return;
     const targetPermit = quickSignTarget.permit;
-    if (decision === 'approved' && !canApprovePermitStep(targetPermit, stepIndex).allowed) {
+    const auth = evaluateUserStepApprovalAuth(targetPermit, stepIndex, currentUser, systemUsers, personnelList);
+    if (decision === 'approved' && !auth.canApprove) {
+      return;
+    }
+    if (decision === 'rejected' && !auth.canReject) {
       return;
     }
 
     const nowTimeStr = formatLocalDateTime(new Date());
     const targetStep = targetPermit.approvalSteps[stepIndex];
-    const resolvedOperator = signerName?.trim() || targetStep?.approverName || '岗位授权人';
+    const resolvedOperator = signerMeta?.approverName || signerName?.trim() || currentIdentity.signerLabel || '岗位授权人';
 
     let updatedSteps = targetPermit.approvalSteps.map((s, idx) => {
       if (idx === stepIndex) {
         return {
           ...s,
           approverName: resolvedOperator,
+          approverUserId: signerMeta?.approverUserId ?? currentIdentity.user?.userId,
+          approverUsername: signerMeta?.approverUsername ?? currentIdentity.username,
+          approverEmpId: signerMeta?.approverEmpId ?? currentIdentity.empId,
+          approverEmpCode: signerMeta?.approverEmpCode ?? currentIdentity.empCode,
+          approverDeptName: signerMeta?.approverDeptName ?? currentIdentity.deptName,
+          approverPostName: signerMeta?.approverPostName ?? currentIdentity.postName,
           status: decision,
           comment: comment || s.comment,
           checkedItems,
@@ -261,6 +309,11 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
         action: decision,
         roleName: targetStep?.roleName || `第${stepIndex + 1}级审批`,
         operatorName: resolvedOperator,
+        operatorUserId: signerMeta?.approverUserId ?? currentIdentity.user?.userId,
+        operatorUsername: signerMeta?.approverUsername ?? currentIdentity.username,
+        operatorEmpId: signerMeta?.approverEmpId ?? currentIdentity.empId,
+        operatorEmpCode: signerMeta?.approverEmpCode ?? currentIdentity.empCode,
+        operatorDeptName: signerMeta?.approverDeptName ?? currentIdentity.deptName,
         time: nowTimeStr,
         comment: comment || targetStep?.comment,
         rejectReason: decision === 'rejected' ? rejectReason : undefined
@@ -281,17 +334,21 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
         isBoardHung = true;
         lastRoutineCheckTime = nowTimeStr;
         countdownEndTime = formatLocalDateTime(new Date(Date.now() + 24 * 3600 * 1000));
-        updatedSteps = updatedSteps.map(s =>
-          s.stepType === 'cc'
-            ? {
-                ...s,
-                status: 'approved' as const,
-                approverName: s.approverName || s.roleName,
-                comment: s.comment || `审批已通过，系统已自动抄送${s.roleName}知会。`,
-                time: s.time || nowTimeStr
-              }
-            : s
-        );
+        updatedSteps = updatedSteps.map(s => {
+          if (s.stepType !== 'cc') return s;
+          const recipients = resolveCcRecipientsForStep(targetPermit, s);
+          const recipientSummary = recipients.length > 0
+            ? recipients.map(r => `${r.empName}(${r.empCode})`).join('、')
+            : s.roleName;
+          return {
+            ...s,
+            status: 'approved' as const,
+            approverName: recipientSummary,
+            ccRecipients: recipients,
+            comment: s.comment || `审批已通过，系统已自动抄送实名岗位人员：${recipientSummary}。`,
+            time: s.time || nowTimeStr
+          };
+        });
         updatedSteps
           .filter(s => s.stepType === 'cc')
           .forEach((ccStep, ccIdx) => {
@@ -325,7 +382,20 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
     setQuickSignTarget(null);
   };
 
-  // 统计口径（严格按“先检测后审批”顺序：待审批、审批中、已通过、已驳回）
+  // 为每张作业票预计算当前登录用户的实时鉴权结果
+  const permitAuthMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof evaluateUserStepApprovalAuth>>();
+    permits.forEach(p => {
+      if (p.status !== 'pending_approval') return;
+      const firstPendingIdx = p.approvalSteps.findIndex(s => s.stepType !== 'cc' && s.status === 'pending');
+      if (firstPendingIdx >= 0) {
+        map.set(p.id, evaluateUserStepApprovalAuth(p, firstPendingIdx, currentUser, systemUsers, personnelList));
+      }
+    });
+    return map;
+  }, [permits, currentUser, systemUsers, personnelList]);
+
+  // 统计口径（严格按“先检测后审批”顺序：全部、待审批、审批中、已通过、已驳回）
   const stats = useMemo(() => {
     let pendingCount = 0;
     let inProgressCount = 0;
@@ -349,7 +419,7 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
     };
   }, [permits]);
 
-  // 过滤列表（未完成气体检测或检测异常的作业票先留在「气体检测管理」，达标后自动进入审批队列）
+  // 过滤列表
   const filteredPermits = useMemo(() => {
     return permits.filter(p => {
       const stage = getPermitApprovalStage(p);
@@ -379,7 +449,7 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
       {/* 主工作区：筛选栏 + 审批流程队列 */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          {/* 页签筛选：全部置最前，依次为 待审批、审批中、已通过、已驳回 */}
+          {/* 页签筛选：全部、待审批、审批中、已通过、已驳回 */}
           <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-lg text-xs">
             <button
               type="button"
@@ -494,9 +564,33 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
               </button>
             )}
 
-            <div className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-lg hidden lg:flex items-center gap-1.5">
-              <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
-              <span>当前签批人：<strong className="text-slate-800">{currentUser?.name || '张工 (系统管理员)'}</strong></span>
+            <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg flex items-center gap-1.5">
+              <UserCheck className={`w-3.5 h-3.5 shrink-0 ${currentIdentity.isLinked ? 'text-emerald-600' : 'text-amber-500'}`} />
+              <span className="whitespace-nowrap">当前签批人：</span>
+              <select
+                value={currentIdentity.username}
+                onChange={e => {
+                  const chosen = switchableApproverUsers.find(u => u.userName === e.target.value);
+                  if (chosen) switchActiveSessionUser(chosen);
+                }}
+                className="font-semibold text-slate-900 bg-transparent focus:outline-hidden cursor-pointer max-w-[210px]"
+                title="可切换实名账号体验对应独立审批权限"
+              >
+                {switchableApproverUsers.map(u => {
+                  const perms = (u.permitApprovalRoles || [])
+                    .slice(0, 1)
+                    .map(r => PERMIT_APPROVAL_ROLE_OPTIONS.find(o => o.id === r)?.shortLabel || r)
+                    .join('');
+                  const suffix = (u.permitApprovalRoles?.length || 0) >= 4
+                    ? '全节点'
+                    : perms || '无审批权';
+                  return (
+                    <option key={u.userName} value={u.userName}>
+                      {u.nickName} ({suffix})
+                    </option>
+                  );
+                })}
+              </select>
             </div>
           </div>
         </div>
@@ -544,13 +638,16 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
                       : { allowed: true, status: gasGate.status, shortLabel: gasGate.shortLabel };
 
                   const approvalStage = getPermitApprovalStage(p);
+                  const stepAuth = permitAuthMap.get(p.id);
+                  const directApprovers = stepAuth?.pool.authorized.filter(c => !c.isAdminFallback) || [];
+                  const displayApprovers = directApprovers.length > 0 ? directApprovers : (stepAuth?.pool.authorized || []);
                   const spaces = getPermitSpaces(p);
                   const primarySpace = spaces[0];
                   const extraSpaceCount = spaces.length - 1;
                   const isSpacePopoverOpen = activeSpacePopover?.permitId === p.id;
 
                   return (
-                      <tr key={p.id} className="hover:bg-blue-50/20 transition-colors">
+                      <tr key={p.id} className={`transition-colors ${stepAuth?.canApprove ? 'bg-indigo-50/20 hover:bg-indigo-50/40' : 'hover:bg-blue-50/20'}`}>
 
                         {/* 审批单号 */}
                         <td className="py-3 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
@@ -631,12 +728,12 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
                           <span className="text-slate-700">{p.department}</span>
                         </td>
 
-                        {/* 会签进度 / 当前节点 */}
-                        <td className="py-3 px-3 min-w-[170px]">
+                        {/* 会签进度 / 当前节点与实名授权审批人 */}
+                        <td className="py-3 px-3 min-w-[195px]">
                           <div className="space-y-1">
                             <div className="flex items-center justify-between gap-2 text-[11px]">
                               <span
-                                className={`font-semibold truncate max-w-[130px] ${
+                                className={`font-semibold truncate max-w-[140px] ${
                                   p.status === 'rejected'
                                     ? 'text-red-700'
                                     : currentPendingStep
@@ -673,9 +770,15 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
                                 style={{ width: `${progressPct}%` }}
                               />
                             </div>
+                            {currentPendingStep && displayApprovers.length > 0 && (
+                              <div className="text-[10px] text-slate-500 truncate max-w-[200px]" title={`节点授权人员：${displayApprovers.map(c => `${c.empName}(${c.empCode})`).join('、')}`}>
+                                授权：{displayApprovers.slice(0, 2).map(c => c.empName).join('、')}
+                                {displayApprovers.length > 2 ? ` 等${displayApprovers.length}人` : ''}
+                              </div>
+                            )}
                             {ccStep && (
                               <div className="text-[10px] text-cyan-700 font-medium truncate">
-                                {ccStep.status === 'approved' ? '已抄送' : '抄送'}：{ccStep.roleName}
+                                {ccStep.status === 'approved' ? '已抄送' : '抄送'}：{ccStep.approverName || ccStep.roleName}
                               </div>
                             )}
                             {!stepGate.allowed && (
@@ -721,19 +824,33 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
                           )}
                         </td>
 
-                        {/* 操作 */}
+                        {/* 操作（按用户-人员关联及节点审批权限精准控制） */}
                         <td className="py-3 px-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5 justify-end flex-nowrap whitespace-nowrap">
                             {p.status === 'pending_approval' && currentPendingStep && stepGate.allowed && (
-                              <button
-                                type="button"
-                                onClick={() => setQuickSignTarget({ permit: p, stepIndex: firstPendingIdx })}
-                                title={`打开【${currentPendingStep.roleName}】节点签批`}
-                                className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded font-bold text-xs shadow-2xs transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-                              >
-                                <FileSignature className="w-3.5 h-3.5" />
-                                <span>审批</span>
-                              </button>
+                              stepAuth?.canApprove ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setQuickSignTarget({ permit: p, stepIndex: firstPendingIdx })}
+                                  title={`打开【${currentPendingStep.roleName}】节点签批（${stepAuth.badgeLabel}）`}
+                                  className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded font-bold text-xs shadow-2xs transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                                >
+                                  <FileSignature className="w-3.5 h-3.5" />
+                                  <span>审批</span>
+                                </button>
+                              ) : (
+                                <span
+                                  title={stepAuth?.reason || '当前账号无权审批此节点'}
+                                  className={`px-2 py-1 rounded font-semibold text-[11px] border inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-not-allowed ${
+                                    stepAuth?.status === 'self_conflict' || stepAuth?.status === 'unlinked'
+                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                      : 'bg-slate-100 text-slate-500 border-slate-200'
+                                  }`}
+                                >
+                                  <Lock className="w-3 h-3 shrink-0" />
+                                  <span className="max-w-[110px] truncate">{stepAuth?.badgeLabel || '无权审批'}</span>
+                                </span>
+                              )
                             )}
 
                             <button

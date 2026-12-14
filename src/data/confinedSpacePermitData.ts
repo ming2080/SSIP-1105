@@ -96,7 +96,21 @@ export interface ApprovalStepItem {
   roleName: string;             // 审批/抄送角色
   stepType?: 'approval' | 'cc'; // 节点类型: approval(审批节点，默认) | cc(抄送节点，不阻塞审批，通过后自动抄送)
   approverName: string;         // 实际签署人（待审未指定时为空，签批后落人回填）
+  approverUserId?: number | string;  // 实际签署系统用户ID
+  approverUsername?: string;         // 实际签署系统账号名
+  approverEmpId?: string;            // 实际签署人员档案 empID
+  approverEmpCode?: string;          // 实际签署人员工号
+  approverDeptName?: string;         // 实际签署人员所属部门
+  approverPostName?: string;         // 实际签署人员岗位/工种
   approverScope?: string;       // 受理部门/岗位范围说明（待审未定人时展示）
+  ccRecipients?: Array<{
+    userId: number | string;
+    userName: string;
+    empId: string;
+    empCode: string;
+    empName: string;
+    deptName: string;
+  }>;
   status: 'pending' | 'approved' | 'rejected' | 'skipped';
   comment?: string;             // 审批意见 / 抄送说明
   time?: string;                // 审批/抄送时间
@@ -135,6 +149,11 @@ export interface ApprovalHistoryItem {
   action: ApprovalHistoryAction;
   roleName: string;            // 环节/岗位名称
   operatorName: string;        // 提交人 / 审批人 / 驳回人
+  operatorUserId?: number | string;
+  operatorUsername?: string;
+  operatorEmpId?: string;
+  operatorEmpCode?: string;
+  operatorDeptName?: string;
   time: string;                // 操作/审批时间
   comment?: string;            // 审批意见 / 整改修改说明 / 抄送说明
   rejectReason?: string;       // 驳回/拒绝/退回/作废原因
@@ -299,6 +318,11 @@ export interface ConfinedSpacePermit {
   // 申请基本信息 (审批表原件)
   applicant: string;              // 申请人
   applicantPhone: string;         // 申请人电话
+  applicantUserId?: number | string; // 发起人系统用户ID
+  applicantUsername?: string;     // 发起人登录账号
+  applicantEmpId?: string;        // 申请人人员档案 empID (用于同人回避与实名溯源)
+  applicantEmpCode?: string;      // 申请人工号
+  applicantDeptId?: string;       // 申请部门/班组 ID (用于部门负责人精准路由)
   department: string;             // 申请部门 / 施工班组
   applyDate: string;              // 申请时间 (年月日)
   
@@ -307,6 +331,7 @@ export interface ConfinedSpacePermit {
   
   guardian: string;               // 监护人 (一级必须达到"一舱一人专职监护")
   guardianPhone: string;          // 监护人联系方式
+  guardianEmpId?: string;         // 监护人人员档案 empID
   
   workStartTime: string;          // 作业开始时间 (月日时分始)
   workEndTime: string;            // 作业结束时间 (月日时分止，有效时间为24小时)
@@ -320,6 +345,7 @@ export interface ConfinedSpacePermit {
   
   // 作业人员及人数
   workers: string[];              // 入舱作业人员名单
+  workerEmpIds?: string[];        // 入舱作业人员 empID 列表（用于同人回避与实名核验）
   workerCount: number;            // 申请作业人数 (危险有限空间入舱原则上不得多于9人)
   capacityLimit: number;          // 舱室核定定员上限
   

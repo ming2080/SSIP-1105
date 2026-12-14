@@ -67,6 +67,28 @@ import {
   getAllDescendantIds,
   flattenDepartments
 } from '@/src/data/departmentData';
+import {
+  getStoredPersonnelList,
+  resolveSessionIdentity,
+  resolveStepApproverPool,
+  formatPersonnelShortDept,
+  isPersonnelActive
+} from '@/src/data/userPersonnelLink';
+import { SessionUserDetail } from '@/src/lib/eventBus';
+
+interface UnifiedPickerPerson {
+  id: string;
+  empId?: string;
+  empCode?: string;
+  name: string;
+  role: string;
+  department: string;
+  deptId?: string;
+  phone: string;
+  avatarBg: string;
+  avatarText: string;
+  systemUsername?: string;
+}
 
 interface ConfinedSpacePermitModalProps {
   isOpen: boolean;
@@ -75,6 +97,7 @@ interface ConfinedSpacePermitModalProps {
   preselectedWorkfaceId?: string; // 如果从某个有限空间作业面直接点击发起，可自动带入
   editingPermit?: ConfinedSpacePermit | null; // 如果从草稿/已驳回/已撤回作业票点击编辑，回填数据
   copyFromPermit?: ConfinedSpacePermit | null; // 复制新建来源单据
+  currentUser?: Partial<SessionUserDetail> | null;
 }
 
 export function ConfinedSpacePermitModal({
@@ -83,8 +106,47 @@ export function ConfinedSpacePermitModal({
   onSubmit,
   preselectedWorkfaceId,
   editingPermit,
-  copyFromPermit
+  copyFromPermit,
+  currentUser
 }: ConfinedSpacePermitModalProps) {
+  const currentIdentity = useMemo(() => resolveSessionIdentity(currentUser), [currentUser, isOpen]);
+
+  // 合并人员管理主库与实时定位人员池（优先人员管理真实档案，确保 empID 与部门准确）
+  const unifiedPersonnelPool = useMemo<UnifiedPickerPerson[]>(() => {
+    const dhrList = getStoredPersonnelList().filter(p => isPersonnelActive(p));
+    const map = new Map<string, UnifiedPickerPerson>();
+    dhrList.forEach(p => {
+      map.set(p.name, {
+        id: p.empID,
+        empId: p.empID,
+        empCode: p.empcode || p.empID,
+        name: p.name,
+        role: p.gwName || '作业人员',
+        department: formatPersonnelShortDept(p.deptname) || p.deptname,
+        deptId: p.DEPT_CODE,
+        phone: p.cellphone || '',
+        avatarBg: p.hasUserAccount ? 'bg-indigo-600' : 'bg-blue-600',
+        avatarText: p.name.slice(0, 1),
+        systemUsername: p.systemUsername
+      });
+    });
+    MOCK_PERSONNEL_LIST.forEach(p => {
+      if (!map.has(p.name)) {
+        map.set(p.name, {
+          id: p.id,
+          empId: p.id,
+          empCode: p.id,
+          name: p.name,
+          role: p.role,
+          department: p.department,
+          phone: p.phone.replace(/\*/g, '8'),
+          avatarBg: p.avatarBg,
+          avatarText: p.avatarText
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [isOpen]);
   const isEditMode = Boolean(editingPermit);
   const isCopyMode = Boolean(!editingPermit && copyFromPermit);
   const templatePermit = editingPermit || copyFromPermit || null;
@@ -291,16 +353,31 @@ export function ConfinedSpacePermitModal({
     return null;
   }, [templatePermit, liveProjects, availableConfinedSpaces, selectedProjectId, selectedWfId]);
 
-  // 表单状态 - 基础信息（编辑/复制模式回填源作业票数据）
-  const [applicant, setApplicant] = useState<string>(templatePermit?.applicant || '周晓峰');
-  const [applicantPhone, setApplicantPhone] = useState<string>(templatePermit?.applicantPhone || '13812345678');
-  const [department, setDepartment] = useState<string>(
-    templatePermit?.department || currentWorkface?.teamName || '船体二分厂合拢班'
+  // 表单状态 - 基础信息（新建时优先自动实名带入当前登录用户关联的人员档案）
+  const [applicant, setApplicant] = useState<string>(
+    templatePermit?.applicant || (currentIdentity.isLinked ? currentIdentity.displayName : '周晓峰')
   );
-  
+  const [applicantPhone, setApplicantPhone] = useState<string>(
+    templatePermit?.applicantPhone || (currentIdentity.isLinked ? (currentIdentity.phone || '13812345678') : '13812345678')
+  );
+  const [applicantEmpId, setApplicantEmpId] = useState<string | undefined>(
+    templatePermit?.applicantEmpId || (currentIdentity.isLinked ? currentIdentity.empId : undefined)
+  );
+  const [applicantEmpCode, setApplicantEmpCode] = useState<string | undefined>(
+    templatePermit?.applicantEmpCode || (currentIdentity.isLinked ? currentIdentity.empCode : undefined)
+  );
+  const [applicantDeptId, setApplicantDeptId] = useState<string | undefined>(
+    templatePermit?.applicantDeptId || (currentIdentity.isLinked ? currentIdentity.deptId : undefined)
+  );
+  const [department, setDepartment] = useState<string>(
+    templatePermit?.department ||
+      (currentIdentity.isLinked && currentIdentity.deptName ? currentIdentity.deptName : currentWorkface?.teamName || '船体二分厂合拢班')
+  );
+
   // 监护人 (默认空值，由用户手动从人员库选择)
   const [guardian, setGuardian] = useState<string>(templatePermit?.guardian || '');
   const [guardianPhone, setGuardianPhone] = useState<string>(templatePermit?.guardianPhone || '');
+  const [guardianEmpId, setGuardianEmpId] = useState<string | undefined>(templatePermit?.guardianEmpId);
 
   // 格式化本地日期时间为 datetime-local 标准值 (YYYY-MM-DDTHH:mm)
   const formatLocalDatetimeValue = (date: Date) => {
@@ -368,9 +445,10 @@ export function ConfinedSpacePermitModal({
   };
 
   // 判断人员所属部门/班组是否匹配选中的组织树节点（含子孙节点）
-  const doesDeptMatchPersonnel = (deptId: string, personDept: string): boolean => {
+  const doesDeptMatchPersonnel = (deptId: string, personDept: string, personDeptId?: string): boolean => {
     if (deptId === 'ALL') return true;
     const subIds = getAllDescendantIds(departments, deptId, true);
+    if (personDeptId && subIds.includes(personDeptId)) return true;
     const targetNodes = flatDepartments.filter(d => subIds.includes(d.deptid));
     if (targetNodes.some(n => personDept === n.deptname || personDept.includes(n.deptname) || n.deptname.includes(personDept))) {
       return true;
@@ -396,7 +474,7 @@ export function ConfinedSpacePermitModal({
       const hasChildren = Boolean(node.children && node.children.length > 0);
       const isExpanded = expandedDeptIds.includes(node.deptid);
       const isSelected = selectedDeptId === node.deptid;
-      const count = MOCK_PERSONNEL_LIST.filter(p => doesDeptMatchPersonnel(node.deptid, p.department)).length;
+      const count = unifiedPersonnelPool.filter(p => doesDeptMatchPersonnel(node.deptid, p.department, p.deptId)).length;
 
       return (
         <div key={node.deptid} className="select-none">
@@ -478,55 +556,61 @@ export function ConfinedSpacePermitModal({
     setWorkersText(selectedWorkerNames.join(', '));
   }, [selectedWorkerNames]);
 
-  // 当从人员库选择申请人时，自动补全手机号与所属部门
+  // 当从人员库选择申请人时，自动补全手机号、所属部门与实名人员 empID
   const handleApplicantSelect = (name: string) => {
     setApplicant(name);
-    const found = MOCK_PERSONNEL_LIST.find(p => p.name === name);
+    const found = unifiedPersonnelPool.find(p => p.name === name);
     if (found) {
       setApplicantPhone(found.phone.replace(/\*/g, '8'));
+      setApplicantEmpId(found.empId);
+      setApplicantEmpCode(found.empCode);
+      setApplicantDeptId(found.deptId);
       if (found.department) {
         setDepartment(found.department);
       }
     }
   };
 
-  // 当从人员库选择监护人时，自动补全手机号
+  // 当从人员库选择监护人时，自动补全手机号与 empID
   const handleGuardianSelect = (name: string) => {
     setGuardian(name);
-    const found = MOCK_PERSONNEL_LIST.find(p => p.name === name);
+    const found = unifiedPersonnelPool.find(p => p.name === name);
     if (found) {
       setGuardianPhone(found.phone.replace(/\*/g, '8'));
+      setGuardianEmpId(found.empId);
     }
   };
 
   // 过滤单选人员库列表 (部门树 + 关键词)
   const filteredSinglePersonnel = useMemo(() => {
-    const q = singlePickerSearch.trim();
-    return MOCK_PERSONNEL_LIST.filter(p => {
-      if (!doesDeptMatchPersonnel(singlePickerDeptId, p.department)) return false;
+    const q = singlePickerSearch.trim().toLowerCase();
+    return unifiedPersonnelPool.filter(p => {
+      if (!doesDeptMatchPersonnel(singlePickerDeptId, p.department, p.deptId)) return false;
       if (!q) return true;
       return (
-        p.name.includes(q) ||
-        p.role.includes(q) ||
-        p.department.includes(q) ||
-        p.phone.includes(q)
+        p.name.toLowerCase().includes(q) ||
+        p.role.toLowerCase().includes(q) ||
+        p.department.toLowerCase().includes(q) ||
+        p.phone.includes(q) ||
+        (p.empCode || '').toLowerCase().includes(q)
       );
     });
-  }, [singlePickerSearch, singlePickerDeptId, departments, flatDepartments]);
+  }, [unifiedPersonnelPool, singlePickerSearch, singlePickerDeptId, departments, flatDepartments]);
 
   // 过滤全厂人员列表 (部门树 + 关键词，用于入舱多选)
   const filteredPersonnel = useMemo(() => {
-    const q = personnelSearch.trim();
-    return MOCK_PERSONNEL_LIST.filter(p => {
-      if (!doesDeptMatchPersonnel(personnelPickerDeptId, p.department)) return false;
+    const q = personnelSearch.trim().toLowerCase();
+    return unifiedPersonnelPool.filter(p => {
+      if (!doesDeptMatchPersonnel(personnelPickerDeptId, p.department, p.deptId)) return false;
       if (!q) return true;
       return (
-        p.name.includes(q) ||
-        p.role.includes(q) ||
-        p.department.includes(q)
+        p.name.toLowerCase().includes(q) ||
+        p.role.toLowerCase().includes(q) ||
+        p.department.toLowerCase().includes(q) ||
+        (p.empCode || '').toLowerCase().includes(q)
       );
     });
-  }, [personnelSearch, personnelPickerDeptId, departments, flatDepartments]);
+  }, [unifiedPersonnelPool, personnelSearch, personnelPickerDeptId, departments, flatDepartments]);
 
   // 危险有害因素辨识
   const [hazards, setHazards] = useState<HazardIdentification>(() =>
@@ -682,6 +766,13 @@ export function ConfinedSpacePermitModal({
 
     // 审批节点设定：一级4级审批；二级1级审批后自动抄送第二审批人
     const approvalSteps = buildApprovalStepsForLevel(level);
+    const resolvedWorkerEmpIds = workersArray
+      .map(name => unifiedPersonnelPool.find(p => p.name === name)?.empId)
+      .filter((v): v is string => Boolean(v));
+    const resolvedApplicantPerson = unifiedPersonnelPool.find(p => p.name === applicant);
+    const finalApplicantEmpId = applicantEmpId || resolvedApplicantPerson?.empId;
+    const finalApplicantEmpCode = applicantEmpCode || resolvedApplicantPerson?.empCode;
+    const finalApplicantDeptId = applicantDeptId || resolvedApplicantPerson?.deptId;
 
     const singleSpaceId = currentWorkface.id || templatePermit?.confinedSpaceId || 'WF-UNKNOWN';
     const singleSpaceName = currentWorkface.name || templatePermit?.confinedSpaceName || '有限空间作业面';
@@ -788,20 +879,27 @@ export function ConfinedSpacePermitModal({
       dockingArea: currentWorkface.dockingArea || currentProject.dockingArea || templatePermit?.dockingArea || '东南造船厂',
       applicant,
       applicantPhone,
+      applicantUserId: currentIdentity.user?.userId,
+      applicantUsername: currentIdentity.username,
+      applicantEmpId: finalApplicantEmpId,
+      applicantEmpCode: finalApplicantEmpCode,
+      applicantDeptId: finalApplicantDeptId,
       department,
       applyDate: editingPermit?.applyDate || new Date().toISOString().slice(0, 10),
       level,
-      levelReason: level === 'level_1' 
-        ? '涉及动火/特涂/狭小舱室高风险作业，按规定属一级有限空间，需履行4级审批' 
+      levelReason: level === 'level_1'
+        ? '涉及动火/特涂/狭小舱室高风险作业，按规定属一级有限空间，需履行4级审批'
         : '常规舱室施工，按规定属二级有限空间，由作业部门负责人1级审批通过后自动抄送安全环保部区域安全员',
       guardian,
       guardianPhone,
+      guardianEmpId,
       workStartTime: workStartTime.replace('T', ' '),
       workEndTime: workEndTime.replace('T', ' '),
       hasSpecialOperations: Object.values(specialOps).some(Boolean),
       specialOperations: specialOps,
       workContent,
       workers: workersArray,
+      workerEmpIds: resolvedWorkerEmpIds,
       workerCount: workerCount > 0 ? workerCount : workersArray.length,
       capacityLimit: currentWorkface.capacityLimit || templatePermit?.capacityLimit || 9,
       hazardIdentification: hazards,
@@ -1362,8 +1460,13 @@ export function ConfinedSpacePermitModal({
           {/* 2. 审批表基础栏 (申请人、部门、监护人) */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
             <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                申请人 (人员库检索) <span className="text-red-500">*</span>
+              <label className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1">
+                <span>申请人 (人员库检索) <span className="text-red-500">*</span></span>
+                {applicantEmpCode && (
+                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    {applicantEmpCode}
+                  </span>
+                )}
               </label>
               <div className="flex gap-1.5">
                 <button
@@ -1668,7 +1771,7 @@ export function ConfinedSpacePermitModal({
               {selectedWorkerNames.length > 0 ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                   {selectedWorkerNames.map((name, idx) => {
-                    const person = MOCK_PERSONNEL_LIST.find(p => p.name === name);
+                    const person = unifiedPersonnelPool.find(p => p.name === name);
                     return (
                       <div
                         key={name}
@@ -1733,7 +1836,7 @@ export function ConfinedSpacePermitModal({
                           <h3 className="text-sm font-bold flex items-center gap-2">
                             <span>全厂作业人员选派名册库</span>
                             <span className="text-[10px] bg-blue-500/20 text-blue-200 border border-blue-400/40 px-2 py-0.5 rounded font-mono">
-                              共 {MOCK_PERSONNEL_LIST.length} 名持证人员
+                              共 {unifiedPersonnelPool.length} 名持证人员
                             </span>
                           </h3>
                           <p className="text-[11px] text-slate-300">
@@ -1791,7 +1894,7 @@ export function ConfinedSpacePermitModal({
                             <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
                               personnelPickerDeptId === 'ALL' ? 'bg-blue-200/70 text-blue-800 font-semibold' : 'bg-slate-200/60 text-slate-500'
                             }`}>
-                              {MOCK_PERSONNEL_LIST.length}
+                              {unifiedPersonnelPool.length}
                             </span>
                           </div>
                           {renderDeptTree(departments, personnelPickerDeptId, setPersonnelPickerDeptId)}
@@ -1898,7 +2001,7 @@ export function ConfinedSpacePermitModal({
 
                         <div className="flex-1 overflow-y-auto p-2 space-y-1.5 max-h-[320px]">
                           {selectedWorkerNames.map((name, index) => {
-                            const personMeta = MOCK_PERSONNEL_LIST.find(p => p.name === name);
+                            const personMeta = unifiedPersonnelPool.find(p => p.name === name);
                             return (
                               <div
                                 key={name}
@@ -2059,6 +2162,46 @@ export function ConfinedSpacePermitModal({
               </div>
             </div>
           </div>
+          {/* 6. 审批链路紧凑提示条（自动关联人员库实名审批人） */}
+          {(() => {
+            const previewSteps = buildApprovalStepsForLevel(level);
+            const previewPermitStub = {
+              applicant,
+              applicantEmpId,
+              applicantUsername: currentIdentity.username,
+              projectId: currentProject?.id || selectedProjectId || undefined
+            };
+            return (
+              <div className="px-3.5 py-2.5 bg-slate-50 rounded-xl border border-slate-200 flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="font-bold text-slate-700 flex items-center gap-1 shrink-0">
+                  <FileSignature className="w-3.5 h-3.5 text-blue-600" />
+                  <span>审批链路：</span>
+                </span>
+                {previewSteps.map((step, idx) => {
+                  const pool = resolveStepApproverPool(previewPermitStub, step);
+                  const directList = pool.authorized.filter(c => !c.isAdminFallback);
+                  const names = (directList.length > 0 ? directList : pool.authorized)
+                    .slice(0, 2)
+                    .map(c => c.empName)
+                    .join('、');
+                  const isCc = step.stepType === 'cc';
+                  return (
+                    <React.Fragment key={`${step.roleName}-${idx}`}>
+                      {idx > 0 && <ChevronRight className="w-3 h-3 text-slate-400 shrink-0" />}
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                        isCc
+                          ? 'bg-cyan-50/60 border-cyan-200 text-cyan-800'
+                          : 'bg-white border-slate-200 text-slate-800'
+                      }`}>
+                        <span className="font-semibold">{isCc ? '抄送 ' : ''}{step.roleName}</span>
+                        {names && <span className="text-slate-500">({names})</span>}
+                      </span>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            );
+          })()}
             </>
           )}
         </form>
@@ -2123,7 +2266,7 @@ export function ConfinedSpacePermitModal({
                   <h3 className="text-sm font-bold flex items-center gap-2">
                     <span>{singlePickerTarget === 'applicant' ? '选择申请人' : '选择专职监护人'}</span>
                     <span className="text-[10px] bg-blue-500/20 text-blue-200 border border-blue-400/40 px-2 py-0.5 rounded font-mono">
-                      人员库共 {MOCK_PERSONNEL_LIST.length} 人
+                      人员库共 {unifiedPersonnelPool.length} 人
                     </span>
                   </h3>
                   <p className="text-[11px] text-slate-300">
@@ -2184,7 +2327,7 @@ export function ConfinedSpacePermitModal({
                     <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
                       singlePickerDeptId === 'ALL' ? 'bg-blue-200/70 text-blue-800 font-semibold' : 'bg-slate-200/60 text-slate-500'
                     }`}>
-                      {MOCK_PERSONNEL_LIST.length}
+                      {unifiedPersonnelPool.length}
                     </span>
                   </div>
                   {renderDeptTree(departments, singlePickerDeptId, setSinglePickerDeptId)}

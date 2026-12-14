@@ -172,8 +172,11 @@ export interface DhrPersonnelItem {
   
   // 关联系统用户状态 (人员与账号 1:0..1 映射)
   hasUserAccount: boolean;
+  systemUserId?: number | string;
   systemUsername?: string;
   systemUserRole?: string;
+  systemUserStatus?: '0' | '1';
+  permitApprovalRoles?: string[];
 }
 
 // 预置标准组织机构数据（公司 -> 部门 -> 班组 三级层级架构）
@@ -453,6 +456,43 @@ export const INITIAL_DEPARTMENTS: DhrDepartment[] = [
 // 预置的人员库初始数据
 export const INITIAL_PERSONNEL_ITEMS: DhrPersonnelItem[] = [
   {
+    empID: 'EMP-1000',
+    name: '林建国',
+    empcode: 'DN-8000',
+    deptname: '东南船厂',
+    DEPT_CODE: 'DEPT-001',
+    ygtype: '17',
+    ygtypeName: '东南员工',
+    IDCard: '350102197805120011',
+    gw: '98',
+    gwName: '项目管理',
+    entryDate: '2012-03-01',
+    cellphone: '13905910001',
+    sex: '1',
+    potype: '1',
+    deleted: 0,
+    presenceStatus: 1,
+    photo: '',
+    tagStatus: 'bound',
+    tagCode: 'UWB-1000',
+    tagBattery: 96,
+    tagBindTime: '2026-09-01 07:00:00',
+    projectId: 'PRJ-2026-01',
+    projectName: '25000 DWT 多用途重吊船',
+    hasUserAccount: true,
+    systemUserId: 1,
+    systemUsername: 'admin',
+    systemUserRole: '系统管理员',
+    systemUserStatus: '0',
+    permitApprovalRoles: [
+      '作业部门负责人',
+      '安全环保部区域安全员',
+      '安全环保部负责人',
+      '生产管理部项目经理',
+      '作业完工验收人'
+    ]
+  },
+  {
     empID: 'EMP-1001',
     name: '陈建国',
     empcode: 'DN-8001',
@@ -529,12 +569,15 @@ export const INITIAL_PERSONNEL_ITEMS: DhrPersonnelItem[] = [
     projectId: 'PRJ-2026-02',
     projectName: '18500 DWT 油化船',
     hasUserAccount: true,
+    systemUserId: 103,
     systemUsername: 'zhangzq',
-    systemUserRole: '班组长'
+    systemUserRole: '车间主任/班组长',
+    systemUserStatus: '0',
+    permitApprovalRoles: ['作业部门负责人']
   },
   {
     empID: 'EMP-1004',
-    name: '黄志明',
+    name: '黄潘增',
     empcode: 'DN-8004',
     deptname: '东南船厂//安环部//船坞码头安全督查巡检组',
     DEPT_CODE: 'DEPT-0401',
@@ -557,8 +600,11 @@ export const INITIAL_PERSONNEL_ITEMS: DhrPersonnelItem[] = [
     projectId: 'PRJ-2026-01',
     projectName: '25000 DWT 多用途重吊船',
     hasUserAccount: true,
-    systemUsername: 'huangzm_safe',
-    systemUserRole: '安环巡检员'
+    systemUserId: 145,
+    systemUsername: 'huangpz',
+    systemUserRole: '安环巡检员',
+    systemUserStatus: '0',
+    permitApprovalRoles: ['安全环保部区域安全员', '作业完工验收人']
   },
   {
     empID: 'EMP-1005',
@@ -738,8 +784,11 @@ export const INITIAL_PERSONNEL_ITEMS: DhrPersonnelItem[] = [
     projectId: 'PRJ-2026-01',
     projectName: '25000 DWT 多用途重吊船',
     hasUserAccount: true,
-    systemUsername: 'yangpl_pm',
-    systemUserRole: '造船项目管理员'
+    systemUserId: 102,
+    systemUsername: 'yangpl',
+    systemUserRole: '造船项目管理员',
+    systemUserStatus: '0',
+    permitApprovalRoles: ['生产管理部项目经理', '作业完工验收人']
   },
   {
     empID: 'EMP-1012',
@@ -761,6 +810,125 @@ export const INITIAL_PERSONNEL_ITEMS: DhrPersonnelItem[] = [
     photo: '',
     tagStatus: 'unbound',
     hasUserAccount: false
+  },
+  {
+    empID: 'EMP-1015',
+    name: '陈建峰',
+    empcode: 'DN-8015',
+    deptname: '东南船厂//搭载部//大合拢搭载班',
+    DEPT_CODE: 'DEPT-0201',
+    ygtype: '17',
+    ygtypeName: '东南员工',
+    IDCard: '350123198309160029',
+    gw: '93',
+    gwName: '建造管理',
+    entryDate: '2016-04-20',
+    cellphone: '13859012345',
+    sex: '1',
+    potype: '1',
+    deleted: 0,
+    presenceStatus: 1,
+    photo: '',
+    tagStatus: 'bound',
+    tagCode: 'UWB-1015',
+    tagBattery: 91,
+    tagBindTime: '2026-09-02 07:50:00',
+    projectId: 'PRJ-2026-01',
+    projectName: '25000 DWT 多用途重吊船',
+    hasUserAccount: true,
+    systemUserId: 104,
+    systemUsername: 'chenjf',
+    systemUserRole: '车间主任/班组长',
+    systemUserStatus: '0',
+    permitApprovalRoles: ['作业部门负责人']
+  },
+  {
+    empID: 'EMP-1016',
+    name: '李建峰',
+    empcode: 'DN-8016',
+    deptname: '东南船厂//安环部',
+    DEPT_CODE: 'DEPT-040',
+    ygtype: '17',
+    ygtypeName: '东南员工',
+    IDCard: '350104198003110018',
+    gw: '134',
+    gwName: '安全管理',
+    entryDate: '2014-01-10',
+    cellphone: '13850020401',
+    sex: '1',
+    potype: '1',
+    deleted: 0,
+    presenceStatus: 1,
+    photo: '',
+    tagStatus: 'bound',
+    tagCode: 'UWB-1016',
+    tagBattery: 94,
+    tagBindTime: '2026-09-01 07:30:00',
+    projectId: 'PRJ-2026-01',
+    projectName: '25000 DWT 多用途重吊船',
+    hasUserAccount: true,
+    systemUserId: 147,
+    systemUsername: 'lijf',
+    systemUserRole: '安环巡检员',
+    systemUserStatus: '0',
+    permitApprovalRoles: ['安全环保部负责人', '安全环保部区域安全员', '作业完工验收人']
+  },
+  {
+    empID: 'EMP-1017',
+    name: '张德胜',
+    empcode: 'DN-8017',
+    deptname: '东南船厂//制造部',
+    DEPT_CODE: 'DEPT-010',
+    ygtype: '17',
+    ygtypeName: '东南员工',
+    IDCard: '350123197907220013',
+    gw: '97',
+    gwName: '生产管理',
+    entryDate: '2013-06-01',
+    cellphone: '13850020101',
+    sex: '1',
+    potype: '1',
+    deleted: 0,
+    presenceStatus: 1,
+    photo: '',
+    tagStatus: 'bound',
+    tagCode: 'UWB-1017',
+    tagBattery: 87,
+    tagBindTime: '2026-09-01 07:45:00',
+    projectId: 'PRJ-2026-01',
+    projectName: '25000 DWT 多用途重吊船',
+    hasUserAccount: true,
+    systemUserId: 106,
+    systemUsername: 'zhangds',
+    systemUserRole: '车间主任/班组长',
+    systemUserStatus: '0',
+    permitApprovalRoles: ['作业部门负责人']
+  },
+  {
+    empID: 'EMP-1018',
+    name: '林文标',
+    empcode: 'DN-8018',
+    deptname: '东南船厂//涂装防腐部//特种喷涂一组',
+    DEPT_CODE: 'DEPT-0301',
+    ygtype: '17',
+    ygtypeName: '东南员工',
+    IDCard: '350123199104050041',
+    gw: '77',
+    gwName: '油漆工',
+    entryDate: '2020-05-01',
+    cellphone: '13600987654',
+    sex: '1',
+    potype: '15', // 离职
+    deleted: 0,
+    presenceStatus: 2,
+    photo: '',
+    tagStatus: 'unbound',
+    hasUserAccount: true,
+    systemUserId: 105,
+    systemUsername: 'linwb',
+    systemUserRole: '普通作业员',
+    systemUserStatus: '1',
+    permitApprovalRoles: []
   }
 ];
 
