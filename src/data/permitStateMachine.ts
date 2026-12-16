@@ -4,7 +4,7 @@
  *
  * 有限空间作业票单据状态机与角色操作权限限制矩阵引擎
  * 严格遵循《二、单据状态与操作权限限制矩阵》：
- * - 8 大标准单据状态：草稿、审批中、已驳回、已撤回、已通过、待验收、已验收（已关闭）、已作废
+ * - 7 大标准单据状态：草稿、审批中、已驳回、已撤回、已通过、已验收（已关闭）、已作废
  * - 双角色视角隔离：发起人（作业方） vs 审批 / 验收人（管理/安全方）
  */
 
@@ -26,7 +26,6 @@ export type CanonicalPermitState =
   | 'rejected'
   | 'withdrawn'
   | 'working'
-  | 'pending_acceptance'
   | 'completed'
   | 'cancelled';
 
@@ -126,22 +125,9 @@ export const PERMIT_STATE_META: Record<CanonicalPermitState, PermitStateMeta> = 
     badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-300',
     dotClass: 'bg-emerald-500 animate-pulse',
     tabActiveClass: 'bg-white text-emerald-700 shadow-2xs',
-    initiatorOpsText: '查看、确认验收、申请作废',
-    approverOpsText: '查看、中止',
-    constraintText: '审批内容完全只读；作业票进入有效倒计时，仅允许提交确认验收或触发异常中止。',
-    isTerminal: false,
-    isFormLocked: true
-  },
-  pending_acceptance: {
-    state: 'pending_acceptance',
-    label: '待验收',
-    shortLabel: '待验收',
-    badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-300',
-    dotClass: 'bg-indigo-500 animate-pulse',
-    tabActiveClass: 'bg-white text-indigo-700 shadow-2xs',
-    initiatorOpsText: '仅查看',
-    approverOpsText: '查看、确认验收、验收退回',
-    constraintText: '表单只读；验收人需核验现场后才可执行“确认验收”；若不合格则“验收退回”至“已通过”。',
+    initiatorOpsText: '查看、申请作废',
+    approverOpsText: '查看、确认验收、中止',
+    constraintText: '审批内容完全只读；作业票进入有效倒计时，具备验收权限人员可直接确认验收或触发异常中止。',
     isTerminal: false,
     isFormLocked: true
   },
@@ -154,7 +140,7 @@ export const PERMIT_STATE_META: Record<CanonicalPermitState, PermitStateMeta> = 
     tabActiveClass: 'bg-white text-teal-700 shadow-2xs',
     initiatorOpsText: '查看、复制新建',
     approverOpsText: '查看、撤回验收',
-    constraintText: '验收人可执行“撤回验收”退回至待验收；发起人全字段只读，仅可查看或复制新建。',
+    constraintText: '验收人可执行“撤回验收”退回至已通过；发起人全字段只读，仅可查看或复制新建。',
     isTerminal: true,
     isFormLocked: true
   },
@@ -179,7 +165,6 @@ export const PERMIT_STATE_MACHINE_ORDER: CanonicalPermitState[] = [
   'rejected',
   'withdrawn',
   'working',
-  'pending_acceptance',
   'completed',
   'cancelled'
 ];
@@ -192,7 +177,7 @@ export const PERMIT_STATE_MACHINE_LIST: PermitStateMeta[] = PERMIT_STATE_MACHINE
  * 将存储状态规范映射为 8 大标准单据状态
  */
 export function normalizePermitState(status: ConfinedPermitStatus): CanonicalPermitState {
-  if (status === 'approved' || status === 'suspended') {
+  if (status === 'approved' || status === 'suspended' || status === 'pending_acceptance') {
     return 'working';
   }
   if (status === 'refused') {
@@ -363,47 +348,23 @@ export function canExecutePermitAction(
 
   if (state === 'working') {
     if (perspective === 'initiator') {
-      const allowed =
-        action === 'view' ||
-        action === 'report_completion' ||
-        action === 'apply_cancel';
+      const allowed = action === 'view' || action === 'apply_cancel';
       return {
         visible: allowed,
         allowed,
         reason: allowed
           ? undefined
-          : '已通过状态审批内容完全只读，作业方仅可提交确认验收或申请作废'
+          : '已通过状态审批内容完全只读，作业方仅可查看或申请作废'
       };
     }
 
-    const allowed = action === 'view' || action === 'force_stop';
+    const allowed = action === 'view' || action === 'confirm_acceptance' || action === 'force_stop';
     return {
       visible: allowed,
       allowed,
       reason: allowed
         ? undefined
-        : '已通过状态管理/安全方仅可执行查看或中止'
-    };
-  }
-
-  if (state === 'pending_acceptance') {
-    if (perspective === 'initiator') {
-      const allowed = action === 'view';
-      return {
-        visible: allowed,
-        allowed,
-        reason: allowed ? undefined : '待验收状态下发起人仅可查看单据'
-      };
-    }
-
-    const allowed =
-      action === 'view' ||
-      action === 'confirm_acceptance' ||
-      action === 'return_acceptance';
-    return {
-      visible: allowed,
-      allowed,
-      reason: allowed ? undefined : '待验收状态下验收方仅可查看、确认验收或验收退回'
+        : '已通过状态管理/安全方可执行查看、确认验收或中止'
     };
   }
 
@@ -685,7 +646,7 @@ export function transitionReturnAcceptance(
 }
 
 /**
- * 状态机业务流转构建器：验收方撤回验收 (已验收 -> 待验收)
+ * 状态机业务流转构建器：验收方撤回验收 (已验收 -> 已通过)
  */
 export function transitionWithdrawAcceptance(
   permit: ConfinedSpacePermit,
@@ -695,11 +656,11 @@ export function transitionWithdrawAcceptance(
   const nowStr = formatLocalDateTime(new Date());
   const prevHistory = getPermitApprovalHistory(permit);
   const maxRound = prevHistory.reduce((max, item) => Math.max(max, item.round || 1), 1);
-  const finalReason = reason?.trim() || '验收人撤回已确认验收状态，单据恢复为“待验收”重新核验。';
+  const finalReason = reason?.trim() || '验收人撤回已确认验收状态，单据恢复为“已通过”重新核验。';
 
   return {
     ...permit,
-    status: 'pending_acceptance',
+    status: 'working',
     closeConfirmation: undefined,
     approvalHistory: [
       ...prevHistory,

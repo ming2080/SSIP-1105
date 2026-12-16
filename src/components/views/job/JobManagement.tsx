@@ -23,8 +23,7 @@ import {
   Edit3,
   X,
   Trash2,
-  Send,
-  ClipboardCheck
+  Send
 } from 'lucide-react';
 import { 
   ConfinedSpacePermit, 
@@ -41,8 +40,6 @@ import {
   normalizePermitState,
   canExecutePermitAction,
   transitionSubmitDraft,
-  transitionReportCompletion,
-  transitionReturnAcceptance,
   transitionWithdrawAcceptance
 } from '@/src/data/permitStateMachine';
 import { WorkfaceRecord } from '@/src/data/workfaceData';
@@ -104,8 +101,6 @@ export function JobManagement({
   // 状态流转确认/原因输入弹窗
   type TransitionActionDialogState =
     | { type: 'physical_delete'; permit: ConfinedSpacePermit }
-    | { type: 'report_completion'; permit: ConfinedSpacePermit }
-    | { type: 'return_acceptance'; permit: ConfinedSpacePermit }
     | { type: 'withdraw_acceptance'; permit: ConfinedSpacePermit };
 
   const [transitionDialog, setTransitionDialog] = useState<TransitionActionDialogState | null>(null);
@@ -138,7 +133,7 @@ export function JobManagement({
     setSelectedPermitForDetail(p);
   };
 
-  // 打开完工现场验收确认弹窗（待验收状态由实名验收人执行确认验收）
+  // 打开完工现场验收确认弹窗（已通过状态由实名验收人直接执行确认验收）
   const handleOpenCloseAcceptance = (p: ConfinedSpacePermit) => {
     if (!canExecutePermitAction(p, 'confirm_acceptance', 'approver').allowed) return;
     const accAuth = evaluateUserAcceptanceAuth(p, currentUser);
@@ -277,7 +272,6 @@ export function JobManagement({
       rejected: 0,
       withdrawn: 0,
       working: 0,
-      pending_acceptance: 0,
       completed: 0,
       cancelled: 0
     };
@@ -388,24 +382,6 @@ export function JobManagement({
 
     if (transitionDialog.type === 'physical_delete') {
       handlePhysicalDeletePermit(transitionDialog.permit);
-      setTransitionDialog(null);
-      return;
-    }
-
-    if (transitionDialog.type === 'report_completion') {
-      const updated = transitionReportCompletion(transitionDialog.permit, operatorName, trimmed);
-      handleUpdatePermit(updated);
-      setTransitionDialog(null);
-      return;
-    }
-
-    if (transitionDialog.type === 'return_acceptance') {
-      if (!trimmed) {
-        setTransitionError('执行“验收退回”至已通过，请填写具体的现场核验不合格整改原因');
-        return;
-      }
-      const updated = transitionReturnAcceptance(transitionDialog.permit, operatorName, trimmed);
-      handleUpdatePermit(updated);
       setTransitionDialog(null);
       return;
     }
@@ -726,19 +702,8 @@ export function JobManagement({
                               </button>
                             )}
 
-                            {/* 2. 完工报验 / 现场确认验收 / 撤回验收 */}
-                            {canonicalState === 'working' && (
-                              <button
-                                type="button"
-                                onClick={() => openTransitionDialog({ type: 'report_completion', permit: p })}
-                                className="px-2 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
-                              >
-                                <ClipboardCheck className="w-3 h-3" />
-                                <span>确认验收</span>
-                              </button>
-                            )}
-
-                            {canonicalState === 'pending_acceptance' && canPerformAcceptance && (
+                            {/* 2. 现场确认验收（已通过） / 撤回验收（已验收） */}
+                            {canonicalState === 'working' && canPerformAcceptance && (
                               <button
                                 type="button"
                                 onClick={() => handleOpenCloseAcceptance(p)}
@@ -755,7 +720,7 @@ export function JobManagement({
                                 type="button"
                                 onClick={() => openTransitionDialog({ type: 'withdraw_acceptance', permit: p })}
                                 className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
-                                title="撤回已确认验收状态，恢复为待验收"
+                                title="撤回已确认验收状态，恢复为已通过"
                               >
                                 <RotateCcw className="w-3 h-3" />
                                 <span>撤回验收</span>
@@ -835,7 +800,7 @@ export function JobManagement({
           permit={selectedPermitForDetail}
           currentUser={currentUser}
           rolePerspective={
-            ((normalizePermitState(selectedPermitForDetail.status) === 'pending_acceptance' ||
+            ((normalizePermitState(selectedPermitForDetail.status) === 'working' ||
               normalizePermitState(selectedPermitForDetail.status) === 'completed') &&
             canPerformAcceptance
               ? 'approver'
@@ -863,8 +828,6 @@ export function JobManagement({
                 <AlertTriangle className="w-4 h-4 text-amber-400" />
                 <span>
                   {transitionDialog.type === 'physical_delete' && '删除草稿作业票'}
-                  {transitionDialog.type === 'report_completion' && '确认验收'}
-                  {transitionDialog.type === 'return_acceptance' && '现场核验退回至已通过'}
                   {transitionDialog.type === 'withdraw_acceptance' && '撤回验收确认'}
                 </span>
               </div>
@@ -890,13 +853,7 @@ export function JobManagement({
               ) : (
                 <div className="space-y-1.5">
                   <label className="block font-bold text-slate-700">
-                    {transitionDialog.type === 'report_completion' && '完工清场与验收说明（选填）'}
-                    {transitionDialog.type === 'withdraw_acceptance' && '撤回验收说明（选填）'}
-                    {transitionDialog.type === 'return_acceptance' && (
-                      <>
-                        验收退回整改原因 <span className="text-red-500">*</span>
-                      </>
-                    )}
+                    撤回验收说明（选填）
                   </label>
                   <textarea
                     rows={3}
@@ -905,13 +862,7 @@ export function JobManagement({
                       setTransitionError('');
                       setTransitionInput(e.target.value);
                     }}
-                    placeholder={
-                      transitionDialog.type === 'report_completion'
-                        ? '例：全员与工器具已全部出舱，照明电缆已撤除，提请安全验收。'
-                        : transitionDialog.type === 'withdraw_acceptance'
-                          ? '请输入撤回验收原因（选填，提交后状态恢复为待验收）...'
-                          : '请说明现场核验发现的未清场或安全隐患问题...'
-                    }
+                    placeholder="请输入撤回验收原因（选填，提交后状态恢复为已通过）..."
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
@@ -937,11 +888,7 @@ export function JobManagement({
                   className={`px-4 py-1.5 text-white rounded-lg font-bold shadow-2xs cursor-pointer ${
                     transitionDialog.type === 'physical_delete'
                       ? 'bg-red-600 hover:bg-red-700'
-                      : transitionDialog.type === 'return_acceptance'
-                        ? 'bg-orange-600 hover:bg-orange-700'
-                        : transitionDialog.type === 'withdraw_acceptance'
-                          ? 'bg-amber-600 hover:bg-amber-700'
-                          : 'bg-blue-600 hover:bg-blue-700'
+                      : 'bg-amber-600 hover:bg-amber-700'
                   }`}
                 >
                   确认执行

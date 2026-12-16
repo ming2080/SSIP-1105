@@ -233,7 +233,7 @@ export function ConfinedSpacePermitDetailModal({
       const canonical = permit ? normalizePermitState(permit.status) : null;
       if (
         autoOpenCloseModal &&
-        (canonical === 'pending_acceptance' || canonical === 'working') &&
+        canonical === 'working' &&
         !isReadOnly
       ) {
         setShowCloseModal(true);
@@ -798,22 +798,6 @@ export function ConfinedSpacePermitDetailModal({
           retestSub: '全字段只读 · 作为安全合规台账永久留存',
           personnelTitle: '作业人员离舱与完工清点名册 (已验收闭环归档)'
         };
-      case 'pending_acceptance':
-        return {
-          hatchBoard: '● 报验核验中 (待现场确认验收)',
-          hatchBoardClass: 'text-indigo-700',
-          iotTitle: '【待验收核验】作业方已提交确认验收 · 请验收人核验现场后确认验收或退回整改',
-          iotBadge: '⏳ 待现场验收',
-          iotBadgeClass: 'bg-indigo-500/25 text-indigo-200 border border-indigo-400/40',
-          fanStatus: `完工清场确认中 (通风 ${permit.ventilationMinutes} 分钟)`,
-          fanSub: '表单只读 · 需核验人员撤离、工器具清理与标牌收回',
-          gasSub: hasGasChecks ? '● 过程检测已记录 · 待现场验收确认' : '○ 待现场验收核查',
-          vitalText: `待验收清点 (在舱 ${onDutyCount} / 申请 ${requiredWorkerCount} 人)`,
-          vitalSub: onDutyCount > 0 ? '▲ 尚有定位标签显示在舱 · 请确认清场' : '定位监测在舱人数已归零',
-          retestText: `共复测 ${routineChecksCount} 次`,
-          retestSub: '若核验不合格可执行“验收退回”至已通过',
-          personnelTitle: '确认验收离舱清点名册 (待验收)'
-        };
       case 'working':
         return {
           hatchBoard: '● 悬挂“舱内有人施工”牌',
@@ -1247,34 +1231,35 @@ export function ConfinedSpacePermitDetailModal({
             </div>
           )}
 
-          {/* 互斥切换操作：仅显示当前选中的一种操作，通过切换按钮在「确认验收」与「验收退回」间切换 */}
-          <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-semibold text-slate-500">当前验收操作：</span>
-              {closeActionMode === 'accept' ? (
-                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px] inline-flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>确认验收</span>
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 rounded bg-orange-100 text-orange-800 border border-orange-200 font-bold text-[11px] inline-flex items-center gap-1">
-                  <RotateCcw className="w-3 h-3" />
-                  <span>验收退回</span>
-                </span>
-              )}
+          {canonicalState !== 'working' && (
+            <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-semibold text-slate-500">当前验收操作：</span>
+                {closeActionMode === 'accept' ? (
+                  <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px] inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>确认验收</span>
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded bg-orange-100 text-orange-800 border border-orange-200 font-bold text-[11px] inline-flex items-center gap-1">
+                    <RotateCcw className="w-3 h-3" />
+                    <span>验收退回</span>
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCloseActionMode(prev => (prev === 'accept' ? 'return' : 'accept'));
+                  setCloseError('');
+                }}
+                className="px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold text-[11px] inline-flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3 h-3 text-slate-500" />
+                <span>{closeActionMode === 'accept' ? '切换为验收退回' : '切换为确认验收'}</span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setCloseActionMode(prev => (prev === 'accept' ? 'return' : 'accept'));
-                setCloseError('');
-              }}
-              className="px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-bold text-[11px] inline-flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
-            >
-              <ArrowLeftRight className="w-3 h-3 text-slate-500" />
-              <span>{closeActionMode === 'accept' ? '切换为验收退回' : '切换为确认验收'}</span>
-            </button>
-          </div>
+          )}
 
           {closeActionMode === 'return' ? (
             <div className="space-y-2.5">
@@ -1670,13 +1655,6 @@ export function ConfinedSpacePermitDetailModal({
                     <div className="mt-1 px-3 py-1.5 rounded-lg bg-orange-50 border border-orange-300 text-orange-900 text-[11px]">
                       <strong>验收退回整改要求：</strong>
                       {permit.acceptanceReturnReason}
-                    </div>
-                  )}
-
-                  {canonicalState === 'pending_acceptance' && permit.completionReport && (
-                    <div className="mt-1 px-3 py-1.5 rounded-lg bg-white/85 border border-indigo-200 text-indigo-900 text-[11px]">
-                      <strong>确认验收（{permit.completionReport.reporterName} · {permit.completionReport.reportTime}）：</strong>
-                      {permit.completionReport.note || '已完成现场施工清场，提请安全/验收方核验。'}
                     </div>
                   )}
 
@@ -2720,9 +2698,7 @@ export function ConfinedSpacePermitDetailModal({
                 <div className="p-6 text-center text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-300 space-y-3">
                   <ShieldCheck className="w-7 h-7 text-slate-400 mx-auto" />
                   <div className="text-xs font-semibold text-slate-600">
-                    {canonicalState === 'pending_acceptance'
-                      ? '已提交确认验收，等待验收人核验现场后执行“确认验收”或“验收退回”'
-                      : '暂未完成完工验收'}
+                    暂未完成完工验收
                   </div>
                   {!isReadOnly && canExecutePermitAction(permit, 'confirm_acceptance', rolePerspective).allowed && (
                     <button
@@ -2795,8 +2771,8 @@ export function ConfinedSpacePermitDetailModal({
                     );
                   })()}
 
-                  {/* 待验收 -> 确认验收（单按钮，与已验收状态的撤回验收互换，无切换开关） */}
-                  {canonicalState === 'pending_acceptance' && canExecutePermitAction(permit, 'confirm_acceptance', rolePerspective).allowed && (
+                  {/* 已通过 -> 确认验收（单按钮，与已验收状态的撤回验收互换，无切换开关） */}
+                  {canonicalState === 'working' && canExecutePermitAction(permit, 'confirm_acceptance', rolePerspective).allowed && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2813,7 +2789,7 @@ export function ConfinedSpacePermitDetailModal({
                 </>
               )}
 
-              {/* 已验收 · 验收方：撤回验收（与待验收状态的确认验收互换显示） */}
+              {/* 已验收 · 验收方：撤回验收（与已通过状态的确认验收互换显示） */}
               {(!isReadOnly || enableDetailLifecycleActions) &&
                 canonicalState === 'completed' &&
                 canExecutePermitAction(permit, 'withdraw_acceptance', rolePerspective).allowed && (
@@ -3169,7 +3145,7 @@ export function ConfinedSpacePermitDetailModal({
                   {detailTransitionDialog.type === 'withdraw_pending' ? (
                     '撤回原因（选填，将记录到流转历史）'
                   ) : detailTransitionDialog.type === 'withdraw_acceptance' ? (
-                    '撤回验收原因（选填，提交后单据恢复为待验收）'
+                    '撤回验收原因（选填，提交后单据恢复为已通过）'
                   ) : (
                     <>
                       作废原因

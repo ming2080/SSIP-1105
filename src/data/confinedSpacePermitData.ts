@@ -292,7 +292,7 @@ export type ConfinedPermitStatus =
   | 'withdrawn'           // 已撤回
   | 'approved'            // 历史兼容：审批通过 (映射到已通过)
   | 'working'             // 已通过
-  | 'pending_acceptance'  // 待验收
+  | 'pending_acceptance'  // 历史兼容：待验收 (映射到已通过)
   | 'suspended'           // 历史兼容：作业中断
   | 'completed'           // 已验收（已关闭）
   | 'refused'             // 历史兼容：已拒绝（已下线状态）
@@ -1785,7 +1785,7 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
     createdAt: '2026-11-12 14:25:00',
     updatedAt: '2026-11-12 14:32:00'
   },
-  // 11. 待验收状态示例（发起人已确认验收，等待管理/安全方现场核验并确认验收或退回）
+  // 11. 已通过状态示例（各级会签已全部通过，处于作业有效倒计时中，可直接核验确认验收）
   {
     id: 'CSP-20261112-011',
     permitNo: 'YXKJ-2026-1112-011',
@@ -1814,7 +1814,7 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
       argonArcWelding: false,
       coating: true
     },
-    workContent: '双层底3号压载舱左舷分段舱底支架局部环氧底漆修补作业，现已完工清理待验收。',
+    workContent: '双层底3号压载舱左舷分段舱底支架局部环氧底漆修补作业。',
     workers: ['周海涛', '刘洋', '黄强'],
     workerCount: 3,
     capacityLimit: 6,
@@ -1882,28 +1882,14 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
         operatorName: '王建国',
         time: '2026-11-12 07:58',
         comment: '各级会签通过，进入已通过有效窗口。'
-      },
-      {
-        id: 'AH-1103',
-        round: 1,
-        action: 'reported_completion',
-        roleName: '发起人确认验收',
-        operatorName: '周海涛',
-        time: '2026-11-12 16:20',
-        comment: '舱内涂装修补已全部完成，人员与工器具均已撤出舱口，申请安全验收。'
       }
     ],
-    completionReport: {
-      reporterName: '周海涛',
-      reportTime: '2026-11-12 16:20',
-      note: '舱内涂装修补已全部完成，人员与工器具均已撤出舱口，申请安全验收。'
-    },
-    status: 'pending_acceptance',
+    status: 'working',
     isBoardHung: true,
     enteredWorkerCount: 0,
     interruptionMinutes: 0,
     createdAt: '2026-11-12 07:35:00',
-    updatedAt: '2026-11-12 16:20:00'
+    updatedAt: '2026-11-12 07:58:00'
   },
   // 12. 已作废状态示例（已通过后由管理/安全方强制中止作废，必须留存作废/中止原因）
   {
@@ -2344,10 +2330,22 @@ export function getStoredConfinedPermits(): ConfinedSpacePermit[] {
       });
       localStorage.setItem('shipyard_permit_approver_seed_v1', '1');
     }
+    let pendingAcceptanceMigrated = false;
+    parsed = parsed.map(item => {
+      if (item.status === 'pending_acceptance') {
+        pendingAcceptanceMigrated = true;
+        return {
+          ...item,
+          status: 'working' as const,
+          completionReport: undefined
+        };
+      }
+      return item;
+    });
     const singleNormalized = normalizeSingleConfinedSpace(parsed);
     const workflowNormalized = normalizeApprovalWorkflow(singleNormalized.list);
     const historyNormalized = normalizeApprovalHistory(workflowNormalized.list);
-    if (refusedRemoved || seedInjected || seedApproverMigrated || singleNormalized.changed || workflowNormalized.changed || historyNormalized.changed) {
+    if (refusedRemoved || seedInjected || seedApproverMigrated || pendingAcceptanceMigrated || singleNormalized.changed || workflowNormalized.changed || historyNormalized.changed) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(historyNormalized.list));
       return historyNormalized.list;
     }
