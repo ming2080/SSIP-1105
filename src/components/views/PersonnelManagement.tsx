@@ -34,9 +34,7 @@ import {
   FolderTree,
   History,
   X,
-  UploadCloud,
-  Link2,
-  UserPlus
+  UploadCloud
 } from 'lucide-react';
 import {
   DhrPersonnelItem,
@@ -47,7 +45,6 @@ import {
 import {
   getStoredPersonnelList,
   savePersonnelAndSyncUsers,
-  createSystemUserForPersonnel,
   isPersonnelActive,
   getPersonnelStatusLabel
 } from '@/src/data/userPersonnelLink';
@@ -62,16 +59,15 @@ import { syncTagOnPersonnelIssue } from '@/src/data/tagData';
 import { DhrSyncModal } from './DhrSyncModal';
 import { DhrSyncLogsModal } from './DhrSyncLogsModal';
 import { TagIssueModal } from './TagIssueModal';
-import { PersonnelDetailModal, CreatePersonnelAccountOptions } from './PersonnelDetailModal';
+import { PersonnelDetailModal } from './PersonnelDetailModal';
 import { PersonnelImportModal } from './PersonnelImportModal';
 
 interface PersonnelManagementProps {
-  onOpenUserManagement?: (personEmpId?: string) => void;
   onNavigateToTeams?: () => void;
   targetDeptId?: string;
 }
 
-export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, targetDeptId }: PersonnelManagementProps = {}) {
+export function PersonnelManagement({ onNavigateToTeams, targetDeptId }: PersonnelManagementProps = {}) {
   // 部门树状态（与班组管理同步持久化）
   const [departments, setDepartments] = useState<DepartmentNode[]>(() => {
     return getStoredDepartments();
@@ -318,12 +314,8 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
     showToast(action === 'unbind' ? '已成功解绑并回收定位工牌标签' : `已成功为员工发放定位标签 【${newTagCode}】`);
   };
 
-  // 处理新增/编辑人员保存（支持同步在用户管理创建并绑定实名账号）
-  const handleSavePersonnel = (
-    personData: Partial<DhrPersonnelItem>,
-    createAccount = false,
-    accountOptions?: CreatePersonnelAccountOptions
-  ) => {
+  // 处理新增/编辑人员保存（系统账号关联关系统一由「系统管理 -> 用户管理」维护）
+  const handleSavePersonnel = (personData: Partial<DhrPersonnelItem>) => {
     if (detailModalMode === 'create') {
       const newEmpId = `EMP-${Math.floor(1000 + Math.random() * 9000)}`;
       const newPerson: DhrPersonnelItem = {
@@ -351,16 +343,7 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
 
       const nextList = [newPerson, ...personnelList];
       savePersonnelList(nextList);
-
-      if (createAccount) {
-        const createdUser = createSystemUserForPersonnel(newPerson, accountOptions);
-        setPersonnelList(getStoredPersonnelList());
-        showToast(
-          `已录入人员【${newPerson.name}】，并同步开通实名账号【${createdUser.userName}】(${createdUser.role})`
-        );
-      } else {
-        showToast(`已成功录入人员【${newPerson.name}】档案`);
-      }
+      showToast(`已成功录入人员【${newPerson.name}】档案`);
     } else if (detailModalMode === 'edit' && detailPerson) {
       const updated = personnelList.map(p => {
         if (p.empID === detailPerson.empID) {
@@ -369,12 +352,7 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
         return p;
       });
       savePersonnelList(updated);
-      const becameInactive = detailPerson.hasUserAccount && personData.potype && ['15', '18', '21', '27'].includes(personData.potype);
-      showToast(
-        becameInactive
-          ? `已更新【${detailPerson.name}】状态为非在职，关联账号【${detailPerson.systemUsername}】已自动停用并收回审批资格`
-          : `已更新员工【${detailPerson.name}】档案${detailPerson.hasUserAccount ? '，并同步至关联系统用户' : ''}`
-      );
+      showToast(`已更新员工【${detailPerson.name}】档案`);
     }
   };
 
@@ -551,7 +529,6 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
                   <th className="py-2.5 px-3 font-semibold">工号</th>
                   <th className="py-2.5 px-3 font-semibold">部门和班组</th>
                   <th className="py-2.5 px-3 font-semibold">工种</th>
-                  <th className="py-2.5 px-3 font-semibold">关联账号</th>
                   <th className="py-2.5 px-3 font-semibold">在线状态</th>
                   <th className="py-2.5 px-3 font-semibold">定位标签编号</th>
                   <th className="py-2.5 px-3 font-semibold text-right">业务操作</th>
@@ -560,7 +537,7 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {filteredPersonnel.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-slate-400">
+                    <td colSpan={7} className="py-12 text-center text-slate-400">
                       <Users className="w-8 h-8 mx-auto mb-2 text-slate-300" />
                       <p>未检索到匹配的船厂人员档案信息</p>
                     </td>
@@ -597,35 +574,6 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
                       <td className="py-2.5 px-3 text-slate-800 whitespace-nowrap">
                         <div>{person.gwName || '普通工人'}</div>
                         <div className="text-[10px] text-slate-400">{person.ygtypeName || '东南员工'}</div>
-                      </td>
-
-                      {/* 关联账号（简洁展示） */}
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        {person.hasUserAccount && person.systemUsername ? (
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-medium border ${
-                              person.systemUserStatus === '1'
-                                ? 'bg-slate-100 text-slate-400 border-slate-200 line-through'
-                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            }`}
-                            title={`关联账号：${person.systemUsername} (${person.systemUserRole || '系统用户'})`}
-                          >
-                            <Link2 className="w-3 h-3 shrink-0" />
-                            <span>{person.systemUsername}</span>
-                          </span>
-                        ) : onOpenUserManagement && isPersonnelActive(person) ? (
-                          <button
-                            type="button"
-                            onClick={() => onOpenUserManagement(person.empID)}
-                            className="inline-flex items-center gap-0.5 text-[11px] text-blue-600 hover:text-blue-800 font-medium cursor-pointer"
-                            title="前往用户管理为该人员开通系统账号"
-                          >
-                            <UserPlus className="w-3 h-3" />
-                            <span>开通账号</span>
-                          </button>
-                        ) : (
-                          <span className="text-slate-300 select-none">—</span>
-                        )}
                       </td>
 
                       {/* 在线状态 */}
@@ -781,7 +729,6 @@ export function PersonnelManagement({ onOpenUserManagement, onNavigateToTeams, t
         person={detailPerson}
         mode={detailModalMode}
         onSave={handleSavePersonnel}
-        onOpenUserManagement={onOpenUserManagement}
       />
 
       {/* 回收定位标签二次确认弹窗 */}

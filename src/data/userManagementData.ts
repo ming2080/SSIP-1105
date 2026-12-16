@@ -144,14 +144,6 @@ export const PERMIT_APPROVAL_ROLE_OPTIONS: PermitApprovalRoleMeta[] = [
     defaultDeptScope: 'own_dept'
   },
   {
-    id: '安全环保部区域安全员',
-    label: '安全环保部区域安全员',
-    shortLabel: '区域安全员',
-    description: '一级第2级审批 / 二级通过后自动抄送知会节点，复核气体检测与专职监护',
-    badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
-    defaultDeptScope: 'all_depts'
-  },
-  {
     id: '安全环保部负责人',
     label: '安全环保部负责人',
     shortLabel: '安环负责人',
@@ -200,6 +192,7 @@ export interface SystemUser {
   companyName?: string;
   accountType?: 'personal' | 'public_terminal';
   role?: SystemUserRole;
+  roles?: SystemUserRole[];
   permitApprovalRoles?: PermitApprovalRole[];
   managedProjectIds?: string[];
   approvalDeptScope?: ApprovalDeptScope;
@@ -281,7 +274,6 @@ export const INITIAL_SYSTEM_USERS: SystemUser[] = [
     accountType: 'personal',
     role: '系统管理员',
     permitApprovalRoles: [...ALL_PERMIT_APPROVAL_ROLES],
-    managedProjectIds: ['PRJ-2026-LNG01', 'PRJ-2026-BOX12', 'PRJ-2026-TANK02', 'PRJ-2026-BULK04'],
     approvalDeptScope: 'all_depts',
     createdAt: '2026-01-01 09:00:00',
     lastLoginTime: '2026-09-14 17:45:12',
@@ -310,8 +302,7 @@ export const INITIAL_SYSTEM_USERS: SystemUser[] = [
     companyName: '东南船厂',
     accountType: 'personal',
     role: '安环巡检员',
-    permitApprovalRoles: ['安全环保部区域安全员', '作业完工验收人'],
-    managedProjectIds: ['PRJ-2026-LNG01', 'PRJ-2026-BOX12', 'PRJ-2026-BULK04'],
+    permitApprovalRoles: ['作业完工验收人'],
     approvalDeptScope: 'all_depts',
     createdAt: '2026-05-06 17:37:04',
     lastLoginTime: '2026-09-14 16:10:05',
@@ -340,8 +331,7 @@ export const INITIAL_SYSTEM_USERS: SystemUser[] = [
     companyName: '东南船厂',
     accountType: 'personal',
     role: '安环巡检员',
-    permitApprovalRoles: ['安全环保部负责人', '安全环保部区域安全员', '作业完工验收人'],
-    managedProjectIds: ['PRJ-2026-LNG01', 'PRJ-2026-BOX12', 'PRJ-2026-TANK02', 'PRJ-2026-BULK04'],
+    permitApprovalRoles: ['安全环保部负责人', '作业完工验收人'],
     approvalDeptScope: 'all_depts',
     createdAt: '2026-02-18 09:15:00',
     lastLoginTime: '2026-09-15 09:12:00',
@@ -579,9 +569,21 @@ export function getStoredSystemUsers(): SystemUser[] {
         let normalized: SystemUser[] = parsed.map((u, idx) => {
           const uname = u.userName || u.username || `user_${idx}`;
           const seed = seedByUserName.get(uname);
-          const role = (u.role || seed?.role || '造船项目管理员') as SystemUserRole;
-          const roleDefault = ROLE_MENU_DEFAULTS[role] || ROLE_MENU_DEFAULTS['系统管理员'];
+          const hasExplicitRoleInfo = Array.isArray(u.roles) || Object.prototype.hasOwnProperty.call(u, 'role');
+          const resolvedRoles: SystemUserRole[] = Array.isArray(u.roles)
+            ? u.roles
+            : u.role
+              ? [u.role as SystemUserRole]
+              : (!hasExplicitRoleInfo && seed?.role ? [seed.role] : []);
+          const role = resolvedRoles[0] as SystemUserRole | undefined;
+          const mergedRoleMenus = Array.from(
+            new Set(resolvedRoles.flatMap(r => ROLE_MENU_DEFAULTS[r]?.menuPermissions || []))
+          );
+          const roleDefault = role ? ROLE_MENU_DEFAULTS[role] : undefined;
           const isPublic = u.accountType === 'public_terminal' || uname === 'exhibition';
+          const resolvedMenuPerms = Array.isArray(u.menuPermissions)
+            ? (u.menuPermissions.length > 0 ? u.menuPermissions : mergedRoleMenus)
+            : mergedRoleMenus;
           return {
             userId: u.userId ?? seed?.userId ?? (idx === 0 ? 145 : idx + 1),
             userName: uname,
@@ -591,23 +593,22 @@ export function getStoredSystemUsers(): SystemUser[] {
             status: (u.status === '1' || u.status === 'disabled') ? '1' : '0',
             createTime: u.createTime || u.createdAt || '2026-05-06 17:37:04',
             ...u,
+            role,
+            roles: resolvedRoles,
             accountType: isPublic ? 'public_terminal' : (u.accountType || 'personal'),
             empId: isPublic ? undefined : (u.empId ?? seed?.empId),
             empCode: isPublic ? undefined : (u.empCode ?? seed?.empCode),
             empName: isPublic ? undefined : (u.empName ?? seed?.empName),
             empPostName: isPublic ? undefined : (u.empPostName ?? seed?.empPostName),
             deptId: u.deptId ?? seed?.deptId,
-            permitApprovalRoles: Array.isArray(u.permitApprovalRoles)
+            permitApprovalRoles: (Array.isArray(u.permitApprovalRoles)
               ? u.permitApprovalRoles
-              : (seed?.permitApprovalRoles ?? []),
-            managedProjectIds: Array.isArray(u.managedProjectIds)
-              ? u.managedProjectIds
-              : (seed?.managedProjectIds ?? []),
+              : (seed?.permitApprovalRoles ?? [])
+            ).filter((r: PermitApprovalRole) => r !== '安全环保部区域安全员'),
+            managedProjectIds: [],
             approvalDeptScope: 'all_depts',
-            menuPermissions: Array.isArray(u.menuPermissions) && u.menuPermissions.length > 0
-              ? u.menuPermissions
-              : roleDefault.menuPermissions,
-            defaultView: u.defaultView || roleDefault.defaultView
+            menuPermissions: resolvedMenuPerms,
+            defaultView: u.defaultView || roleDefault?.defaultView || 'dashboard'
           };
         });
 
@@ -697,6 +698,9 @@ export function getEffectiveMenuPermissions(user?: {
   const roleKey = user.role as SystemUserRole | undefined;
   if (roleKey && ROLE_MENU_DEFAULTS[roleKey]) {
     return ROLE_MENU_DEFAULTS[roleKey].menuPermissions;
+  }
+  if (Array.isArray(user.menuPermissions) && user.menuPermissions.length === 0 && !user.role) {
+    return ['dashboard'];
   }
   return [...ALL_MENU_PERMISSION_IDS];
 }

@@ -645,7 +645,7 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
       }
     ],
     approvalSteps: [
-      { roleName: '作业部门负责人', stepType: 'approval', approverName: '赵工 (动力分厂主管)', approverScope: '申请作业分厂/部门 · 当班负责人（任一授权人可审）', status: 'approved', comment: '现场技术交底完备，通风措施已落实，同意作业。', time: '2026-11-12 13:45' },
+      { roleName: '作业部门负责人', stepType: 'approval', approverName: '张德胜 (DN-8017)', approverUserId: 106, approverUsername: 'zhangds', approverEmpId: 'EMP-1017', approverEmpCode: 'DN-8017', approverScope: '申请作业分厂/部门 · 当班负责人（任一授权人可审）', status: 'approved', comment: '现场技术交底完备，通风措施已落实，同意作业。', time: '2026-11-12 13:45' },
       { roleName: '安全环保部区域安全员', stepType: 'approval', approverName: '', approverScope: '安全环保部 · 当班区域安全员（持证任一可审）', status: 'pending' },
       { roleName: '安全环保部负责人', stepType: 'approval', approverName: '', approverScope: '安全环保部 · 部门负责人 / 值班领导', status: 'pending' },
       { roleName: '生产管理部项目经理', stepType: 'approval', approverName: '', approverScope: '生产管理部 · 造船项目经理（任一授权人可审）', status: 'pending' }
@@ -907,10 +907,10 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
       }
     ],
     approvalSteps: [
-      { roleName: '作业部门负责人', stepType: 'approval', approverName: '陈志强 (总装二分厂厂长)', status: 'approved', comment: '安全交底完毕，作业人员证件齐全，同意作业。', time: '2026-11-11 08:00' },
-      { roleName: '安全环保部区域安全员', stepType: 'approval', approverName: '林海波 (区域安全主管)', status: 'approved', comment: '现场通风与气体检测已复验，符合规定。', time: '2026-11-11 08:10' },
-      { roleName: '安全环保部负责人', stepType: 'approval', approverName: '张建国 (安环部部长)', status: 'approved', comment: '一级有限空间风险受控，一舱一人监护到位。', time: '2026-11-11 08:15' },
-      { roleName: '生产管理部项目经理', stepType: 'approval', approverName: '王建国 (LNG建造经理)', status: 'approved', comment: '工序交接无交叉冲突，批准一级有限空间作业入舱施工。', time: '2026-11-11 08:20' }
+      { roleName: '作业部门负责人', stepType: 'approval', approverName: '张德胜 (DN-8017)', approverUserId: 106, approverUsername: 'zhangds', approverEmpId: 'EMP-1017', approverEmpCode: 'DN-8017', status: 'approved', comment: '安全交底完毕，作业人员证件齐全，同意作业。', time: '2026-11-11 08:00' },
+      { roleName: '安全环保部区域安全员', stepType: 'approval', approverName: '黄潘增 (DN-8004)', approverUserId: 145, approverUsername: 'huangpz', approverEmpId: 'EMP-1004', approverEmpCode: 'DN-8004', status: 'approved', comment: '现场通风与气体检测已复验，符合规定。', time: '2026-11-11 08:10' },
+      { roleName: '安全环保部负责人', stepType: 'approval', approverName: '李建峰 (DN-8016)', approverUserId: 147, approverUsername: 'lijf', approverEmpId: 'EMP-1016', approverEmpCode: 'DN-8016', status: 'approved', comment: '一级有限空间风险受控，一舱一人监护到位。', time: '2026-11-11 08:15' },
+      { roleName: '生产管理部项目经理', stepType: 'approval', approverName: '杨培林 (DN-8011)', approverUserId: 102, approverUsername: 'yangpl', approverEmpId: 'EMP-1011', approverEmpCode: 'DN-8011', status: 'approved', comment: '工序交接无交叉冲突，批准一级有限空间作业入舱施工。', time: '2026-11-11 08:20' }
     ],
     approvalHistory: [
       {
@@ -1080,8 +1080,19 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
       }
     ],
     approvalSteps: [
-      { roleName: '作业部门负责人', stepType: 'approval', approverName: '马建国 (涂装防腐工程长)', status: 'approved', comment: '清理方案与劳防用品已落实，准予二级有限空间作业入舱施工。', time: '2026-11-11 08:40' },
-      { roleName: '安全环保部区域安全员', stepType: 'cc', approverName: '李建明 (船体安全员)', status: 'approved', comment: '审批已通过，系统已自动抄送安全环保部区域安全员知会。', time: '2026-11-11 08:40' }
+      { roleName: '作业部门负责人', stepType: 'approval', approverName: '张德胜 (DN-8017)', approverUserId: 106, approverUsername: 'zhangds', approverEmpId: 'EMP-1017', approverEmpCode: 'DN-8017', status: 'approved', comment: '清理方案与劳防用品已落实，准予二级有限空间作业入舱施工。', time: '2026-11-11 08:40' },
+      {
+        roleName: '安全环保部区域安全员',
+        stepType: 'cc',
+        approverName: '黄潘增(DN-8004)、林建国(DN-8000)',
+        ccRecipients: [
+          { userId: 145, userName: 'huangpz', empId: 'EMP-1004', empCode: 'DN-8004', empName: '黄潘增', deptName: '安环部 / 船坞码头安全督查巡检组' },
+          { userId: 1, userName: 'admin', empId: 'EMP-1000', empCode: 'DN-8000', empName: '林建国', deptName: '东南船厂' }
+        ],
+        status: 'approved',
+        comment: '审批已通过，系统已自动抄送安全环保部区域安全员知会。',
+        time: '2026-11-11 08:40'
+      }
     ],
     approvalHistory: [
       {
@@ -1192,10 +1203,10 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
       }
     ],
     approvalSteps: [
-      { roleName: '作业部门负责人', stepType: 'approval', approverName: '马建国 (涂装工区长)', status: 'approved', comment: '已落实长管送风大头帽防爆装备。', time: '2026-11-11 11:30' },
-      { roleName: '安全环保部区域安全员', stepType: 'approval', approverName: '林海波 (安环工程师)', status: 'approved', comment: '通风抽风机防爆接地检测通过。', time: '2026-11-11 11:40' },
-      { roleName: '安全环保部负责人', stepType: 'approval', approverName: '张建国 (安环部长)', status: 'approved', comment: '严格执行涂装停工后连续机械通风不少于2小时。', time: '2026-11-11 11:45' },
-      { roleName: '生产管理部项目经理', stepType: 'approval', approverName: '王建国 (LNG经理)', status: 'approved', comment: '周围15米拉设警戒带，禁止明火，批准特涂一级有限空间作业。', time: '2026-11-11 11:50' }
+      { roleName: '作业部门负责人', stepType: 'approval', approverName: '张志强 (DN-8003)', approverUserId: 103, approverUsername: 'zhangzq', approverEmpId: 'EMP-1003', approverEmpCode: 'DN-8003', status: 'approved', comment: '已落实长管送风大头帽防爆装备。', time: '2026-11-11 11:30' },
+      { roleName: '安全环保部区域安全员', stepType: 'approval', approverName: '黄潘增 (DN-8004)', approverUserId: 145, approverUsername: 'huangpz', approverEmpId: 'EMP-1004', approverEmpCode: 'DN-8004', status: 'approved', comment: '通风抽风机防爆接地检测通过。', time: '2026-11-11 11:40' },
+      { roleName: '安全环保部负责人', stepType: 'approval', approverName: '李建峰 (DN-8016)', approverUserId: 147, approverUsername: 'lijf', approverEmpId: 'EMP-1016', approverEmpCode: 'DN-8016', status: 'approved', comment: '严格执行涂装停工后连续机械通风不少于2小时。', time: '2026-11-11 11:45' },
+      { roleName: '生产管理部项目经理', stepType: 'approval', approverName: '林建国 (DN-8000)', approverUserId: 1, approverUsername: 'admin', approverEmpId: 'EMP-1000', approverEmpCode: 'DN-8000', status: 'approved', comment: '周围15米拉设警戒带，禁止明火，批准特涂一级有限空间作业。', time: '2026-11-11 11:50' }
     ],
     approvalHistory: [
       {
@@ -1360,8 +1371,19 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
       }
     ],
     approvalSteps: [
-      { roleName: '作业部门负责人', stepType: 'approval', approverName: '赵工 (机电主管)', status: 'approved', comment: '电缆无破皮接头，核准施工。', time: '2026-11-10 08:10' },
-      { roleName: '安全环保部区域安全员', stepType: 'cc', approverName: '李建明', status: 'approved', comment: '审批已通过，系统已自动抄送安全环保部区域安全员知会。', time: '2026-11-10 08:10' }
+      { roleName: '作业部门负责人', stepType: 'approval', approverName: '陈建峰 (DN-8015)', approverUserId: 104, approverUsername: 'chenjf', approverEmpId: 'EMP-1015', approverEmpCode: 'DN-8015', status: 'approved', comment: '电缆无破皮接头，核准施工。', time: '2026-11-10 08:10' },
+      {
+        roleName: '安全环保部区域安全员',
+        stepType: 'cc',
+        approverName: '黄潘增(DN-8004)、林建国(DN-8000)',
+        ccRecipients: [
+          { userId: 145, userName: 'huangpz', empId: 'EMP-1004', empCode: 'DN-8004', empName: '黄潘增', deptName: '安环部 / 船坞码头安全督查巡检组' },
+          { userId: 1, userName: 'admin', empId: 'EMP-1000', empCode: 'DN-8000', empName: '林建国', deptName: '东南船厂' }
+        ],
+        status: 'approved',
+        comment: '审批已通过，系统已自动抄送安全环保部区域安全员知会。',
+        time: '2026-11-10 08:10'
+      }
     ],
     approvalHistory: [
       {
@@ -1501,15 +1523,19 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
       }
     ],
     approvalSteps: [
-      { roleName: '作业部门负责人', stepType: 'approval', approverName: '张大勇 (机装厂长)', status: 'approved', comment: '申请提交并初审。', time: '2026-11-12 13:30' },
-      { 
-        roleName: '安全环保部区域安全员', 
+      { roleName: '作业部门负责人', stepType: 'approval', approverName: '陈建峰 (DN-8015)', approverUserId: 104, approverUsername: 'chenjf', approverEmpId: 'EMP-1015', approverEmpCode: 'DN-8015', status: 'approved', comment: '申请提交并初审。', time: '2026-11-12 13:30' },
+      {
+        roleName: '安全环保部区域安全员',
         stepType: 'approval',
-        approverName: '林海波 (区域安全主管)', 
-        status: 'rejected', 
-        comment: '驳回：舱内通风仅5分钟，气体检测LEL 12.5%严重超标，O2仅18.2%缺氧！重新强制通风20分钟后再做检测。', 
+        approverName: '林建国 (DN-8000)',
+        approverUserId: 1,
+        approverUsername: 'admin',
+        approverEmpId: 'EMP-1000',
+        approverEmpCode: 'DN-8000',
+        status: 'rejected',
+        comment: '驳回：舱内通风仅5分钟，气体检测LEL 12.5%严重超标，O2仅18.2%缺氧！重新强制通风20分钟后再做检测。',
         rejectReason: '通风时间不足，舱内可燃气体严重超标，缺氧危险未消除',
-        time: '2026-11-12 13:50' 
+        time: '2026-11-12 13:50'
       },
       { roleName: '安全环保部负责人', stepType: 'approval', approverName: '', approverScope: '安全环保部 · 部门负责人 / 值班领导', status: 'pending' },
       { roleName: '生产管理部项目经理', stepType: 'approval', approverName: '', approverScope: '生产管理部 · 造船项目经理（任一授权人可审）', status: 'pending' }
@@ -1833,10 +1859,10 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
       }
     ],
     approvalSteps: [
-      { roleName: '作业部门负责人', stepType: 'approval', approverName: '马建国', status: 'approved', comment: '同意', time: '2026-11-12 07:50' },
-      { roleName: '安全环保部区域安全员', stepType: 'approval', approverName: '林海波', status: 'approved', comment: '气体检测合格，同意', time: '2026-11-12 07:53' },
-      { roleName: '安全环保部负责人', stepType: 'approval', approverName: '张建国', status: 'approved', comment: '防护措施落实，同意', time: '2026-11-12 07:56' },
-      { roleName: '生产管理部项目经理', stepType: 'approval', approverName: '王建国', status: 'approved', comment: '同意开工', time: '2026-11-12 07:58' }
+      { roleName: '作业部门负责人', stepType: 'approval', approverName: '张德胜 (DN-8017)', approverUserId: 106, approverUsername: 'zhangds', approverEmpId: 'EMP-1017', approverEmpCode: 'DN-8017', status: 'approved', comment: '同意', time: '2026-11-12 07:50' },
+      { roleName: '安全环保部区域安全员', stepType: 'approval', approverName: '黄潘增 (DN-8004)', approverUserId: 145, approverUsername: 'huangpz', approverEmpId: 'EMP-1004', approverEmpCode: 'DN-8004', status: 'approved', comment: '气体检测合格，同意', time: '2026-11-12 07:53' },
+      { roleName: '安全环保部负责人', stepType: 'approval', approverName: '李建峰 (DN-8016)', approverUserId: 147, approverUsername: 'lijf', approverEmpId: 'EMP-1016', approverEmpCode: 'DN-8016', status: 'approved', comment: '防护措施落实，同意', time: '2026-11-12 07:56' },
+      { roleName: '生产管理部项目经理', stepType: 'approval', approverName: '杨培林 (DN-8011)', approverUserId: 102, approverUsername: 'yangpl', approverEmpId: 'EMP-1011', approverEmpCode: 'DN-8011', status: 'approved', comment: '同意开工', time: '2026-11-12 07:58' }
     ],
     approvalHistory: [
       {
@@ -1953,8 +1979,19 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
       }
     ],
     approvalSteps: [
-      { roleName: '作业部门负责人', stepType: 'approval', approverName: '赵工 (机电主管)', status: 'approved', comment: '同意作业', time: '2026-11-10 12:50' },
-      { roleName: '安全环保部区域安全员', stepType: 'cc', approverName: '李建明', status: 'approved', comment: '审批已通过，系统已自动抄送安全环保部区域安全员知会。', time: '2026-11-10 12:50' }
+      { roleName: '作业部门负责人', stepType: 'approval', approverName: '张志强 (DN-8003)', approverUserId: 103, approverUsername: 'zhangzq', approverEmpId: 'EMP-1003', approverEmpCode: 'DN-8003', status: 'approved', comment: '同意作业', time: '2026-11-10 12:50' },
+      {
+        roleName: '安全环保部区域安全员',
+        stepType: 'cc',
+        approverName: '黄潘增(DN-8004)、李建峰(DN-8016)',
+        ccRecipients: [
+          { userId: 145, userName: 'huangpz', empId: 'EMP-1004', empCode: 'DN-8004', empName: '黄潘增', deptName: '安环部 / 船坞码头安全督查巡检组' },
+          { userId: 147, userName: 'lijf', empId: 'EMP-1016', empCode: 'DN-8016', empName: '李建峰', deptName: '安环部' }
+        ],
+        status: 'approved',
+        comment: '审批已通过，系统已自动抄送安全环保部区域安全员知会。',
+        time: '2026-11-10 12:50'
+      }
     ],
     approvalHistory: [
       {
@@ -2270,10 +2307,47 @@ export function getStoredConfinedPermits(): ConfinedSpacePermit[] {
       }
       localStorage.setItem('shipyard_permit_state_machine_v1', '1');
     }
+    let seedApproverMigrated = false;
+    if (!localStorage.getItem('shipyard_permit_approver_seed_v1')) {
+      const seedMap = new Map(INITIAL_CONFINED_PERMITS.map(seed => [seed.id, seed]));
+      const legacyNames = ['陈志强', '林海波', '张建国', '王建国', '马建国', '赵工', '李建明', '张大勇'];
+      parsed = parsed.map(item => {
+        const seed = seedMap.get(item.id);
+        if (!seed) return item;
+        const nextSteps = (item.approvalSteps || []).map((st, idx) => {
+          const seedStep = seed.approvalSteps[idx];
+          if (!seedStep || st.roleName !== seedStep.roleName || st.stepType !== seedStep.stepType) return st;
+          const isLegacyApprover =
+            !st.approverUsername &&
+            Boolean(st.approverName) &&
+            legacyNames.some(name => st.approverName.includes(name));
+          const isLegacyCc =
+            st.stepType === 'cc' &&
+            st.status === 'approved' &&
+            (!st.ccRecipients || st.ccRecipients.length === 0) &&
+            Boolean(seedStep.ccRecipients && seedStep.ccRecipients.length > 0);
+          if (isLegacyApprover || isLegacyCc) {
+            seedApproverMigrated = true;
+            return {
+              ...st,
+              approverName: seedStep.approverName || st.approverName,
+              approverUserId: seedStep.approverUserId ?? st.approverUserId,
+              approverUsername: seedStep.approverUsername ?? st.approverUsername,
+              approverEmpId: seedStep.approverEmpId ?? st.approverEmpId,
+              approverEmpCode: seedStep.approverEmpCode ?? st.approverEmpCode,
+              ccRecipients: seedStep.ccRecipients ?? st.ccRecipients
+            };
+          }
+          return st;
+        });
+        return { ...item, approvalSteps: nextSteps };
+      });
+      localStorage.setItem('shipyard_permit_approver_seed_v1', '1');
+    }
     const singleNormalized = normalizeSingleConfinedSpace(parsed);
     const workflowNormalized = normalizeApprovalWorkflow(singleNormalized.list);
     const historyNormalized = normalizeApprovalHistory(workflowNormalized.list);
-    if (refusedRemoved || seedInjected || singleNormalized.changed || workflowNormalized.changed || historyNormalized.changed) {
+    if (refusedRemoved || seedInjected || seedApproverMigrated || singleNormalized.changed || workflowNormalized.changed || historyNormalized.changed) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(historyNormalized.list));
       return historyNormalized.list;
     }

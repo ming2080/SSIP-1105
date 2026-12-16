@@ -39,11 +39,13 @@ import {
   getReconciledSystemUsers,
   getStoredPersonnelList,
   resolveSessionIdentity,
+  ResolvedSessionIdentity,
   evaluateUserStepApprovalAuth,
   resolveCcRecipientsForStep,
   switchActiveSessionUser,
   isSystemUserEnabled,
-  isPersonnelActive
+  isPersonnelActive,
+  isUserAssignedRegionalSafetyForProject
 } from '@/src/data/userPersonnelLink';
 import { SystemUser, PERMIT_APPROVAL_ROLE_OPTIONS } from '@/src/data/userManagementData';
 import { DhrPersonnelItem } from '@/src/data/dhrPersonnelData';
@@ -58,11 +60,12 @@ interface JobApprovalViewProps {
   onNavigate?: (view: ViewType) => void;
 }
 
-type ApprovalStage = 'pending' | 'in_progress' | 'approved' | 'rejected';
-type ApprovalFilterTab = 'all' | ApprovalStage;
+type ApprovalStage = 'pending' | 'in_progress' | 'approved' | 'rejected' | 'cancelled';
+type ApprovalFilterTab = 'pending' | 'my_approved' | 'cc_me';
 
 function getPermitApprovalStage(p: ConfinedSpacePermit): ApprovalStage | null {
-  if (p.status === 'draft' || p.status === 'withdrawn' || p.status === 'cancelled' || p.status === 'refused') return null;
+  if (p.status === 'draft' || p.status === 'withdrawn' || p.status === 'refused') return null;
+  if (p.status === 'cancelled') return 'cancelled';
   if (p.status === 'rejected') return 'rejected';
   if (
     p.status === 'approved' ||
@@ -80,12 +83,140 @@ function getPermitApprovalStage(p: ConfinedSpacePermit): ApprovalStage | null {
   return null;
 }
 
+function matchesCurrentIdentity(
+  identity: ResolvedSessionIdentity,
+  record: {
+    userId?: number | string;
+    username?: string;
+    empId?: string;
+    empCode?: string;
+    name?: string;
+  }
+): boolean {
+  if (identity.user?.userId !== undefined && record.userId !== undefined && String(identity.user.userId) === String(record.userId)) {
+    return true;
+  }
+  if (identity.username && record.username && identity.username.trim().toLowerCase() === record.username.trim().toLowerCase()) {
+    return true;
+  }
+  if (identity.empId && record.empId && identity.empId.trim() === record.empId.trim()) {
+    return true;
+  }
+  if (identity.empCode && record.empCode && identity.empCode.trim().toLowerCase() === record.empCode.trim().toLowerCase()) {
+    return true;
+  }
+  if (identity.displayName && record.name) {
+    const target = identity.displayName.trim();
+    const rawName = record.name.trim();
+    if (
+      target &&
+      (rawName === target ||
+        rawName.startsWith(`${target} `) ||
+        rawName.startsWith(`${target}(`) ||
+        rawName.startsWith(`${target}（`) ||
+        rawName.includes(`${target}(`) ||
+        rawName.includes(`${target}（`))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPermitPendingApproval(p: ConfinedSpacePermit): boolean {
+  return (
+    p.status === 'pending_approval' &&
+    getPermitGasApprovalGate(p).allowed &&
+    p.approvalSteps.some(s => s.stepType !== 'cc' && s.status === 'pending')
+  );
+}
+
+function isPermitMyApproved(p: ConfinedSpacePermit, identity: ResolvedSessionIdentity): boolean {
+  if (p.status === 'draft') return false;
+
+  const matchedStep = p.approvalSteps.some(
+    s =>
+      s.stepType !== 'cc' &&
+      (s.status === 'approved' || s.status === 'rejected') &&
+      matchesCurrentIdentity(identity, {
+        userId: s.approverUserId,
+        username: s.approverUsername,
+        empId: s.approverEmpId,
+        empCode: s.approverEmpCode,
+        name: s.approverName
+      })
+  );
+  if (matchedStep) return true;
+
+  const approvalActions = new Set([
+    'approved',
+    'rejected',
+    'refused',
+    'transferred',
+    'countersigned',
+    'accepted',
+    'acceptance_returned',
+    'forced_stop'
+  ]);
+  const history = getPermitApprovalHistory(p);
+  return history.some(
+    item =>
+      approvalActions.has(item.action) &&
+      matchesCurrentIdentity(identity, {
+        userId: item.operatorUserId,
+        username: item.operatorUsername,
+        empId: item.operatorEmpId,
+        empCode: item.operatorEmpCode,
+        name: item.operatorName
+      })
+  );
+}
+
+function isPermitCcToMe(p: ConfinedSpacePermit, identity: ResolvedSessionIdentity): boolean {
+  if (p.status === 'draft' || p.status === 'withdrawn') return false;
+
+  const deliveredCcSteps = p.approvalSteps.filter(s => s.stepType === 'cc' && s.status === 'approved');
+  if (deliveredCcSteps.length === 0) return false;
+
+  return deliveredCcSteps.some(ccStep => {
+    if (Array.isArray(ccStep.ccRecipients) && ccStep.ccRecipients.length > 0) {
+      return ccStep.ccRecipients.some(r =>
+        matchesCurrentIdentity(identity, {
+          userId: r.userId,
+          username: r.userName,
+          empId: r.empId,
+          empCode: r.empCode,
+          name: r.empName
+        })
+      );
+    }
+
+    if (
+      ccStep.approverName &&
+      ((identity.displayName && ccStep.approverName.includes(identity.displayName)) ||
+        (identity.empCode && ccStep.approverName.includes(identity.empCode)))
+    ) {
+      return true;
+    }
+
+    if (
+      ccStep.roleName === '安全环保部区域安全员' &&
+      identity.user &&
+      isUserAssignedRegionalSafetyForProject(identity.user, p.projectId)
+    ) {
+      return true;
+    }
+
+    return false;
+  });
+}
+
 export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProps) {
   const [permits, setPermits] = useState<ConfinedSpacePermit[]>(() => getStoredConfinedPermits());
   const [confinedWorkfaces, setConfinedWorkfaces] = useState<WorkfaceRecord[]>(() => getAvailableConfinedWorkfaces());
   const [systemUsers, setSystemUsers] = useState<SystemUser[]>(() => getReconciledSystemUsers());
   const [personnelList, setPersonnelList] = useState<DhrPersonnelItem[]>(() => getStoredPersonnelList());
-  const [activeFilterTab, setActiveFilterTab] = useState<ApprovalFilterTab>('all');
+  const [activeFilterTab, setActiveFilterTab] = useState<ApprovalFilterTab>('pending');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [levelFilter, setLevelFilter] = useState<string>('all');
 
@@ -202,7 +333,8 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
         APP_EVENTS.WORKFACES_CHANGED,
         APP_EVENTS.SYSTEM_USERS_UPDATED,
         APP_EVENTS.PERSONNEL_UPDATED,
-        APP_EVENTS.DEPARTMENTS_UPDATED
+        APP_EVENTS.DEPARTMENTS_UPDATED,
+        APP_EVENTS.SHIPYARD_PROJECTS_UPDATED
       ],
       handleSync
     );
@@ -395,37 +527,35 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
     return map;
   }, [permits, currentUser, systemUsers, personnelList]);
 
-  // 统计口径（严格按“先检测后审批”顺序：全部、待审批、审批中、已通过、已驳回）
+  // 统计口径：待审批、我的审批、抄送我的
   const stats = useMemo(() => {
     let pendingCount = 0;
-    let inProgressCount = 0;
-    let passedTotalCount = 0;
-    let rejectedCount = 0;
+    let myApprovedCount = 0;
+    let ccMeCount = 0;
 
     permits.forEach(p => {
-      const stage = getPermitApprovalStage(p);
-      if (stage === 'pending') pendingCount += 1;
-      else if (stage === 'in_progress') inProgressCount += 1;
-      else if (stage === 'approved') passedTotalCount += 1;
-      else if (stage === 'rejected') rejectedCount += 1;
+      if (isPermitPendingApproval(p)) pendingCount += 1;
+      if (isPermitMyApproved(p, currentIdentity)) myApprovedCount += 1;
+      if (isPermitCcToMe(p, currentIdentity)) ccMeCount += 1;
     });
 
     return {
       pendingCount,
-      inProgressCount,
-      passedTotalCount,
-      rejectedCount,
-      totalCount: pendingCount + inProgressCount + passedTotalCount + rejectedCount
+      myApprovedCount,
+      ccMeCount
     };
-  }, [permits]);
+  }, [permits, currentIdentity]);
 
   // 过滤列表
   const filteredPermits = useMemo(() => {
-    return permits.filter(p => {
-      const stage = getPermitApprovalStage(p);
-      if (!stage) return false;
-
-      if (activeFilterTab !== 'all' && stage !== activeFilterTab) return false;
+    const matched = permits.filter(p => {
+      if (activeFilterTab === 'pending') {
+        if (!isPermitPendingApproval(p)) return false;
+      } else if (activeFilterTab === 'my_approved') {
+        if (!isPermitMyApproved(p, currentIdentity)) return false;
+      } else if (activeFilterTab === 'cc_me') {
+        if (!isPermitCcToMe(p, currentIdentity)) return false;
+      }
 
       if (levelFilter !== 'all' && p.level !== levelFilter) return false;
 
@@ -442,30 +572,25 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
 
       return true;
     });
-  }, [permits, activeFilterTab, levelFilter, searchKeyword]);
+
+    if (activeFilterTab === 'pending') {
+      return [...matched].sort((a, b) => {
+        const aCan = permitAuthMap.get(a.id)?.canApprove ? 1 : 0;
+        const bCan = permitAuthMap.get(b.id)?.canApprove ? 1 : 0;
+        return bCan - aCan;
+      });
+    }
+
+    return matched;
+  }, [permits, activeFilterTab, currentIdentity, levelFilter, searchKeyword, permitAuthMap]);
 
   return (
     <div className="space-y-4">
       {/* 主工作区：筛选栏 + 审批流程队列 */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          {/* 页签筛选：全部、待审批、审批中、已通过、已驳回 */}
+          {/* 页签筛选：待审批（默认）、我的审批、抄送我的 */}
           <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-lg text-xs">
-            <button
-              type="button"
-              onClick={() => setActiveFilterTab('all')}
-              className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeFilterTab === 'all'
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span>全部</span>
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-200 text-slate-700 font-mono">
-                {stats.totalCount}
-              </span>
-            </button>
-
             <button
               type="button"
               onClick={() => setActiveFilterTab('pending')}
@@ -483,46 +608,31 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
 
             <button
               type="button"
-              onClick={() => setActiveFilterTab('in_progress')}
+              onClick={() => setActiveFilterTab('my_approved')}
               className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeFilterTab === 'in_progress'
+                activeFilterTab === 'my_approved'
                   ? 'bg-white text-blue-700 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span>审批中</span>
+              <span>我的审批</span>
               <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-blue-100 text-blue-800 font-mono">
-                {stats.inProgressCount}
+                {stats.myApprovedCount}
               </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveFilterTab('approved')}
+              onClick={() => setActiveFilterTab('cc_me')}
               className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeFilterTab === 'approved'
-                  ? 'bg-white text-emerald-700 shadow-2xs'
+                activeFilterTab === 'cc_me'
+                  ? 'bg-white text-cyan-700 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span>已通过</span>
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-100 text-emerald-800 font-mono">
-                {stats.passedTotalCount}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveFilterTab('rejected')}
-              className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeFilterTab === 'rejected'
-                  ? 'bg-white text-orange-700 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span>已驳回</span>
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-orange-100 text-orange-700 font-mono">
-                {stats.rejectedCount}
+              <span>抄送我的</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-cyan-100 text-cyan-800 font-mono">
+                {stats.ccMeCount}
               </span>
             </button>
           </div>
@@ -577,13 +687,18 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
                 title="可切换实名账号体验对应独立审批权限"
               >
                 {switchableApproverUsers.map(u => {
+                  const isRegional = isUserAssignedRegionalSafetyForProject(u);
                   const perms = (u.permitApprovalRoles || [])
                     .slice(0, 1)
                     .map(r => PERMIT_APPROVAL_ROLE_OPTIONS.find(o => o.id === r)?.shortLabel || r)
                     .join('');
                   const suffix = (u.permitApprovalRoles?.length || 0) >= 4
                     ? '全节点'
-                    : perms || '无审批权';
+                    : isRegional && !perms
+                      ? '区域安全员'
+                      : isRegional && perms === '完工验收'
+                        ? '区域安全员'
+                        : perms || '无审批权';
                   return (
                     <option key={u.userName} value={u.userName}>
                       {u.nickName} ({suffix})
@@ -617,8 +732,20 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
                 <tr>
                   <td colSpan={10} className="py-14 text-center text-slate-400">
                     <FileSignature className="w-9 h-9 mx-auto mb-2 text-slate-300" />
-                    <div className="text-xs font-semibold text-slate-500">当前分类下暂无需要处理的作业票</div>
-                    <div className="text-[11px] text-slate-400 mt-1">新建作业票需先在「气体检测管理」完成检测并达标后，自动流转进入待审批队列</div>
+                    <div className="text-xs font-semibold text-slate-500">
+                      {activeFilterTab === 'pending'
+                        ? '当前暂无待审批的作业票'
+                        : activeFilterTab === 'my_approved'
+                          ? '当前账号暂无已审批记录'
+                          : '当前账号暂无抄送给我的作业票'}
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-1">
+                      {activeFilterTab === 'pending'
+                        ? '新建作业票需先在「气体检测管理」完成检测并达标后，自动流转进入待审批队列'
+                        : activeFilterTab === 'my_approved'
+                          ? '您参与同意、驳回等签批处理的作业票将自动归档展示在此处'
+                          : '二级有限空间作业票审批通过后，系统将自动抄送项目区域安全员知会'}
+                    </div>
                   </td>
                 </tr>
               ) : (
@@ -820,6 +947,11 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
                             >
                               <RotateCcw className="w-3 h-3 text-orange-600" />
                               <span>已驳回</span>
+                            </span>
+                          )}
+                          {approvalStage === 'cancelled' && (
+                            <span className="inline-flex items-center px-2 py-0.5 bg-zinc-100 text-zinc-700 border border-zinc-300 rounded-md font-bold text-[11px]">
+                              已作废
                             </span>
                           )}
                         </td>

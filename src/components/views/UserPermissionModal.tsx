@@ -3,8 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * 作业票审批权限配置弹窗
- * 1. 仅维护用户的有限空间作业票审批/验收权限（菜单等其他权限由角色管理单独配置）
- * 2. 当勾选「安全环保部区域安全员」时，必须关联分管区域的船舶项目
+ * 仅维护用户的有限空间作业票审批/验收权限（区域安全员在「船舶建造 → 船舶项目」中关联配置）
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
@@ -13,8 +12,7 @@ import {
   FileSignature,
   CheckCircle2,
   AlertTriangle,
-  Link2,
-  Ship
+  Link2
 } from 'lucide-react';
 import {
   SystemUser,
@@ -28,8 +26,6 @@ import {
   getPersonnelStatusLabel,
   formatPersonnelShortDept
 } from '@/src/data/userPersonnelLink';
-import { getStoredProjects } from '@/src/data/mockProjects';
-import { CreatedProjectData } from './CreateProjectModal';
 
 interface UserPermissionModalProps {
   isOpen: boolean;
@@ -39,12 +35,9 @@ interface UserPermissionModalProps {
     userId: number | string,
     payload: {
       permitApprovalRoles: PermitApprovalRole[];
-      managedProjectIds: string[];
     }
   ) => void;
 }
-
-const REGIONAL_SAFETY_ROLE: PermitApprovalRole = '安全环保部区域安全员';
 
 export function UserPermissionModal({
   isOpen,
@@ -53,20 +46,14 @@ export function UserPermissionModal({
   onSave
 }: UserPermissionModalProps) {
   const [permitApprovalRoles, setPermitApprovalRoles] = useState<PermitApprovalRole[]>(
-    () => user?.permitApprovalRoles || []
+    () => (user?.permitApprovalRoles || []).filter(r => ALL_PERMIT_APPROVAL_ROLES.includes(r))
   );
-  const [managedProjectIds, setManagedProjectIds] = useState<string[]>(
-    () => user?.managedProjectIds || []
-  );
-  const [projects, setProjects] = useState<CreatedProjectData[]>([]);
-  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen || !user) return;
-    setPermitApprovalRoles(user.permitApprovalRoles || []);
-    setManagedProjectIds(user.managedProjectIds || []);
-    setProjects(getStoredProjects());
-    setFormError(null);
+    setPermitApprovalRoles(
+      (user.permitApprovalRoles || []).filter(r => ALL_PERMIT_APPROVAL_ROLES.includes(r))
+    );
   }, [isOpen, user]);
 
   const linkedPerson = useMemo(() => {
@@ -74,46 +61,20 @@ export function UserPermissionModal({
     return getStoredPersonnelList().find(p => p.empID === user.empId) || null;
   }, [isOpen, user?.empId]);
 
-  const activeProjects = useMemo(
-    () => projects.filter(p => p.status !== 'completed'),
-    [projects]
-  );
-
   if (!isOpen || !user) return null;
 
-  const hasRegionalSafety = permitApprovalRoles.includes(REGIONAL_SAFETY_ROLE);
   const allSelected = permitApprovalRoles.length === ALL_PERMIT_APPROVAL_ROLES.length;
 
   const toggleApprovalRole = (r: PermitApprovalRole) => {
-    setFormError(null);
-    setPermitApprovalRoles(prev => {
-      const next = prev.includes(r) ? prev.filter(x => x !== r) : [...prev, r];
-      if (r === REGIONAL_SAFETY_ROLE && !next.includes(REGIONAL_SAFETY_ROLE)) {
-        setManagedProjectIds([]);
-      }
-      return next;
-    });
-  };
-
-  const toggleProject = (projectId: string) => {
-    setFormError(null);
-    setManagedProjectIds(prev =>
-      prev.includes(projectId) ? prev.filter(id => id !== projectId) : [...prev, projectId]
+    setPermitApprovalRoles(prev =>
+      prev.includes(r) ? prev.filter(x => x !== r) : [...prev, r]
     );
   };
 
   const handleConfirm = (e: React.FormEvent) => {
     e.preventDefault();
-    setFormError(null);
-
-    if (hasRegionalSafety && managedProjectIds.length === 0) {
-      setFormError('选择「安全环保部区域安全员」时，请至少选择 1 个分管区域船舶项目');
-      return;
-    }
-
     onSave(user.userId ?? user.userName, {
-      permitApprovalRoles,
-      managedProjectIds: hasRegionalSafety ? managedProjectIds : []
+      permitApprovalRoles
     });
     onClose();
   };
@@ -132,7 +93,7 @@ export function UserPermissionModal({
                 作业票审批权限配置 · {user.nickName || user.name}（{user.userName || user.username}）
               </h3>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                仅配置作业票审批与验收节点权限（菜单等功能权限由角色管理维护）
+                仅配置作业票审批与验收节点权限（区域安全员请在「船舶建造 → 船舶项目」中关联配置）
               </p>
             </div>
           </div>
@@ -147,13 +108,6 @@ export function UserPermissionModal({
 
         {/* 内容区 */}
         <form id="approvalPermissionForm" onSubmit={handleConfirm} className="p-6 space-y-4 overflow-y-auto flex-1 text-xs">
-          {formError && (
-            <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2 font-semibold">
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-              <span>{formError}</span>
-            </div>
-          )}
-
           {/* 关联人员状态提示 */}
           {linkedPerson ? (
             <div className={`px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 ${
@@ -194,10 +148,8 @@ export function UserPermissionModal({
               <button
                 type="button"
                 onClick={() => {
-                  setFormError(null);
                   if (allSelected) {
                     setPermitApprovalRoles([]);
-                    setManagedProjectIds([]);
                   } else {
                     setPermitApprovalRoles([...ALL_PERMIT_APPROVAL_ROLES]);
                   }
@@ -211,7 +163,6 @@ export function UserPermissionModal({
             <div className="space-y-2">
               {PERMIT_APPROVAL_ROLE_OPTIONS.map(opt => {
                 const checked = permitApprovalRoles.includes(opt.id);
-                const isRegional = opt.id === REGIONAL_SAFETY_ROLE;
 
                 return (
                   <div
@@ -241,83 +192,6 @@ export function UserPermissionModal({
                         </p>
                       </div>
                     </label>
-
-                    {/* 选中「安全环保部区域安全员」时展开：分管区域船舶项目关联 */}
-                    {isRegional && checked && (
-                      <div className="mx-3 mb-3 pt-2.5 border-t border-blue-200/80 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 font-bold text-slate-800 text-[11px]">
-                            <Ship className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                            <span>
-                              分管区域船舶项目关联 <span className="text-rose-500">*</span>
-                            </span>
-                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white border border-amber-200 text-amber-700">
-                              已选 {managedProjectIds.length} 项
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2 text-[11px]">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setFormError(null);
-                                setManagedProjectIds(activeProjects.map(p => p.id));
-                              }}
-                              className="text-blue-600 hover:text-blue-800 font-medium cursor-pointer"
-                            >
-                              全选在建项目
-                            </button>
-                            {managedProjectIds.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setManagedProjectIds([])}
-                                className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                              >
-                                清空
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-1.5 max-h-44 overflow-y-auto pr-0.5">
-                          {projects.map(proj => {
-                            const projChecked = managedProjectIds.includes(proj.id);
-                            const isCompleted = proj.status === 'completed';
-                            return (
-                              <label
-                                key={proj.id}
-                                className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-[11px] cursor-pointer transition-colors ${
-                                  projChecked
-                                    ? 'bg-amber-50/80 border-amber-300 text-slate-900 font-semibold'
-                                    : 'bg-white border-slate-200 text-slate-700 hover:border-amber-200'
-                                }`}
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <input
-                                    type="checkbox"
-                                    checked={projChecked}
-                                    onChange={() => toggleProject(proj.id)}
-                                    className="w-3.5 h-3.5 rounded text-amber-600 focus:ring-amber-500 cursor-pointer shrink-0"
-                                  />
-                                  <span className="truncate" title={proj.name}>{proj.name}</span>
-                                </div>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  {proj.dockingArea && (
-                                    <span className="text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded">
-                                      {proj.dockingArea}
-                                    </span>
-                                  )}
-                                  {isCompleted && (
-                                    <span className="text-[10px] text-slate-400 bg-slate-100 px-1.5 py-0.2 rounded">
-                                      已竣工
-                                    </span>
-                                  )}
-                                </div>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
                   </div>
                 );
               })}

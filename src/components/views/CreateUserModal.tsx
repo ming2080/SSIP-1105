@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * 新增 / 编辑系统用户弹窗（精简版）
- * 核心：账号基础信息 + 人员库 1:0..1 关联 + 系统角色（自动对应作业票审批节点）
+ * 核心：账号基础信息 + 人员库 1:0..1 关联（角色与审批权限均在列表操作栏独立分配）
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
@@ -16,11 +16,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { DhrPersonnelItem } from '@/src/data/dhrPersonnelData';
-import {
-  SystemUser,
-  SystemUserRole,
-  ROLE_MENU_DEFAULTS
-} from '@/src/data/userManagementData';
+import { SystemUser } from '@/src/data/userManagementData';
 import {
   getStoredPersonnelList,
   getReconciledSystemUsers,
@@ -28,7 +24,6 @@ import {
   isPersonnelActive
 } from '@/src/data/userPersonnelLink';
 import { getStoredDepartments, flattenDepartments } from '@/src/data/departmentData';
-import { ViewType } from '@/src/types';
 
 interface CreateUserModalProps {
   isOpen: boolean;
@@ -63,8 +58,6 @@ export function CreateUserModal({
   const [deptName, setDeptName] = useState('安环部');
   const [phonenumber, setPhonenumber] = useState('');
   const [password, setPassword] = useState('123456');
-  const [role, setRole] = useState<SystemUserRole>('车间主任/班组长');
-  const [defaultView, setDefaultView] = useState<ViewType>('dashboard');
   const [status, setStatus] = useState<'0' | '1'>('0');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -88,8 +81,6 @@ export function CreateUserModal({
       setDeptName(editingUser.deptName || '安环部');
       setPhonenumber(editingUser.phonenumber || editingUser.phone || '');
       setPassword(editingUser.password || '123456');
-      setRole((editingUser.role || '造船项目管理员') as SystemUserRole);
-      setDefaultView(editingUser.defaultView || 'dashboard');
       setStatus((editingUser.status === '1' || editingUser.status === 'disabled') ? '1' : '0');
       setShowPersonnelPicker(false);
       return;
@@ -108,8 +99,6 @@ export function CreateUserModal({
       setDeptName(formatPersonnelShortDept(preTarget.deptname) || preTarget.deptname);
       setPhonenumber(preTarget.cellphone || '');
       setPassword('123456');
-      setRole('普通作业员');
-      setDefaultView('dashboard');
       setStatus(isPersonnelActive(preTarget) ? '0' : '1');
       setShowPersonnelPicker(false);
     } else {
@@ -120,8 +109,6 @@ export function CreateUserModal({
       setDeptName('安环部');
       setPhonenumber('');
       setPassword('123456');
-      setRole('普通作业员');
-      setDefaultView('dashboard');
       setStatus('0');
       setShowPersonnelPicker(false);
     }
@@ -203,12 +190,6 @@ export function CreateUserModal({
       return setFormError(`该人员已绑定账号【${owner?.userName}】，不可重复绑定`);
     }
 
-    const preset = ROLE_MENU_DEFAULTS[role] || ROLE_MENU_DEFAULTS['造船项目管理员'];
-    const basePerms = editingUser?.menuPermissions?.length ? editingUser.menuPermissions : preset.menuPermissions;
-    const ensuredPerms = basePerms.includes(defaultView)
-      ? basePerms
-      : Array.from(new Set([...basePerms, defaultView]));
-
     onSave({
       userName: trimmedUser,
       username: trimmedUser,
@@ -224,12 +205,14 @@ export function CreateUserModal({
       empCode: boundPerson ? (boundPerson.empcode || boundPerson.empID) : undefined,
       empName: boundPerson ? boundPerson.name : undefined,
       empPostName: boundPerson ? boundPerson.gwName : undefined,
-      role,
+      // 系统角色与菜单权限仅在列表「分配角色」操作中维护；新增时不设定角色，编辑时保持原值
+      role: editingUser ? editingUser.role : undefined,
+      roles: editingUser ? (editingUser.roles ?? (editingUser.role ? [editingUser.role] : [])) : [],
       // 审批权限与分管船舶项目仅在「审批权限」弹窗维护，编辑用户时不改动
       permitApprovalRoles: editingUser?.permitApprovalRoles ?? [],
       managedProjectIds: editingUser?.managedProjectIds ?? [],
-      menuPermissions: ensuredPerms,
-      defaultView,
+      menuPermissions: editingUser?.menuPermissions ?? [],
+      defaultView: editingUser?.defaultView,
       remarks: editingUser?.remarks || '平台登录账号'
     });
 
@@ -250,7 +233,7 @@ export function CreateUserModal({
                 {editingUser ? `修改用户 (${editingUser.userName || editingUser.username})` : '新增系统用户'}
               </h3>
               <p className="text-[11px] text-slate-500">
-                维护账号基础信息与人员档案关联（作业票审批权限请在列表「审批权限」中配置）
+                维护账号基础信息与人员档案关联（角色与审批权限请在列表操作中单独配置）
               </p>
             </div>
           </div>
@@ -473,42 +456,6 @@ export function CreateUserModal({
                   <span className="text-slate-500">停用</span>
                 </label>
               </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3.5 pt-1 border-t border-slate-100">
-            <div className="space-y-1">
-              <label className="block font-medium text-slate-700">系统角色（菜单模板）</label>
-              <select
-                value={role}
-                onChange={e => {
-                  const nextRole = e.target.value as SystemUserRole;
-                  setRole(nextRole);
-                  const preset = ROLE_MENU_DEFAULTS[nextRole];
-                  if (preset) setDefaultView(preset.defaultView);
-                }}
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:border-blue-500 text-xs bg-white"
-              >
-                {(Object.keys(ROLE_MENU_DEFAULTS) as SystemUserRole[]).map(r => (
-                  <option key={r} value={r}>{r}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <label className="block font-medium text-slate-700">登录后默认进入</label>
-              <select
-                value={defaultView}
-                onChange={e => setDefaultView(e.target.value as ViewType)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:border-blue-500 text-xs bg-white"
-              >
-                <option value="dashboard">驾驶舱（管理工作台）</option>
-                <option value="job_approval">作业票审批</option>
-                <option value="projects">船舶项目</option>
-                <option value="personnel_mgmt">人员管理</option>
-                <option value="exhibition_dashboard">驾驶舱（展示）· 默认全屏</option>
-                <option value="exhibition_workface">作业看板（展示）· 默认全屏</option>
-              </select>
             </div>
           </div>
         </form>

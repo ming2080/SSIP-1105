@@ -1,43 +1,47 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * 驾驶舱深色科技感 HUD 通用面板容器组件
+ */
+
 import React from 'react';
 
-// 圆角科技风格面板容器组件
-export const SciFiPanel: React.FC<{
+export interface SciFiPanelProps {
   title: string;
   icon?: React.ReactNode;
   extra?: React.ReactNode;
-  children: React.ReactNode;
   className?: string;
-  bodyClassName?: string;
-}> = ({ title, icon, extra, children, className = '', bodyClassName = '' }) => (
-  <div
-    onClick={(e) => e.stopPropagation()}
-    className={`relative bg-[#061833]/85 border border-[#1f4a7c]/80 flex flex-col backdrop-blur-md shadow-[0_4px_24px_rgba(0,0,0,0.5),inset_0_0_20px_rgba(31,74,124,0.35)] rounded-2xl overflow-hidden shrink-0 transition-all duration-300 ${className}`}
-  >
-    {/* 四个圆角发光弧线微光装饰 */}
-    <div className="absolute top-1.5 left-1.5 w-3 h-3 border-t-2 border-l-2 border-[#00d2ff]/80 rounded-tl-lg pointer-events-none z-20"></div>
-    <div className="absolute top-1.5 right-1.5 w-3 h-3 border-t-2 border-r-2 border-[#00d2ff]/80 rounded-tr-lg pointer-events-none z-20"></div>
-    <div className="absolute bottom-1.5 left-1.5 w-3 h-3 border-b-2 border-l-2 border-[#00d2ff]/80 rounded-bl-lg pointer-events-none z-20"></div>
-    <div className="absolute bottom-1.5 right-1.5 w-3 h-3 border-b-2 border-r-2 border-[#00d2ff]/80 rounded-br-lg pointer-events-none z-20"></div>
+  children: React.ReactNode;
+}
 
-    {/* 面板顶部标题栏 */}
-    <div className="flex items-center justify-between px-[clamp(10px,0.9vw,16px)] py-[clamp(6px,0.65vh,10px)] border-b border-[#1f4a7c]/60 bg-gradient-to-r from-[#0c315e]/80 via-[#0a264a]/50 to-transparent relative z-10 whitespace-nowrap shrink-0">
-      <div className="flex items-center gap-2 min-w-0">
-        <div className="text-[#00d2ff] flex items-center justify-center shrink-0">
-          {icon || <div className="w-2 h-2 bg-[#00d2ff] rounded-full"></div>}
+export function SciFiPanel({ title, icon, extra, className = '', children }: SciFiPanelProps) {
+  return (
+    <section
+      className={`relative flex flex-col min-h-0 overflow-hidden rounded-2xl bg-[#061833]/84 border border-[#1f4a7c]/85 shadow-[0_8px_28px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(0,210,255,0.18)] backdrop-blur-md ${className}`}
+    >
+      {/* 四角科技装饰折线 */}
+      <span className="pointer-events-none absolute top-0 left-0 w-3 h-3 border-t-2 border-l-2 border-[#00d2ff]/80 rounded-tl-xl" />
+      <span className="pointer-events-none absolute top-0 right-0 w-3 h-3 border-t-2 border-r-2 border-[#00d2ff]/80 rounded-tr-xl" />
+      <span className="pointer-events-none absolute bottom-0 left-0 w-3 h-3 border-b-2 border-l-2 border-[#00d2ff]/60 rounded-bl-xl" />
+      <span className="pointer-events-none absolute bottom-0 right-0 w-3 h-3 border-b-2 border-r-2 border-[#00d2ff]/60 rounded-br-xl" />
+
+      {/* 面板标题栏 */}
+      <header className="relative flex items-center justify-between gap-2 px-3 py-2 border-b border-[#1f4a7c]/70 bg-gradient-to-r from-[#0b2a54]/90 via-[#082042]/75 to-transparent shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-1 h-3.5 rounded-full bg-gradient-to-b from-[#00e5ff] to-[#0284c7] shadow-[0_0_8px_rgba(0,210,255,0.85)] shrink-0" />
+          {icon && <span className="text-[#00d2ff] shrink-0 flex items-center">{icon}</span>}
+          <h3 className="text-[clamp(11px,0.82vw,14px)] font-bold tracking-wide text-[#e8f4ff] truncate">
+            {title}
+          </h3>
         </div>
-        <h3 className="text-[#e2f1ff] text-[clamp(12px,0.82vw,15px)] font-bold tracking-wider drop-shadow-[0_0_6px_rgba(0,210,255,0.4)] whitespace-nowrap truncate">
-          {title}
-        </h3>
-      </div>
+        {extra && <div className="shrink-0 flex items-center">{extra}</div>}
+      </header>
 
-      <div className="flex items-center gap-1.5 shrink-0">
-        {extra || null}
+      {/* 面板主体内容 */}
+      <div className="flex-1 min-h-0 flex flex-col px-3 py-2 overflow-hidden">
+        {children}
       </div>
-    </div>
-
-    {/* 面板内容区域 */}
-    <div className={`flex-1 min-h-0 p-[clamp(8px,0.75vw,14px)] overflow-hidden flex flex-col relative z-10 ${bodyClassName}`}>
-      {children}
-    </div>
-  </div>
-);
+    </section>
+  );
+}

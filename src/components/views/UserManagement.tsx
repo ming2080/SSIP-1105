@@ -22,12 +22,16 @@ import {
   ChevronDown,
   FolderTree,
   ShieldCheck,
-  Link2
+  Link2,
+  UserCog
 } from 'lucide-react';
 import {
   SystemUser,
+  SystemUserRole,
   PermitApprovalRole,
-  PERMIT_APPROVAL_ROLE_OPTIONS
+  PERMIT_APPROVAL_ROLE_OPTIONS,
+  ROLE_CONFIGS,
+  ROLE_MENU_DEFAULTS
 } from '@/src/data/userManagementData';
 import { DhrPersonnelItem } from '@/src/data/dhrPersonnelData';
 import {
@@ -48,7 +52,7 @@ import { APP_EVENTS, onAppEvents } from '@/src/lib/eventBus';
 import { CreateUserModal } from './CreateUserModal';
 import { ResetPasswordModal } from './ResetPasswordModal';
 import { UserPermissionModal } from './UserPermissionModal';
-import { getStoredProjects } from '@/src/data/mockProjects';
+import { UserRoleModal } from './UserRoleModal';
 
 interface UserManagementProps {
   onNavigateToPersonnel?: () => void;
@@ -97,12 +101,6 @@ export function UserManagement({
     [personnelList]
   );
 
-  const projectNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    getStoredProjects().forEach(p => map.set(p.id, p.name));
-    return map;
-  }, [userList]);
-
   // 查询过滤条件
   const [queryUserName, setQueryUserName] = useState('');
   const [queryPhone, setQueryPhone] = useState('');
@@ -128,6 +126,10 @@ export function UserManagement({
   // 权限配置弹窗状态
   const [isPermissionModalOpen, setIsPermissionModalOpen] = useState(false);
   const [permissionUser, setPermissionUser] = useState<SystemUser | null>(null);
+
+  // 分配角色弹窗状态
+  const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
+  const [roleAssignUser, setRoleAssignUser] = useState<SystemUser | null>(null);
 
   // 消息提示轻量 Toast
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -223,7 +225,7 @@ export function UserManagement({
       };
 
       saveUsers([newUser, ...userList]);
-      showToast(`已成功新增系统用户【${newUser.userName}】`);
+      showToast(`已成功新增系统用户【${newUser.userName}】，可在操作栏为其分配角色`);
     }
   };
 
@@ -244,12 +246,11 @@ export function UserManagement({
     showToast(`用户【${resetPwdUser?.userName}】登录密码已重置成功！`);
   };
 
-  // 保存用户的作业票审批权限及区域安全员分管船舶项目（其他菜单权限由角色管理维护）
+  // 保存用户的作业票审批权限（区域安全员在船舶项目中关联配置）
   const handleSavePermissions = (
     userId: number | string,
     payload: {
       permitApprovalRoles: PermitApprovalRole[];
-      managedProjectIds: string[];
     }
   ) => {
     const updatedList = userList.map(u => {
@@ -257,14 +258,46 @@ export function UserManagement({
       if (isMatch) {
         return {
           ...u,
-          permitApprovalRoles: payload.permitApprovalRoles,
-          managedProjectIds: payload.managedProjectIds
+          permitApprovalRoles: payload.permitApprovalRoles
         };
       }
       return u;
     });
     saveUsers(updatedList);
     showToast(`已更新【${permissionUser?.nickName || permissionUser?.userName}】的作业票审批权限`);
+  };
+
+  // 保存用户的系统角色分配（同步对应角色的菜单权限模板）
+  const handleSaveUserRoles = (userId: number | string, roles: SystemUserRole[]) => {
+    const primaryRole = roles[0];
+    const mergedMenuPermissions = Array.from(
+      new Set(roles.flatMap(r => ROLE_MENU_DEFAULTS[r]?.menuPermissions || []))
+    );
+    const resolvedDefaultView = primaryRole
+      ? ROLE_MENU_DEFAULTS[primaryRole]?.defaultView
+      : 'dashboard';
+
+    const updatedList = userList.map(u => {
+      const isMatch = (u.userId !== undefined && u.userId === userId) || u.userName === userId;
+      if (isMatch) {
+        return {
+          ...u,
+          role: primaryRole,
+          roles,
+          menuPermissions: mergedMenuPermissions,
+          defaultView: resolvedDefaultView
+        };
+      }
+      return u;
+    });
+
+    saveUsers(updatedList);
+    const targetName = roleAssignUser?.nickName || roleAssignUser?.userName || '';
+    if (roles.length > 0) {
+      showToast(`已为【${targetName}】分配角色：${roles.join('、')}`);
+    } else {
+      showToast(`已清空【${targetName}】的系统角色`);
+    }
   };
 
   // 递归查找选中的部门名称及所有子部门
@@ -517,6 +550,7 @@ export function UserManagement({
                     <th className="py-3 px-3 font-medium whitespace-nowrap">用户名称</th>
                     <th className="py-3 px-3 font-medium whitespace-nowrap">用户昵称</th>
                     <th className="py-3 px-3 font-medium whitespace-nowrap">关联人员</th>
+                    <th className="py-3 px-3 font-medium whitespace-nowrap">用户角色</th>
                     <th className="py-3 px-3 font-medium whitespace-nowrap">审批权限</th>
                     <th className="py-3 px-3 font-medium whitespace-nowrap">部门</th>
                     <th className="py-3 px-3 font-medium whitespace-nowrap">手机号码</th>
@@ -527,7 +561,7 @@ export function UserManagement({
                 <tbody className="divide-y divide-slate-100 text-slate-700">
                   {filteredUsers.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-slate-400">
+                      <td colSpan={9} className="py-12 text-center text-slate-400">
                         <Users className="w-8 h-8 mx-auto mb-2 text-slate-300" />
                         <p>暂无符合条件的用户数据</p>
                       </td>
@@ -542,7 +576,12 @@ export function UserManagement({
                       const phone = user.phonenumber || user.phone || '';
                       const linkedPerson = user.empId ? personnelById.get(user.empId) : undefined;
                       const personActive = isPersonnelActive(linkedPerson);
-                      const approvalRoles = user.permitApprovalRoles || [];
+                      const assignedRoles: SystemUserRole[] = Array.isArray(user.roles)
+                        ? user.roles
+                        : (user.role ? [user.role] : []);
+                      const approvalRoles = (user.permitApprovalRoles || []).filter(
+                        r => r !== '安全环保部区域安全员'
+                      );
 
                       return (
                         <tr key={`${uId}-${uName}`} className="hover:bg-slate-50/80 transition-colors">
@@ -589,47 +628,70 @@ export function UserManagement({
                             )}
                           </td>
 
+                          {/* 独立分配的用户角色 */}
+                          <td className="py-2.5 px-3 max-w-[180px]">
+                            {assignedRoles.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {assignedRoles.slice(0, 2).map(r => (
+                                  <span
+                                    key={r}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium border whitespace-nowrap ${
+                                      ROLE_CONFIGS[r]?.badgeColor || 'bg-slate-100 text-slate-700 border-slate-200'
+                                    }`}
+                                    title={ROLE_CONFIGS[r]?.description || r}
+                                  >
+                                    {r}
+                                  </span>
+                                ))}
+                                {assignedRoles.length > 2 && (
+                                  <span
+                                    className="px-1.5 py-0.5 rounded text-[10px] bg-slate-100 text-slate-600 font-mono"
+                                    title={assignedRoles.join('、')}
+                                  >
+                                    +{assignedRoles.length - 2}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRoleAssignUser(user);
+                                  setIsRoleModalOpen(true);
+                                }}
+                                className="text-[11px] text-slate-400 hover:text-blue-600 underline decoration-dashed cursor-pointer whitespace-nowrap"
+                                title="点击分配用户角色"
+                              >
+                                未分配
+                              </button>
+                            )}
+                          </td>
+
                           {/* 独立维护的作业票审批权限 */}
                           <td className="py-2.5 px-3 max-w-[220px]">
                             {approvalRoles.length > 0 ? (
-                              <div className="space-y-1">
-                                <div className="flex flex-wrap gap-1">
-                                  {approvalRoles.slice(0, 2).map(ar => {
-                                    const meta = PERMIT_APPROVAL_ROLE_OPTIONS.find(o => o.id === ar);
-                                    return (
-                                      <span
-                                        key={ar}
-                                        className={`px-1.5 py-0.2 rounded text-[10px] font-medium border ${
-                                          meta?.badgeClass || 'bg-blue-50 text-blue-700 border-blue-200'
-                                        }`}
-                                        title={ar}
-                                      >
-                                        {meta?.shortLabel || ar}
-                                      </span>
-                                    );
-                                  })}
-                                  {approvalRoles.length > 2 && (
+                              <div className="flex flex-wrap gap-1">
+                                {approvalRoles.slice(0, 2).map(ar => {
+                                  const meta = PERMIT_APPROVAL_ROLE_OPTIONS.find(o => o.id === ar);
+                                  return (
                                     <span
-                                      className="px-1.5 py-0.2 rounded text-[10px] bg-slate-100 text-slate-600 font-mono"
-                                      title={approvalRoles.join('、')}
+                                      key={ar}
+                                      className={`px-1.5 py-0.2 rounded text-[10px] font-medium border ${
+                                        meta?.badgeClass || 'bg-blue-50 text-blue-700 border-blue-200'
+                                      }`}
+                                      title={ar}
                                     >
-                                      +{approvalRoles.length - 2}
+                                      {meta?.shortLabel || ar}
                                     </span>
-                                  )}
-                                </div>
-                                {approvalRoles.includes('安全环保部区域安全员') && (
-                                  <div
-                                    className="text-[10px] text-amber-700 truncate max-w-[200px]"
-                                    title={
-                                      (user.managedProjectIds || []).length > 0
-                                        ? `分管船舶项目：${(user.managedProjectIds || []).map(id => projectNameById.get(id) || id).join('、')}`
-                                        : '尚未关联分管船舶项目'
-                                    }
+                                  );
+                                })}
+                                {approvalRoles.length > 2 && (
+                                  <span
+                                    className="px-1.5 py-0.2 rounded text-[10px] bg-slate-100 text-slate-600 font-mono"
+                                    title={approvalRoles.join('、')}
                                   >
-                                    {(user.managedProjectIds || []).length > 0
-                                      ? `分管 ${(user.managedProjectIds || []).length} 个船舶项目`
-                                      : '未关联分管船舶项目'}
-                                  </div>
+                                    +{approvalRoles.length - 2}
+                                  </span>
                                 )}
                               </div>
                             ) : (
@@ -679,6 +741,19 @@ export function UserManagement({
 
                           <td className="py-2.5 px-3 text-right pr-3 whitespace-nowrap">
                             <div className="flex items-center justify-end gap-2.5 text-xs font-medium">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRoleAssignUser(user);
+                                  setIsRoleModalOpen(true);
+                                }}
+                                className="inline-flex items-center gap-0.5 text-teal-600 hover:text-teal-800 cursor-pointer"
+                                title="为用户分配系统角色"
+                              >
+                                <UserCog className="w-3.5 h-3.5" />
+                                <span>分配角色</span>
+                              </button>
+
                               <button
                                 type="button"
                                 onClick={() => {
@@ -771,6 +846,17 @@ export function UserManagement({
           setPermissionUser(null);
         }}
         onSave={handleSavePermissions}
+      />
+
+      {/* 分配角色弹窗 */}
+      <UserRoleModal
+        isOpen={isRoleModalOpen}
+        user={roleAssignUser}
+        onClose={() => {
+          setIsRoleModalOpen(false);
+          setRoleAssignUser(null);
+        }}
+        onSave={handleSaveUserRoles}
       />
 
     </div>

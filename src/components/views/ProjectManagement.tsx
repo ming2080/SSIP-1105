@@ -74,6 +74,9 @@ const initialMockProjects: CreatedProjectData[] = [
     startDate: '2026-03-01', 
     endDate: '2027-08-30', 
     manager: '王建国',
+    safetyOfficer: '黄潘增、李建峰',
+    regionalSafetyOfficerIds: ['huangpz', 'lijf'],
+    regionalSafetyOfficerNames: ['黄潘增', '李建峰'],
     shipCode: 'HULL-LNG-174',
     datum: 'Datum P0 (X:-120, Z:60)',
     dockingArea: '1号船台（2万吨船台）',
@@ -102,6 +105,9 @@ const initialMockProjects: CreatedProjectData[] = [
     startDate: '2026-09-01', 
     endDate: '2028-02-15', 
     manager: '李海波',
+    safetyOfficer: '黄潘增、李建峰',
+    regionalSafetyOfficerIds: ['huangpz', 'lijf'],
+    regionalSafetyOfficerNames: ['黄潘增', '李建峰'],
     shipCode: 'HULL-BOX-240',
     datum: 'Datum P2 (X:-220, Z:-110)',
     dockingArea: '2号码头 (移动码头)',
@@ -130,6 +136,9 @@ const initialMockProjects: CreatedProjectData[] = [
     startDate: '2025-11-10', 
     endDate: '2026-10-20', 
     manager: '张明',
+    safetyOfficer: '李建峰',
+    regionalSafetyOfficerIds: ['lijf'],
+    regionalSafetyOfficerNames: ['李建峰'],
     shipCode: 'HULL-VLCC-300',
     datum: 'Datum P4 (X:240, Z:-80)',
     dockingArea: '3号码头 (移动码头)',
@@ -158,6 +167,9 @@ const initialMockProjects: CreatedProjectData[] = [
     startDate: '2026-01-15',
     endDate: '2026-12-30',
     manager: '陈远',
+    safetyOfficer: '黄潘增、李建峰',
+    regionalSafetyOfficerIds: ['huangpz', 'lijf'],
+    regionalSafetyOfficerNames: ['黄潘增', '李建峰'],
     shipCode: 'HULL-BULK-082',
     datum: 'Datum P1 (X:-30, Z:60)',
     dockingArea: '6号船台（平船台）',
@@ -186,6 +198,9 @@ const initialMockProjects: CreatedProjectData[] = [
     startDate: '2025-05-01',
     endDate: '2026-04-18',
     manager: '林峰',
+    safetyOfficer: '黄潘增',
+    regionalSafetyOfficerIds: ['huangpz'],
+    regionalSafetyOfficerNames: ['黄潘增'],
     shipCode: 'HULL-PSV-075',
     datum: 'Datum P3 (X:10, Z:-40)',
     dockingArea: '5号码头 (移动码头 - 小型船只)',
@@ -639,6 +654,7 @@ export function ProjectManagement() {
                 <th className="px-4 py-3 font-semibold whitespace-nowrap">施工状态</th>
                 <th className="px-4 py-3 font-semibold whitespace-nowrap">当前版本 / 阶段</th>
                 <th className="px-4 py-3 font-semibold whitespace-nowrap">负责人</th>
+                <th className="px-4 py-3 font-semibold whitespace-nowrap">区域安全员</th>
                 <th className="px-4 py-3 font-semibold text-center whitespace-nowrap min-w-[320px] w-80">操作</th>
               </tr>
             </thead>
@@ -706,6 +722,40 @@ export function ProjectManagement() {
                   {/* 8. 负责人 */}
                   <td className="px-4 py-3.5 whitespace-nowrap align-middle">
                     <div className="text-xs text-slate-800 font-semibold">{project.manager}</div>
+                  </td>
+
+                  {/* 8.5 区域安全员 */}
+                  <td className="px-4 py-3.5 align-middle max-w-[180px]">
+                    {project.regionalSafetyOfficerNames && project.regionalSafetyOfficerNames.length > 0 ? (
+                      <div className="flex flex-wrap gap-1">
+                        {project.regionalSafetyOfficerNames.map(name => (
+                          <span
+                            key={name}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-medium whitespace-nowrap"
+                          >
+                            <ShieldCheck className="w-3 h-3 text-amber-600 shrink-0" />
+                            <span>{name}</span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : project.safetyOfficer ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-medium whitespace-nowrap">
+                        <ShieldCheck className="w-3 h-3 text-amber-600 shrink-0" />
+                        <span>{project.safetyOfficer}</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingProject(project);
+                          setIsCreateModalOpen(true);
+                        }}
+                        className="text-[11px] text-slate-400 hover:text-amber-700 underline decoration-dashed cursor-pointer whitespace-nowrap"
+                        title="点击编辑项目并配置区域安全员"
+                      >
+                        未配置
+                      </button>
+                    )}
                   </td>
 
                   {/* 9. 操作列（排列顺序：版本、详情、编辑、更多下拉[有限空间、船舱配置、删除]） */}
@@ -932,12 +982,23 @@ export function ProjectManagement() {
                   <div className="flex items-center justify-between text-slate-600">
                     <div className="flex items-center text-slate-500">
                       <ShieldCheck className="w-3 h-3 mr-1 text-slate-400" />
-                      <span>负责人:</span>
+                      <span>负责人 / 安全员:</span>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-slate-800 font-semibold">{project.manager}</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-slate-800 font-semibold shrink-0">{project.manager}</span>
                       <span className="text-slate-400">·</span>
-                      <span className="text-slate-600">{project.safetyOfficer}</span>
+                      <span
+                        className="text-amber-700 font-medium truncate max-w-[110px]"
+                        title={
+                          project.regionalSafetyOfficerNames?.length
+                            ? project.regionalSafetyOfficerNames.join('、')
+                            : (project.safetyOfficer || '未配置区域安全员')
+                        }
+                      >
+                        {project.regionalSafetyOfficerNames?.length
+                          ? project.regionalSafetyOfficerNames.join('、')
+                          : (project.safetyOfficer || '未配置')}
+                      </span>
                     </div>
                   </div>
                 </div>

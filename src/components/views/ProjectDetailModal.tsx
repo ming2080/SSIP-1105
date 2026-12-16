@@ -275,9 +275,18 @@ export function ProjectDetailModal({
                 {getStatusBadge(project.status)}
               </div>
               
-              {/* 第二行副标题：工程负责人、停泊位信息，不显示基准空间原点等其他信息 */}
+              {/* 第二行副标题：工程负责人、区域安全员、停泊位信息 */}
               <div className="text-xs text-slate-500 mt-1.5 flex items-center gap-3 flex-wrap">
                 <span>工程负责人：<strong className="text-slate-800 font-semibold">{project.manager}</strong></span>
+                <span>•</span>
+                <span>
+                  区域安全员：
+                  <strong className="text-amber-700 font-semibold">
+                    {project.regionalSafetyOfficerNames && project.regionalSafetyOfficerNames.length > 0
+                      ? project.regionalSafetyOfficerNames.join('、')
+                      : (project.safetyOfficer || '未配置')}
+                  </strong>
+                </span>
                 <span>•</span>
                 <span>停泊位信息：<strong className="text-blue-700 font-semibold">{currentPhase?.berthInfo?.name || project.dockingArea}</strong></span>
               </div>

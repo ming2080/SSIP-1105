@@ -2,9 +2,9 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * 轻量级 URL 路由与深链接同步工具：
- * 配合 netlify.toml 的 SPA 回退规则（/* -> /index.html 200），支持刷新保持当前视图、
- * 浏览器前进/后退导航以及携带业务参数的深链接直达，同时兼容现有 ViewType 体系与权限守卫。
+ * 轻量级 URL 路由同步工具：
+ * 负责将视图状态（ViewType）及上下文查询参数双向同步到浏览器 URL，
+ * 支持刷新保持、深链接直达与浏览器前进/后退（popstate）。
  */
 
 import { ViewType } from '@/src/types';
@@ -23,71 +23,87 @@ export interface ParsedRoute {
   extras: RouteQueryExtras;
 }
 
-const VIEW_TO_PATH: Record<ViewType, string> = {
-  dashboard: '/dashboard',
-  project_overview: '/project-overview',
-  projects: '/projects',
-  models: '/models',
-  personnel: '/personnel',
-  personnel_track: '/personnel-track',
-  personnel_mgmt: '/personnel-mgmt',
-  overtime: '/overtime',
-  team_mgmt: '/team-mgmt',
-  tags: '/tags',
-  user_mgmt: '/user-mgmt',
-  fence: '/fence',
-  alarms: '/alarms',
-  alarm_records: '/alarm-records',
-  alarm_analysis: '/alarm-analysis',
-  devices: '/devices',
-  workface: '/workface',
-  workface_monitor: '/workface-monitor',
-  workface_config: '/workface-config',
-  workface_screen: '/workface-screen',
-  job_mgmt: '/job-mgmt',
-  job_permits: '/job-permits',
-  gas_detection: '/gas-detection',
-  job_approval: '/job-approval',
-  job_tasks: '/job-tasks',
-  job_ledger: '/job-ledger',
-  exhibition_dashboard: '/exhibition-dashboard',
-  exhibition_workface: '/exhibition-workface',
-};
+const VALID_VIEWS = new Set<ViewType>([
+  'dashboard',
+  'project_overview',
+  'projects',
+  'personnel',
+  'personnel_track',
+  'personnel_mgmt',
+  'overtime',
+  'team_mgmt',
+  'tags',
+  'user_mgmt',
+  'fence',
+  'alarms',
+  'alarm_records',
+  'alarm_analysis',
+  'devices',
+  'models',
+  'workface',
+  'workface_monitor',
+  'workface_config',
+  'workface_screen',
+  'job_mgmt',
+  'job_permits',
+  'gas_detection',
+  'job_approval',
+  'job_tasks',
+  'job_ledger',
+  'exhibition_dashboard',
+  'exhibition_workface',
+]);
 
-const PATH_TO_VIEW: Record<string, ViewType> = Object.entries(VIEW_TO_PATH).reduce(
-  (acc, [view, path]) => {
-    acc[path] = view as ViewType;
-    acc[`/${view}`] = view as ViewType;
-    return acc;
-  },
-  {} as Record<string, ViewType>
-);
-
-export function getPathForView(view: ViewType): string {
-  return VIEW_TO_PATH[view] || '/dashboard';
+function isValidViewType(value: string | null | undefined): value is ViewType {
+  return Boolean(value && VALID_VIEWS.has(value as ViewType));
 }
 
-export function parseRouteFromLocation(loc: Location = window.location): ParsedRoute {
-  try {
-    const normalizedPath = loc.pathname.replace(/\/+$/, '') || '/';
-    const params = new URLSearchParams(loc.search);
+/**
+ * 从当前浏览器 location 解析目标视图与附加查询参数
+ */
+export function parseRouteFromLocation(loc?: Location): ParsedRoute {
+  if (typeof window === 'undefined' && !loc) {
+    return { view: null, extras: {} };
+  }
 
-    let view: ViewType | null = PATH_TO_VIEW[normalizedPath] ?? null;
-    if (!view) {
-      const queryView = params.get('view');
-      if (queryView && queryView in VIEW_TO_PATH) {
-        view = queryView as ViewType;
+  try {
+    const target = loc ?? window.location;
+    const params = new URLSearchParams(target.search);
+
+    let view: ViewType | null = null;
+    const queryView = params.get('view');
+    if (isValidViewType(queryView)) {
+      view = queryView;
+    } else {
+      // 兼容路径段或 hash 形式的深链接（如 /projects 或 #/projects）
+      const hashSegment = target.hash.replace(/^#\/?/, '').split('?')[0].trim();
+      const pathSegment = target.pathname.replace(/^\/+|\/+$/g, '').split('/').pop() ?? '';
+      if (isValidViewType(hashSegment)) {
+        view = hashSegment;
+      } else if (isValidViewType(pathSegment)) {
+        view = pathSegment;
       }
     }
 
-    const viewScopeParam = params.get('viewScope');
-    const extras: RouteQueryExtras = {
-      personId: params.get('personId') || undefined,
-      autoPlay: params.get('autoPlay') === '1' ? true : undefined,
-      projectId: params.get('projectId') || undefined,
-      viewScope: viewScopeParam === 'yard' || viewScopeParam === 'project' ? viewScopeParam : undefined,
-      filterType: params.get('filterType') || undefined,
-    };
+    const extras: RouteQueryExtras = {};
+    const projectId = params.get('projectId');
+    if (projectId) extras.projectId = projectId;
+
+    const viewScope = params.get('viewScope');
+    if (viewScope === 'yard' || viewScope === 'project') {
+      extras.viewScope = viewScope;
+    }
+
+    const personId = params.get('personId');
+    if (personId) extras.personId = personId;
+
+    const autoPlay = params.get('autoPlay');
+    if (autoPlay === '1' || autoPlay === 'true') {
+      extras.autoPlay = true;
+    }
+
+    const filterType = params.get('filterType');
+    if (filterType) extras.filterType = filterType;
 
     return { view, extras };
   } catch {
@@ -95,44 +111,57 @@ export function parseRouteFromLocation(loc: Location = window.location): ParsedR
   }
 }
 
+/**
+ * 将当前视图及上下文参数同步至浏览器地址栏
+ */
 export function syncViewToUrl(
   view: ViewType,
   extras?: RouteQueryExtras,
-  options: { replace?: boolean } = {}
+  options?: { replace?: boolean }
 ): void {
+  if (typeof window === 'undefined') return;
+
   try {
-    if (typeof window === 'undefined') return;
-    const targetPath = getPathForView(view);
-    const params = new URLSearchParams();
+    const url = new URL(window.location.href);
+    url.searchParams.set('view', view);
 
-    if (extras?.projectId && view === 'dashboard') params.set('projectId', extras.projectId);
-    if (extras?.viewScope && view === 'dashboard') params.set('viewScope', extras.viewScope);
-    if (extras?.personId && (view === 'personnel' || view === 'personnel_track')) {
-      params.set('personId', extras.personId);
-    }
-    if (extras?.autoPlay && view === 'personnel_track') params.set('autoPlay', '1');
-    if (extras?.filterType && view === 'alarm_records') params.set('filterType', extras.filterType);
+    const setOrDelete = (key: string, value?: string) => {
+      if (value) {
+        url.searchParams.set(key, value);
+      } else {
+        url.searchParams.delete(key);
+      }
+    };
 
-    const searchStr = params.toString();
-    const nextUrl = searchStr ? `${targetPath}?${searchStr}` : targetPath;
-    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    setOrDelete('projectId', extras?.projectId);
+    setOrDelete('viewScope', extras?.viewScope);
+    setOrDelete('personId', extras?.personId);
+    setOrDelete('autoPlay', extras?.autoPlay ? '1' : undefined);
+    setOrDelete('filterType', extras?.filterType);
 
-    if (nextUrl === currentUrl) return;
-    if (options.replace) {
-      window.history.replaceState({ view }, '', nextUrl);
+    const nextUrl = url.toString();
+    if (nextUrl === window.location.href) return;
+
+    if (options?.replace) {
+      window.history.replaceState({ view, extras }, '', nextUrl);
     } else {
-      window.history.pushState({ view }, '', nextUrl);
+      window.history.pushState({ view, extras }, '', nextUrl);
     }
   } catch {
-    // ignore history API failures in restricted contexts
+    // 忽略受限 iframe 环境下的 history API 异常
   }
 }
 
-export function subscribeRoutePopState(onChange: (parsed: ParsedRoute) => void): () => void {
+/**
+ * 订阅浏览器前进/后退事件，返回取消订阅函数
+ */
+export function subscribeRoutePopState(handler: (route: ParsedRoute) => void): () => void {
   if (typeof window === 'undefined') return () => {};
-  const handler = () => {
-    onChange(parseRouteFromLocation(window.location));
+
+  const listener = () => {
+    handler(parseRouteFromLocation());
   };
-  window.addEventListener('popstate', handler);
-  return () => window.removeEventListener('popstate', handler);
+
+  window.addEventListener('popstate', listener);
+  return () => window.removeEventListener('popstate', listener);
 }

@@ -33,7 +33,7 @@ import {
   ApprovalStepItem,
   canApprovePermitStep
 } from './confinedSpacePermitData';
-import { getEquivalentProjectIds } from './mockProjects';
+import { getEquivalentProjectIds, getStoredProjects } from './mockProjects';
 import { APP_EVENTS, SessionUserDetail, emitAppEvent } from '@/src/lib/eventBus';
 import { STORAGE_KEYS } from '@/src/lib/storage';
 
@@ -77,7 +77,7 @@ export function getUserStandaloneApprovalRoles(user?: SystemUser | null): Permit
   return [...user.permitApprovalRoles];
 }
 
-/** 判断区域安全员分管船舶项目是否覆盖目标作业票项目 */
+/** 判断区域安全员分管船舶项目是否覆盖目标作业票项目（兼容旧调用） */
 export function doesManagedProjectsCoverPermit(
   managedProjectIds: string[] | undefined,
   permitProjectId?: string
@@ -88,6 +88,43 @@ export function doesManagedProjectsCoverPermit(
   return managedProjectIds.some(pid => {
     const equiv = getEquivalentProjectIds(pid);
     return equiv.some(id => permitEquiv.includes(id));
+  });
+}
+
+/** 根据「船舶项目」上配置的区域安全员判断该用户是否为目标项目的区域安全员 */
+export function isUserAssignedRegionalSafetyForProject(
+  user: Pick<SystemUser, 'userId' | 'userName' | 'username' | 'empId' | 'nickName' | 'name'>,
+  permitProjectId?: string
+): boolean {
+  const projects = getStoredProjects();
+  const targetProjects = permitProjectId
+    ? projects.filter(p => {
+        const permitEquiv = getEquivalentProjectIds(permitProjectId);
+        const projEquiv = getEquivalentProjectIds(p.id);
+        return projEquiv.some(id => permitEquiv.includes(id));
+      })
+    : projects;
+
+  const userKeys = new Set(
+    [
+      user.userName,
+      user.username,
+      user.userId !== undefined ? String(user.userId) : undefined,
+      user.empId
+    ]
+      .filter(Boolean)
+      .map(v => String(v).toLowerCase())
+  );
+  const userNames = new Set(
+    [user.nickName, user.name].filter(Boolean).map(v => String(v).trim())
+  );
+
+  return targetProjects.some(proj => {
+    const idList = proj.regionalSafetyOfficerIds || [];
+    if (idList.some(id => userKeys.has(String(id).toLowerCase()))) return true;
+    const nameList = proj.regionalSafetyOfficerNames || [];
+    if (nameList.some(n => userNames.has(String(n).trim()))) return true;
+    return false;
   });
 }
 
@@ -143,7 +180,7 @@ export function reconcileUsersAndPersonnel(
         hasUserAccount: true,
         systemUserId: linkedUser.userId,
         systemUsername: linkedUser.userName || linkedUser.username,
-        systemUserRole: linkedUser.role || '普通作业员',
+        systemUserRole: linkedUser.role,
         systemUserStatus: isSystemUserEnabled(linkedUser) ? '0' : '1',
         permitApprovalRoles: linkedUser.permitApprovalRoles || []
       };
@@ -396,7 +433,9 @@ export function buildSessionFromSystemUser(
   const personnel = personnelList || getStoredPersonnelList();
   const linkedPerson = user.empId ? personnel.find(p => p.empID === user.empId) : undefined;
   const displayName = linkedPerson?.name || user.nickName || user.name || user.userName;
-  const roleLabel = user.role || '系统用户';
+  const roleLabel = user.roles && user.roles.length > 0
+    ? user.roles.join(' / ')
+    : (user.role || '未分配角色');
 
   return {
     userId: user.userId,
@@ -488,8 +527,12 @@ export function resolveSessionIdentity(
   const isLinked = Boolean(matchedPerson);
   const isAccountEnabled = matchedUser ? isSystemUserEnabled(matchedUser) : true;
   const activePerson = isPersonnelActive(matchedPerson);
-  const role = matchedUser?.role || sessionUser?.role || '系统管理员';
-  const isSystemAdmin = role === '系统管理员';
+  const role = matchedUser
+    ? (matchedUser.role || '未分配角色')
+    : (sessionUser?.role || '系统管理员');
+  const isSystemAdmin = matchedUser
+    ? (matchedUser.role === '系统管理员' || Boolean(matchedUser.roles?.includes('系统管理员')))
+    : role === '系统管理员';
 
   const displayName =
     matchedPerson?.name ||
@@ -605,13 +648,14 @@ export function resolveStepApproverPool(
     const person = personById.get(user.empId);
     if (!person || !isPersonnelActive(person)) continue;
 
-    // 严格按用户单独维护的审批权限匹配，不按系统角色判断
+    // 区域安全员由「船舶项目」直接关联配置；其他节点按用户管理独立维护的审批权限匹配
     const standaloneRoles = getUserStandaloneApprovalRoles(user);
-    if (!standaloneRoles.includes(step.roleName as PermitApprovalRole)) continue;
-
-    // 当审批节点为「安全环保部区域安全员」时，校验分管区域船舶项目关联
-    if (isRegionalSafetyStep && !doesManagedProjectsCoverPermit(user.managedProjectIds, permit.projectId)) {
-      continue;
+    const isAdminFallback = user.userName === 'admin' && standaloneRoles.length >= 4;
+    if (isRegionalSafetyStep) {
+      const assignedOnProject = isUserAssignedRegionalSafetyForProject(user, permit.projectId);
+      if (!assignedOnProject && !isAdminFallback) continue;
+    } else {
+      if (!standaloneRoles.includes(step.roleName as PermitApprovalRole)) continue;
     }
 
     const candidate: ResolvedApproverCandidate = {
@@ -626,7 +670,9 @@ export function resolveStepApproverPool(
       deptName: formatPersonnelShortDept(person.deptname) || user.deptName,
       postName: person.gwName || '',
       phone: person.cellphone || user.phonenumber || '',
-      isAdminFallback: user.userName === 'admin' && standaloneRoles.length >= 4
+      isAdminFallback: isRegionalSafetyStep
+        ? !isUserAssignedRegionalSafetyForProject(user, permit.projectId) && isAdminFallback
+        : isAdminFallback
     };
 
     if (!isCcStep && detectSelfApprovalConflict(permit, person, user).hasConflict) {
@@ -771,18 +817,14 @@ export function evaluateUserStepApprovalAuth(
       .map(c => c.empName)
       .join('、');
 
-    // 区分：已具备「安全环保部区域安全员」权限，但未关联分管当前船舶项目
-    if (
-      step.roleName === '安全环保部区域安全员' &&
-      identity.permitApprovalRoles.includes('安全环保部区域安全员') &&
-      !doesManagedProjectsCoverPermit(identity.managedProjectIds, permit.projectId)
-    ) {
+    // 区域安全员由「船舶建造 → 船舶项目」中关联配置
+    if (step.roleName === '安全环保部区域安全员') {
       return {
         canApprove: false,
         canReject: false,
         status: 'project_mismatch',
-        badgeLabel: '非分管船舶项目',
-        reason: `当前区域安全员未关联分管该项目「${permit.projectName}」${names ? `（本项目区域安全员：${names}）` : ''}，可在「用户管理 → 审批权限」配置分管船舶项目`,
+        badgeLabel: '非本项目区域安全员',
+        reason: `当前账号未关联为船舶项目「${permit.projectName}」的区域安全员${names ? `（本项目区域安全员：${names}）` : ''}，请在「船舶建造 → 船舶项目」编辑该项目关联配置`,
         pool,
         identity
       };

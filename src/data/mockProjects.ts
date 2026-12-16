@@ -11,6 +11,9 @@ export const MOCK_PROJECTS: CreatedProjectData[] = [
     startDate: '2026-03-01', 
     endDate: '2027-08-30', 
     manager: '王建国',
+    safetyOfficer: '黄潘增、李建峰',
+    regionalSafetyOfficerIds: ['huangpz', 'lijf'],
+    regionalSafetyOfficerNames: ['黄潘增', '李建峰'],
     shipCode: 'HULL-LNG-174',
     datum: 'Datum P0 (X:-120, Z:60)',
     dockingArea: '东南造船厂',
@@ -39,6 +42,9 @@ export const MOCK_PROJECTS: CreatedProjectData[] = [
     startDate: '2026-09-01', 
     endDate: '2028-02-15', 
     manager: '李海波',
+    safetyOfficer: '黄潘增、李建峰',
+    regionalSafetyOfficerIds: ['huangpz', 'lijf'],
+    regionalSafetyOfficerNames: ['黄潘增', '李建峰'],
     shipCode: 'HULL-BOX-240',
     datum: 'Datum P2 (X:-220, Z:-110)',
     dockingArea: '马尾造船厂',
@@ -67,6 +73,9 @@ export const MOCK_PROJECTS: CreatedProjectData[] = [
     startDate: '2025-11-10', 
     endDate: '2026-10-20', 
     manager: '张明',
+    safetyOfficer: '李建峰',
+    regionalSafetyOfficerIds: ['lijf'],
+    regionalSafetyOfficerNames: ['李建峰'],
     shipCode: 'HULL-VLCC-300',
     datum: 'Datum P4 (X:240, Z:-80)',
     dockingArea: '冠海造船厂',
@@ -95,6 +104,9 @@ export const MOCK_PROJECTS: CreatedProjectData[] = [
     startDate: '2026-01-15',
     endDate: '2026-12-30',
     manager: '陈远',
+    safetyOfficer: '黄潘增、李建峰',
+    regionalSafetyOfficerIds: ['huangpz', 'lijf'],
+    regionalSafetyOfficerNames: ['黄潘增', '李建峰'],
     shipCode: 'HULL-BULK-082',
     datum: 'Datum P1 (X:-30, Z:60)',
     dockingArea: '东南造船厂',
@@ -123,6 +135,9 @@ export const MOCK_PROJECTS: CreatedProjectData[] = [
     startDate: '2025-05-01',
     endDate: '2026-04-18',
     manager: '林峰',
+    safetyOfficer: '黄潘增',
+    regionalSafetyOfficerIds: ['huangpz'],
+    regionalSafetyOfficerNames: ['黄潘增'],
     shipCode: 'HULL-PSV-075',
     datum: 'Datum P3 (X:10, Z:-40)',
     dockingArea: '冠海造船厂',
@@ -173,7 +188,19 @@ export function getStoredProjects(): CreatedProjectData[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+        const seedById = new Map(MOCK_PROJECTS.map(p => [p.id, p]));
+        return parsed.map((p: CreatedProjectData) => {
+          if (Object.prototype.hasOwnProperty.call(p, 'regionalSafetyOfficerIds')) {
+            return p;
+          }
+          const seed = seedById.get(p.id);
+          return {
+            ...p,
+            regionalSafetyOfficerIds: seed?.regionalSafetyOfficerIds ?? [],
+            regionalSafetyOfficerNames: seed?.regionalSafetyOfficerNames ?? [],
+            safetyOfficer: p.safetyOfficer || seed?.safetyOfficer || ''
+          };
+        });
       }
     }
   } catch (e) {

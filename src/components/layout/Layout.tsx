@@ -295,10 +295,6 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
         return (
           <PersonnelManagement
             targetDeptId={targetDeptIdForPersonnel}
-            onOpenUserManagement={(empId) => {
-              setSelectedEmpForUserCreation(empId);
-              handleNavigate('user_mgmt');
-            }}
             onNavigateToTeams={() => handleNavigate('team_mgmt')}
           />
         );

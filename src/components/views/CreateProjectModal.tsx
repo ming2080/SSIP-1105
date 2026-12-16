@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   X, 
   Ship, 
@@ -12,8 +12,17 @@ import {
   Anchor,
   Compass,
   Info,
-  Activity
+  Activity,
+  ShieldCheck,
+  Search
 } from 'lucide-react';
+import { SystemUser } from '@/src/data/userManagementData';
+import {
+  getReconciledSystemUsers,
+  getStoredPersonnelList,
+  isSystemUserEnabled,
+  isPersonnelActive
+} from '@/src/data/userPersonnelLink';
 
 // 8 款主流船型模板库（与船模管理 3D 数模完全对齐）
 export interface ShipTypeOption {
@@ -222,6 +231,9 @@ export interface CreatedProjectData {
   startDate: string;
   endDate: string;
   manager: string;
+  safetyOfficer?: string;
+  regionalSafetyOfficerIds?: string[];
+  regionalSafetyOfficerNames?: string[];
   dockingArea: string;
   datum?: string;
   phase: string;
@@ -263,8 +275,14 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
   const [historyVersion, setHistoryVersion] = useState<string>('V1.0');
 
   const [manager, setManager] = useState('张建国');
-  const [status, setStatus] = useState<'planning' | 'in_progress' | 'completed' | 'suspended'>('planning');
+  const [status, setStatus] = useState<'planning' | 'in_progress' | 'completed' | 'suspended' | 'temporary_departure'>('planning');
   const [progress, setProgress] = useState<number>(0);
+
+  // 2.5 区域安全员关联（与作业票审批/抄送节点自动衔接）
+  const [selectedOfficerIds, setSelectedOfficerIds] = useState<string[]>([]);
+  const [officerSearch, setOfficerSearch] = useState('');
+  const [showOfficerPicker, setShowOfficerPicker] = useState(false);
+  const [candidateUsers, setCandidateUsers] = useState<SystemUser[]>([]);
 
   // 3. 项目周期起止时间
   const [startDate, setStartDate] = useState('2026-09-01');
@@ -290,6 +308,31 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
 
   useEffect(() => {
     if (isOpen) {
+      // 加载启用且已关联在职人员的系统用户作为区域安全员候选（优先展示安环部/安全员）
+      const users = getReconciledSystemUsers();
+      const personnelMap = new Map(getStoredPersonnelList().map(p => [p.empID, p]));
+      const activeUsers = users
+        .filter(u => {
+          if (!isSystemUserEnabled(u) || u.accountType === 'public_terminal') return false;
+          if (u.empId) {
+            const p = personnelMap.get(u.empId);
+            if (p && !isPersonnelActive(p)) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => {
+          const score = (u: SystemUser) => {
+            const text = `${u.deptName || ''} ${u.empPostName || ''} ${u.role || ''}`;
+            if (text.includes('安环') || text.includes('安全')) return 0;
+            if (u.userName === 'admin') return 2;
+            return 1;
+          };
+          return score(a) - score(b);
+        });
+      setCandidateUsers(activeUsers);
+      setOfficerSearch('');
+      setShowOfficerPicker(false);
+
       if (initialData) {
         // 编辑模式：回填已有数据
         setProjectCode(initialData.id);
@@ -297,6 +340,24 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
         setManager(initialData.manager || '张建国');
         setStartDate(initialData.startDate || '2026-09-01');
         setEndDate(initialData.endDate || '2027-12-31');
+
+        // 回填区域安全员（兼容按 ID 或按姓名匹配）
+        if (Array.isArray(initialData.regionalSafetyOfficerIds)) {
+          setSelectedOfficerIds(initialData.regionalSafetyOfficerIds);
+        } else if (initialData.regionalSafetyOfficerNames && initialData.regionalSafetyOfficerNames.length > 0) {
+          const matchedIds = activeUsers
+            .filter(u => initialData.regionalSafetyOfficerNames!.includes(u.nickName || u.name || ''))
+            .map(u => u.userName);
+          setSelectedOfficerIds(matchedIds);
+        } else if (initialData.safetyOfficer) {
+          const names = initialData.safetyOfficer.split(/[、,，\s]+/).filter(Boolean);
+          const matchedIds = activeUsers
+            .filter(u => names.includes(u.nickName || u.name || ''))
+            .map(u => u.userName);
+          setSelectedOfficerIds(matchedIds);
+        } else {
+          setSelectedOfficerIds([]);
+        }
         
         // 回填船厂区域/停泊位
         const validArea = initialData.dockingArea || '1号船台（2万吨船台）';
@@ -343,6 +404,7 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
         setVersion('V1.0');
         setHistoryVersion('V1.0');
         setManager('张建国');
+        setSelectedOfficerIds([]);
         setStartDate('2026-09-01');
         setEndDate('2027-12-31');
         setDockingArea('1号船台（2万吨船台）');
@@ -355,6 +417,31 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
       setErrorMsg('');
     }
   }, [isOpen, initialData]);
+
+  const filteredCandidateUsers = useMemo(() => {
+    const q = officerSearch.trim().toLowerCase();
+    if (!q) return candidateUsers;
+    return candidateUsers.filter(u =>
+      (u.nickName || u.name || '').toLowerCase().includes(q) ||
+      (u.userName || '').toLowerCase().includes(q) ||
+      (u.empCode || '').toLowerCase().includes(q) ||
+      (u.deptName || '').toLowerCase().includes(q) ||
+      (u.empPostName || '').toLowerCase().includes(q)
+    );
+  }, [candidateUsers, officerSearch]);
+
+  const selectedOfficerObjects = useMemo(
+    () => selectedOfficerIds
+      .map(id => candidateUsers.find(u => u.userName === id || String(u.userId) === id || u.empId === id))
+      .filter((u): u is SystemUser => Boolean(u)),
+    [selectedOfficerIds, candidateUsers]
+  );
+
+  const toggleRegionalSafetyOfficer = (userName: string) => {
+    setSelectedOfficerIds(prev =>
+      prev.includes(userName) ? prev.filter(id => id !== userName) : [...prev, userName]
+    );
+  };
 
   // 当轮船类型改变时，自动将船型参数同步填入下方（仅在新建模式允许切换）
   const handleShipTypeChange = (shipId: string, isDefault = false) => {
@@ -395,6 +482,8 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
       return;
     }
 
+    const resolvedOfficerNames = selectedOfficerObjects.map(u => u.nickName || u.name || u.userName);
+
     const payload: CreatedProjectData = {
       id: projectCode,
       name: projectName.trim(),
@@ -405,6 +494,9 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
       startDate: startDate,
       endDate: endDate,
       manager: manager,
+      safetyOfficer: resolvedOfficerNames.join('、'),
+      regionalSafetyOfficerIds: selectedOfficerIds,
+      regionalSafetyOfficerNames: resolvedOfficerNames,
       dockingArea: dockingArea,
       datum: initialData?.datum || 'Datum P0 (X:0, Z:0)',
       phase: initialData?.phase || phase || '分段搭载',
@@ -600,6 +692,137 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
                     </option>
                   ))}
                 </select>
+              </div>
+
+              {/* 区域安全员关联配置（新增/编辑均可维护，联动本项目作业票审批与抄送） */}
+              <div className="md:col-span-2">
+                <label className="flex items-center justify-between text-xs font-bold text-slate-700 mb-1.5">
+                  <span className="flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
+                    <span>区域安全员</span>
+                    <span className="text-[11px] font-normal text-slate-400">
+                      （负责本项目有限空间作业票区域安全员审批与抄送知会，支持多选）
+                    </span>
+                  </span>
+                  <span className="text-[11px] font-mono text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                    已关联 {selectedOfficerObjects.length} 人
+                  </span>
+                </label>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+                      {selectedOfficerObjects.length > 0 ? (
+                        selectedOfficerObjects.map(u => (
+                          <span
+                            key={u.userName}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-xs font-medium"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <span className="font-semibold">{u.nickName || u.name}</span>
+                            <span className="font-mono text-[10px] text-amber-700">
+                              {u.empCode || u.userName}
+                            </span>
+                            {u.deptName && (
+                              <span className="text-[10px] text-amber-700/80 hidden sm:inline">
+                                · {u.deptName}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => toggleRegionalSafetyOfficer(u.userName)}
+                              className="p-0.5 rounded-full hover:bg-amber-200/70 text-amber-700 cursor-pointer"
+                              title="移除该区域安全员"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-xs text-slate-400 px-1">
+                          暂未关联区域安全员，请点击右侧按钮从系统用户中选择
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {selectedOfficerIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedOfficerIds([])}
+                          className="px-2 py-1 text-[11px] text-slate-400 hover:text-rose-600 cursor-pointer"
+                        >
+                          清空
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowOfficerPicker(prev => !prev)}
+                        className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
+                      >
+                        {showOfficerPicker ? '收起列表' : '选择区域安全员'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {showOfficerPicker && (
+                    <div className="pt-2 border-t border-slate-100 space-y-2">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={officerSearch}
+                          onChange={e => setOfficerSearch(e.target.value)}
+                          placeholder="搜索姓名、账号、工号或部门..."
+                          className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-amber-400"
+                        />
+                      </div>
+
+                      <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-lg">
+                        {filteredCandidateUsers.length > 0 ? (
+                          filteredCandidateUsers.map(u => {
+                            const checked = selectedOfficerIds.includes(u.userName);
+                            const isSafetyDept = `${u.deptName || ''} ${u.empPostName || ''}`.includes('安环') ||
+                              `${u.deptName || ''} ${u.empPostName || ''}`.includes('安全');
+                            return (
+                              <label
+                                key={u.userName}
+                                className={`flex items-center justify-between gap-2 px-3 py-2 cursor-pointer transition-colors text-xs ${
+                                  checked ? 'bg-amber-50/80 text-slate-900' : 'hover:bg-slate-50 text-slate-700'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleRegionalSafetyOfficer(u.userName)}
+                                    className="w-3.5 h-3.5 rounded text-amber-600 focus:ring-amber-500 cursor-pointer shrink-0"
+                                  />
+                                  <span className="font-semibold truncate">{u.nickName || u.name}</span>
+                                  <span className="font-mono text-[11px] text-slate-400 shrink-0">
+                                    {u.empCode || u.userName}
+                                  </span>
+                                  {isSafetyDept && (
+                                    <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-100 text-amber-800 border border-amber-200 font-medium shrink-0">
+                                      安环岗
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[11px] text-slate-500 truncate max-w-[180px]">
+                                  {u.deptName || '—'}
+                                </span>
+                              </label>
+                            );
+                          })
+                        ) : (
+                          <div className="py-4 text-center text-xs text-slate-400">
+                            未检索到匹配的在职系统用户
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
