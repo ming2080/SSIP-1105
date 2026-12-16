@@ -18,6 +18,7 @@ import {
   flattenDepartments, 
   getAllDescendantIds 
 } from '@/src/data/departmentData';
+import { TeamTreeSelect } from '@/src/components/common/TeamTreeSelect';
 
 interface TeamEditModalProps {
   mode: 'create' | 'edit';
@@ -48,11 +49,6 @@ export function TeamEditModal({
     }
     return [];
   }, [mode, initialNode, tree]);
-
-  // 可选的上级部门候选列表
-  const validParentCandidates = useMemo(() => {
-    return allDepartmentsFlat.filter(d => !forbiddenParentIds.includes(d.deptid));
-  }, [allDepartmentsFlat, forbiddenParentIds]);
 
   // 表单状态：仅保留班组/机构名称、所属上级机构、班组状态、排序位
   const [deptname, setDeptname] = useState<string>(() => {
@@ -182,19 +178,15 @@ export function TeamEditModal({
             <label className="block text-slate-700 font-semibold">
               所属上级机构
             </label>
-            <select
+            <TeamTreeSelect
               value={parentid}
-              onChange={e => setParentid(e.target.value)}
-              className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 text-xs bg-white text-slate-800 transition-shadow"
-            >
-              <option value="">【无上级机构】顶级单位 / 集团公司</option>
-              {validParentCandidates.map(parent => (
-                <option key={parent.deptid} value={parent.deptid}>
-                  {'— '.repeat(Math.max(0, parent.deptgrade - 1))}
-                  {parent.deptname}
-                </option>
-              ))}
-            </select>
+              mode="select"
+              valueKey="id"
+              rootOption={{ value: '', label: '【无上级机构】顶级单位 / 集团公司' }}
+              excludeIds={forbiddenParentIds}
+              placeholder="请选择所属上级机构"
+              onChange={val => setParentid(val)}
+            />
             <p className="text-[11px] text-slate-400">
               请选择上级挂载节点，不选则默认为顶级机构
             </p>

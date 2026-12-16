@@ -18,8 +18,6 @@ import {
   CheckCircle2,
   Users,
   Building2,
-  ChevronRight,
-  ChevronDown,
   FolderTree,
   ShieldCheck,
   Link2,
@@ -53,6 +51,7 @@ import { CreateUserModal } from './CreateUserModal';
 import { ResetPasswordModal } from './ResetPasswordModal';
 import { UserPermissionModal } from './UserPermissionModal';
 import { UserRoleModal } from './UserRoleModal';
+import { DepartmentTreePanel } from '@/src/components/common/TeamTreeSelect';
 
 interface UserManagementProps {
   onNavigateToPersonnel?: () => void;
@@ -70,10 +69,6 @@ export function UserManagement({
   // 组织架构树数据（与人员管理/组织管理共用一套）
   const [departments, setDepartments] = useState<DepartmentNode[]>(() => getStoredDepartments());
   const [selectedDeptId, setSelectedDeptId] = useState<string>('ALL');
-  const [expandedDeptIds, setExpandedDeptIds] = useState<Set<string>>(() => {
-    const all = flattenDepartments(getStoredDepartments());
-    return new Set(all.filter(d => (d.deptgrade || 1) <= 3).map(d => d.deptid));
-  });
 
   // 监听全局部门/组织更新
   useEffect(() => {
@@ -151,20 +146,6 @@ export function UserManagement({
     setQueryPhone('');
     setQueryStatus('all');
     setSelectedDeptId('ALL');
-  };
-
-  // 展开/收起部门节点
-  const toggleDeptExpand = (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setExpandedDeptIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
   };
 
   // 切换单行用户状态 (启用/停用)
@@ -351,57 +332,6 @@ export function UserManagement({
     });
   }, [userList, personnelById, selectedDeptNames, queryUserName, queryPhone, queryStatus]);
 
-  // 递归渲染左侧部门树
-  const renderDeptTree = (nodes: DepartmentNode[], level = 0) => {
-    return nodes.map(node => {
-      const hasChildren = node.children && node.children.length > 0;
-      const isExpanded = expandedDeptIds.has(node.deptid);
-      const isSelected = selectedDeptId === node.deptid;
-
-      return (
-        <div key={node.deptid} className="select-none">
-          <div 
-            onClick={() => setSelectedDeptId(node.deptid)}
-            className={`flex items-center justify-between py-1.5 px-2 rounded-lg cursor-pointer text-xs transition-colors ${
-              isSelected 
-                ? 'bg-blue-50 text-blue-700 font-semibold border border-blue-200' 
-                : 'text-slate-700 hover:bg-slate-100'
-            }`}
-            style={{ paddingLeft: `${level * 14 + 8}px` }}
-          >
-            <div className="flex items-center gap-1.5 truncate">
-              {hasChildren ? (
-                <button
-                  type="button"
-                  onClick={(e) => toggleDeptExpand(node.deptid, e)}
-                  className="p-0.5 hover:bg-slate-200 rounded text-slate-400 cursor-pointer"
-                >
-                  {isExpanded ? (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              ) : (
-                <span className="w-4" />
-              )}
-              <span className="truncate">{node.deptname}</span>
-            </div>
-            {node.disabled === 1 && (
-              <span className="text-[10px] text-slate-400 bg-slate-100 px-1 rounded">停用</span>
-            )}
-          </div>
-
-          {hasChildren && isExpanded && (
-            <div className="space-y-0.5">
-              {renderDeptTree(node.children!, level + 1)}
-            </div>
-          )}
-        </div>
-      );
-    });
-  };
-
   return (
     <div className="space-y-3 animate-fadeIn">
       
@@ -453,9 +383,18 @@ export function UserManagement({
             <span>点击部门可快速筛选用户</span>
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-0.5 pr-1 max-h-[620px]">
-            {renderDeptTree(departments)}
-          </div>
+          <DepartmentTreePanel
+            departments={departments}
+            selectedDeptId={selectedDeptId}
+            onSelectDept={deptId => setSelectedDeptId(deptId)}
+            showSearch={true}
+            searchPlaceholder="模糊搜索部门/负责人..."
+            allOptionLabel={null}
+            showGradeBadge={false}
+            compact={true}
+            className="flex-1"
+            bodyClassName="flex-1 overflow-y-auto space-y-0.5 pr-1 max-h-[580px]"
+          />
         </div>
 
         {/* 右侧：用户列表与管理操作 (9列宽) */}

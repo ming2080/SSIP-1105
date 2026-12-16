@@ -11,8 +11,6 @@ import {
   Edit,
   Users,
   Search,
-  UserCheck,
-  Filter,
   CheckCircle2,
   Anchor
 } from 'lucide-react';
@@ -23,7 +21,12 @@ import {
   checkIsSmallShip,
   checkSlotAvailability 
 } from '@/src/data/berthData';
-import { MOCK_PERSONNEL_LIST, DetailedPersonnel } from '@/src/data/mockPersonnel';
+import { MOCK_PERSONNEL_LIST } from '@/src/data/mockPersonnel';
+import { TeamTreeSelect, doesDeptMatchPersonnel } from '@/src/components/common/TeamTreeSelect';
+import {
+  UnifiedPersonnelPickerModal,
+  UnifiedPickerPerson
+} from '@/src/components/common/UnifiedPersonnelPickerModal';
 
 // 施工阶段标准预设列表
 export const CONSTRUCTION_PHASE_PRESETS = [
@@ -109,6 +112,7 @@ export function CreateVersionModal({
   const [selectedPersonnelIds, setSelectedPersonnelIds] = useState<string[]>([]);
   const [personnelSearchKey, setPersonnelSearchKey] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('all');
+  const [isPersonnelPickerOpen, setIsPersonnelPickerOpen] = useState(false);
 
   // 移泊配置
   const [selectedBerthId, setSelectedBerthId] = useState<string>('berth-3'); // 默认3号码头
@@ -181,6 +185,20 @@ export function CreateVersionModal({
     }
   }, [isOpen, editVersion, previousProjectStatus, projectName]);
 
+  const pickerPool = useMemo<UnifiedPickerPerson[]>(() => {
+    return MOCK_PERSONNEL_LIST.map(p => ({
+      id: p.id,
+      empId: p.id,
+      empCode: p.id,
+      name: p.name,
+      role: p.role,
+      department: p.department,
+      phone: p.phone.replace(/\*/g, '8'),
+      avatarBg: p.avatarBg,
+      avatarText: p.avatarText
+    }));
+  }, []);
+
   if (!isOpen) return null;
 
   const selectedBerth = BERTH_AREAS.find(b => b.id === selectedBerthId) || BERTH_AREAS[0];
@@ -195,7 +213,9 @@ export function CreateVersionModal({
       person.role.includes(personnelSearchKey) ||
       person.department.includes(personnelSearchKey);
 
-    const matchesDept = departmentFilter === 'all' || person.department === departmentFilter;
+    const matchesDept =
+      departmentFilter === 'all' ||
+      doesDeptMatchPersonnel(departmentFilter, person.department);
 
     return matchesSearch && matchesDept;
   });
@@ -623,6 +643,14 @@ export function CreateVersionModal({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
+                        onClick={() => setIsPersonnelPickerOpen(true)}
+                        className="text-[11px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 rounded-lg transition-colors shadow-2xs cursor-pointer flex items-center gap-1"
+                      >
+                        <Users className="w-3 h-3" />
+                        <span>树形选派人员</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={handleSelectAllPersonnel}
                         className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 bg-white hover:bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200 transition-colors shadow-2xs cursor-pointer"
                       >
@@ -653,23 +681,14 @@ export function CreateVersionModal({
                     />
                   </div>
                   <div>
-                    <select
+                    <TeamTreeSelect
                       value={departmentFilter}
+                      mode="filter"
                       disabled={isHistoricalArchived}
-                      onChange={e => setDepartmentFilter(e.target.value)}
-                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer font-medium disabled:bg-slate-100 disabled:cursor-not-allowed"
-                    >
-                      <option value="all">全部部门班组</option>
-                      <option value="船体电焊班组">船体电焊班组</option>
-                      <option value="搭载部">搭载部</option>
-                      <option value="涂装部">涂装部</option>
-                      <option value="机电部">机电部</option>
-                      <option value="船装部">船装部</option>
-                      <option value="安全环保部">安全环保部</option>
-                      <option value="船体打磨班组">船体打磨班组</option>
-                      <option value="船体装配班组">船体装配班组</option>
-                      <option value="喷涂班组">喷涂班组</option>
-                    </select>
+                      personnelList={MOCK_PERSONNEL_LIST}
+                      onChange={deptId => setDepartmentFilter(deptId)}
+                      allLabel="全部部门班组"
+                    />
                   </div>
                 </div>
 
@@ -817,6 +836,20 @@ export function CreateVersionModal({
         </div>
 
       </div>
+
+      <UnifiedPersonnelPickerModal
+        isOpen={isPersonnelPickerOpen && !isHistoricalArchived}
+        onClose={() => setIsPersonnelPickerOpen(false)}
+        mode="multiple"
+        title="项目关联人员选派库"
+        subtitle={`为【${projectName}】选择并调整当前阶段归属作业人员`}
+        personnelPool={pickerPool}
+        selectedValues={selectedPersonnelIds}
+        valueKey="id"
+        confirmLabel="确认关联人员"
+        selectionVerb="关联本项目"
+        onConfirm={selected => setSelectedPersonnelIds(selected.map(p => p.id))}
+      />
     </div>
   );
 }

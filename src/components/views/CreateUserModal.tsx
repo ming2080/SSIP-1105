@@ -10,7 +10,6 @@ import React, { useState, useMemo, useEffect } from 'react';
 import {
   X,
   UserPlus,
-  Search,
   Link2,
   Unlink,
   AlertTriangle
@@ -23,7 +22,11 @@ import {
   formatPersonnelShortDept,
   isPersonnelActive
 } from '@/src/data/userPersonnelLink';
-import { getStoredDepartments, flattenDepartments } from '@/src/data/departmentData';
+import { TeamTreeSelect } from '@/src/components/common/TeamTreeSelect';
+import {
+  UnifiedPersonnelPickerModal,
+  UnifiedPickerPerson
+} from '@/src/components/common/UnifiedPersonnelPickerModal';
 
 interface CreateUserModalProps {
   isOpen: boolean;
@@ -43,14 +46,6 @@ export function CreateUserModal({
   const [personnelList, setPersonnelList] = useState<DhrPersonnelItem[]>([]);
   const [existingUsers, setExistingUsers] = useState<SystemUser[]>([]);
 
-  const flatDepts = useMemo(() => {
-    try {
-      return flattenDepartments(getStoredDepartments());
-    } catch {
-      return [];
-    }
-  }, [isOpen]);
-
   const [selectedEmpId, setSelectedEmpId] = useState<string>('');
   const [userName, setUserName] = useState('');
   const [nickName, setNickName] = useState('');
@@ -62,7 +57,6 @@ export function CreateUserModal({
   const [formError, setFormError] = useState<string | null>(null);
 
   const [showPersonnelPicker, setShowPersonnelPicker] = useState(false);
-  const [empSearch, setEmpSearch] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -71,7 +65,6 @@ export function CreateUserModal({
     setPersonnelList(latestPersonnel);
     setExistingUsers(latestUsers);
     setFormError(null);
-    setEmpSearch('');
 
     if (editingUser) {
       setSelectedEmpId(editingUser.empId || '');
@@ -133,18 +126,28 @@ export function CreateUserModal({
     return map;
   }, [existingUsers, editingUser]);
 
-  const filteredPersonnelOptions = useMemo(() => {
-    const q = empSearch.trim().toLowerCase();
-    return personnelList.filter(p => {
-      if (!q) return true;
-      return (
-        p.name.toLowerCase().includes(q) ||
-        (p.empcode || '').toLowerCase().includes(q) ||
-        (p.deptname || '').toLowerCase().includes(q) ||
-        (p.cellphone || '').includes(q)
-      );
+  const pickerPersonnelPool = useMemo<UnifiedPickerPerson[]>(() => {
+    return personnelList.map(p => ({
+      id: p.empID,
+      empId: p.empID,
+      empCode: p.empcode || p.empID,
+      name: p.name,
+      role: p.gwName || '作业人员',
+      department: formatPersonnelShortDept(p.deptname) || p.deptname || '未分配班组',
+      deptId: p.DEPT_CODE,
+      phone: p.cellphone || '',
+      avatarBg: empBoundByOtherUser.has(p.empID) ? 'bg-slate-400' : 'bg-blue-600',
+      avatarText: p.name.slice(0, 1)
+    }));
+  }, [personnelList, empBoundByOtherUser]);
+
+  const pickerDisabledMap = useMemo(() => {
+    const map = new Map<string, string>();
+    empBoundByOtherUser.forEach((owner, empId) => {
+      map.set(empId, `已绑 ${owner.userName}`);
     });
-  }, [personnelList, empSearch]);
+    return map;
+  }, [empBoundByOtherUser]);
 
   if (!isOpen) return null;
 
@@ -277,10 +280,10 @@ export function CreateUserModal({
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setShowPersonnelPicker(prev => !prev)}
+                  onClick={() => setShowPersonnelPicker(true)}
                   className="px-2.5 py-1 bg-white hover:bg-blue-50 text-blue-600 border border-blue-200 rounded-md font-medium text-[11px] cursor-pointer"
                 >
-                  {showPersonnelPicker ? '收起' : boundPerson ? '更换' : '选择人员'}
+                  {boundPerson ? '更换人员' : '选择人员'}
                 </button>
                 {boundPerson && (
                   <button
@@ -294,55 +297,6 @@ export function CreateUserModal({
                 )}
               </div>
             </div>
-
-            {showPersonnelPicker && (
-              <div className="border border-blue-200 rounded-xl p-2.5 bg-white space-y-2 shadow-2xs">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    value={empSearch}
-                    onChange={e => setEmpSearch(e.target.value)}
-                    placeholder="搜索姓名、工号或部门..."
-                    className="w-full text-xs pl-8 pr-3 py-1.5 border border-slate-200 rounded-lg bg-slate-50 focus:outline-hidden focus:border-blue-500"
-                  />
-                </div>
-                <div className="max-h-36 overflow-y-auto divide-y divide-slate-100">
-                  {filteredPersonnelOptions.map(p => {
-                    const occupiedBy = empBoundByOtherUser.get(p.empID);
-                    const isCurrent = selectedEmpId === p.empID;
-                    return (
-                      <button
-                        key={p.empID}
-                        type="button"
-                        disabled={Boolean(occupiedBy)}
-                        onClick={() => handleBindPersonnel(p)}
-                        className={`w-full text-left px-2 py-1.5 flex items-center justify-between gap-2 text-xs transition-colors ${
-                          occupiedBy
-                            ? 'text-slate-400 bg-slate-50/70 cursor-not-allowed'
-                            : isCurrent
-                              ? 'bg-blue-50 text-blue-800 font-semibold cursor-pointer'
-                              : 'hover:bg-blue-50/70 text-slate-800 cursor-pointer'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-semibold truncate">{p.name}</span>
-                          <span className="font-mono text-[10px] text-slate-500 shrink-0">{p.empcode || p.empID}</span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-[10px] text-slate-400 truncate max-w-[130px]">
-                            {formatPersonnelShortDept(p.deptname)}
-                          </span>
-                          {occupiedBy && (
-                            <span className="text-[10px] text-slate-400 font-mono">已绑 {occupiedBy.userName}</span>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3.5">
@@ -380,20 +334,16 @@ export function CreateUserModal({
               <label className="block font-medium text-slate-700">
                 部门 <span className="text-rose-500">*</span>
               </label>
-              <input
-                type="text"
-                required
+              <TeamTreeSelect
                 value={deptName}
-                onChange={e => setDeptName(e.target.value)}
-                placeholder="例如: 安环部"
-                list="deptOptions"
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:border-blue-500 text-xs"
+                mode="select"
+                valueKey="name"
+                onChange={(val, node) => {
+                  setDeptName(val);
+                  if (node) setDeptId(node.deptid);
+                }}
+                placeholder="请选择所属组织部门"
               />
-              <datalist id="deptOptions">
-                {flatDepts.map(d => (
-                  <option key={d.deptid} value={d.deptname} />
-                ))}
-              </datalist>
             </div>
 
             <div className="space-y-1">
@@ -478,6 +428,26 @@ export function CreateUserModal({
           </button>
         </div>
       </div>
+
+      {/* 统一人员树形选择弹窗 */}
+      <UnifiedPersonnelPickerModal
+        isOpen={showPersonnelPicker}
+        onClose={() => setShowPersonnelPicker(false)}
+        mode="single"
+        title="关联人员档案名册库"
+        subtitle="左侧选择组织部门或班组，右侧点击需要绑定的员工档案（维护 1:1 实名映射）"
+        badgeLabel={`人员库共 ${pickerPersonnelPool.length} 人`}
+        personnelPool={pickerPersonnelPool}
+        selectedValues={selectedEmpId ? [selectedEmpId] : []}
+        valueKey="id"
+        disabledMap={pickerDisabledMap}
+        onConfirm={selected => {
+          const picked = selected[0];
+          if (!picked) return;
+          const personObj = personnelList.find(p => p.empID === picked.id);
+          if (personObj) handleBindPersonnel(personObj);
+        }}
+      />
     </div>
   );
 }

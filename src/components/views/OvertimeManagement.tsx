@@ -37,6 +37,7 @@ import { OvertimeDetailModal } from './overtime/OvertimeDetailModal';
 import { OvertimeDailyReportView } from './overtime/OvertimeDailyReportView';
 import { OvertimeMonthlyReportView } from './overtime/OvertimeMonthlyReportView';
 import { ViewType } from '@/src/types';
+import { TeamTreeSelect, doesDeptMatchPersonnel } from '@/src/components/common/TeamTreeSelect';
 
 interface OvertimeManagementProps {
   onChangeView?: (view: ViewType) => void;
@@ -95,18 +96,13 @@ export function OvertimeManagement({ onChangeView }: OvertimeManagementProps) {
     };
   }, [records]);
 
-  // 部门与施工单位去重列表
-  const { deptList, contractorList } = useMemo(() => {
-    const depts = new Set<string>();
+  // 施工单位去重列表
+  const contractorList = useMemo(() => {
     const contractors = new Set<string>();
     records.forEach(r => {
-      if (r.deptName) depts.add(r.deptName);
       if (r.contractor) contractors.add(r.contractor);
     });
-    return {
-      deptList: Array.from(depts),
-      contractorList: Array.from(contractors)
-    };
+    return Array.from(contractors);
   }, [records]);
 
   // 过滤后数据列表
@@ -127,7 +123,7 @@ export function OvertimeManagement({ onChangeView }: OvertimeManagementProps) {
       }
 
       // 部门筛选
-      if (filterDept && r.deptName !== filterDept) return false;
+      if (filterDept && !doesDeptMatchPersonnel(filterDept, r.deptName)) return false;
 
       // 施工单位筛选
       if (filterContractor && r.contractor !== filterContractor) return false;
@@ -466,16 +462,13 @@ export function OvertimeManagement({ onChangeView }: OvertimeManagementProps) {
           </div>
 
           {/* 部门筛选 */}
-          <select
-            value={filterDept}
-            onChange={(e) => setFilterDept(e.target.value)}
-            className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-700 focus:ring-2 focus:ring-blue-500"
-          >
-            <option value="">全部部门</option>
-            {deptList.map(d => (
-              <option key={d} value={d}>{d}</option>
-            ))}
-          </select>
+          <TeamTreeSelect
+            value={filterDept || 'all'}
+            mode="filter"
+            allLabel="全部部门"
+            onChange={deptId => setFilterDept(deptId === 'all' ? '' : deptId)}
+            className="w-44"
+          />
 
           {/* 施工单位筛选 */}
           <select

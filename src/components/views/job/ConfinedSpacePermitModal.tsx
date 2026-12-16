@@ -63,9 +63,7 @@ import { CreatedProjectData } from '@/src/components/views/CreateProjectModal';
 import { MOCK_PERSONNEL_LIST } from '@/src/data/mockPersonnel';
 import {
   DepartmentNode,
-  getStoredDepartments,
-  getAllDescendantIds,
-  flattenDepartments
+  getStoredDepartments
 } from '@/src/data/departmentData';
 import {
   getStoredPersonnelList,
@@ -75,20 +73,11 @@ import {
   isPersonnelActive
 } from '@/src/data/userPersonnelLink';
 import { SessionUserDetail } from '@/src/lib/eventBus';
-
-interface UnifiedPickerPerson {
-  id: string;
-  empId?: string;
-  empCode?: string;
-  name: string;
-  role: string;
-  department: string;
-  deptId?: string;
-  phone: string;
-  avatarBg: string;
-  avatarText: string;
-  systemUsername?: string;
-}
+import { TeamTreeSelect } from '@/src/components/common/TeamTreeSelect';
+import {
+  UnifiedPersonnelPickerModal,
+  UnifiedPickerPerson
+} from '@/src/components/common/UnifiedPersonnelPickerModal';
 
 interface ConfinedSpacePermitModalProps {
   isOpen: boolean;
@@ -421,112 +410,8 @@ export function ConfinedSpacePermitModal({
     templatePermit?.workContent || '舱室内结构加强筋焊接定位及焊缝打磨除锈'
   );
 
-  // 组织架构部门树数据（与组织管理/人员管理共享）
-  const [departments, setDepartments] = useState<DepartmentNode[]>(() => getStoredDepartments());
-  const [expandedDeptIds, setExpandedDeptIds] = useState<string[]>(() => {
-    const flat = flattenDepartments(getStoredDepartments());
-    return flat.filter(d => (d.deptgrade || 1) <= 2).map(d => d.deptid);
-  });
-
-  useEffect(() => {
-    const handleDeptUpdated = () => {
-      setDepartments(getStoredDepartments());
-    };
-    window.addEventListener('departments_updated', handleDeptUpdated);
-    return () => window.removeEventListener('departments_updated', handleDeptUpdated);
-  }, []);
-
-  const flatDepartments = useMemo(() => flattenDepartments(departments), [departments]);
-
-  const toggleDeptExpand = (deptId: string) => {
-    setExpandedDeptIds(prev =>
-      prev.includes(deptId) ? prev.filter(id => id !== deptId) : [...prev, deptId]
-    );
-  };
-
-  // 判断人员所属部门/班组是否匹配选中的组织树节点（含子孙节点）
-  const doesDeptMatchPersonnel = (deptId: string, personDept: string, personDeptId?: string): boolean => {
-    if (deptId === 'ALL') return true;
-    const subIds = getAllDescendantIds(departments, deptId, true);
-    if (personDeptId && subIds.includes(personDeptId)) return true;
-    const targetNodes = flatDepartments.filter(d => subIds.includes(d.deptid));
-    if (targetNodes.some(n => personDept === n.deptname || personDept.includes(n.deptname) || n.deptname.includes(personDept))) {
-      return true;
-    }
-    if (subIds.includes('DEPT-030') && personDept === '涂装部') return true;
-    if (subIds.includes('DEPT-010') && personDept === '船体打磨班组') return true;
-    return false;
-  };
-
-  const getDeptLabel = (deptId: string): string => {
-    if (deptId === 'ALL') return '全部部门';
-    return flatDepartments.find(d => d.deptid === deptId)?.deptname || '全部部门';
-  };
-
-  // 递归渲染左侧部门树
-  const renderDeptTree = (
-    nodes: DepartmentNode[],
-    selectedDeptId: string,
-    onSelectDept: (id: string) => void,
-    level = 0
-  ) => {
-    return nodes.map(node => {
-      const hasChildren = Boolean(node.children && node.children.length > 0);
-      const isExpanded = expandedDeptIds.includes(node.deptid);
-      const isSelected = selectedDeptId === node.deptid;
-      const count = unifiedPersonnelPool.filter(p => doesDeptMatchPersonnel(node.deptid, p.department, p.deptId)).length;
-
-      return (
-        <div key={node.deptid} className="select-none">
-          <div
-            onClick={() => onSelectDept(node.deptid)}
-            className={`flex items-center justify-between py-1.5 pr-2 rounded-lg cursor-pointer text-xs transition-colors ${
-              isSelected
-                ? 'bg-blue-50 text-blue-700 font-bold border border-blue-200'
-                : 'text-slate-700 hover:bg-slate-100 border border-transparent'
-            }`}
-            style={{ paddingLeft: `${level * 12 + 8}px` }}
-          >
-            <div className="flex items-center gap-1 min-w-0">
-              {hasChildren ? (
-                <button
-                  type="button"
-                  onClick={e => {
-                    e.stopPropagation();
-                    toggleDeptExpand(node.deptid);
-                  }}
-                  className="p-0.5 hover:bg-slate-200/80 rounded text-slate-400 hover:text-slate-600 cursor-pointer shrink-0"
-                >
-                  {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                </button>
-              ) : (
-                <span className="w-4 shrink-0" />
-              )}
-              <span className="truncate">{node.deptname}</span>
-            </div>
-            <span
-              className={`text-[10px] px-1.5 py-0.2 rounded font-mono shrink-0 ${
-                isSelected ? 'bg-blue-200/70 text-blue-800 font-semibold' : 'bg-slate-200/60 text-slate-500'
-              }`}
-            >
-              {count}
-            </span>
-          </div>
-
-          {hasChildren && isExpanded && (
-            <div className="space-y-0.5 mt-0.5">
-              {renderDeptTree(node.children!, selectedDeptId, onSelectDept, level + 1)}
-            </div>
-          )}
-        </div>
-      );
-    });
-  };
-
-  // 申请人 / 专职监护人单选搜索弹窗状态 (适配树形部门+人员库)
+  // 申请人 / 专职监护人单选树形弹窗状态
   const [singlePickerTarget, setSinglePickerTarget] = useState<'applicant' | 'guardian' | null>(null);
-  const [singlePickerSearch, setSinglePickerSearch] = useState<string>('');
-  const [singlePickerDeptId, setSinglePickerDeptId] = useState<string>('ALL');
 
   // 入舱作业人员 (调用全厂人员表树形多选)
   const initialWorkers = templatePermit?.workers?.length
@@ -534,8 +419,6 @@ export function ConfinedSpacePermitModal({
     : ['王建国', '赵国庆', '黄德胜', '吴建业'];
   const [selectedWorkerNames, setSelectedWorkerNames] = useState<string[]>(initialWorkers);
   const [isPersonnelPickerOpen, setIsPersonnelPickerOpen] = useState<boolean>(false);
-  const [personnelSearch, setPersonnelSearch] = useState<string>('');
-  const [personnelPickerDeptId, setPersonnelPickerDeptId] = useState<string>('ALL');
   const [workerCount, setWorkerCount] = useState<number>(templatePermit?.workerCount ?? initialWorkers.length);
   const [workersText, setWorkersText] = useState<string>(initialWorkers.join(', '));
 
@@ -576,41 +459,10 @@ export function ConfinedSpacePermitModal({
     setGuardian(name);
     const found = unifiedPersonnelPool.find(p => p.name === name);
     if (found) {
-      setGuardianPhone(found.phone.replace(/\*/g, '8'));
+      setGuardianPhone((found.phone || '').replace(/\*/g, '8'));
       setGuardianEmpId(found.empId);
     }
   };
-
-  // 过滤单选人员库列表 (部门树 + 关键词)
-  const filteredSinglePersonnel = useMemo(() => {
-    const q = singlePickerSearch.trim().toLowerCase();
-    return unifiedPersonnelPool.filter(p => {
-      if (!doesDeptMatchPersonnel(singlePickerDeptId, p.department, p.deptId)) return false;
-      if (!q) return true;
-      return (
-        p.name.toLowerCase().includes(q) ||
-        p.role.toLowerCase().includes(q) ||
-        p.department.toLowerCase().includes(q) ||
-        p.phone.includes(q) ||
-        (p.empCode || '').toLowerCase().includes(q)
-      );
-    });
-  }, [unifiedPersonnelPool, singlePickerSearch, singlePickerDeptId, departments, flatDepartments]);
-
-  // 过滤全厂人员列表 (部门树 + 关键词，用于入舱多选)
-  const filteredPersonnel = useMemo(() => {
-    const q = personnelSearch.trim().toLowerCase();
-    return unifiedPersonnelPool.filter(p => {
-      if (!doesDeptMatchPersonnel(personnelPickerDeptId, p.department, p.deptId)) return false;
-      if (!q) return true;
-      return (
-        p.name.toLowerCase().includes(q) ||
-        p.role.toLowerCase().includes(q) ||
-        p.department.toLowerCase().includes(q) ||
-        (p.empCode || '').toLowerCase().includes(q)
-      );
-    });
-  }, [unifiedPersonnelPool, personnelSearch, personnelPickerDeptId, departments, flatDepartments]);
 
   // 危险有害因素辨识
   const [hazards, setHazards] = useState<HazardIdentification>(() =>
@@ -1471,11 +1323,7 @@ export function ConfinedSpacePermitModal({
               <div className="flex gap-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSinglePickerSearch('');
-                    setSinglePickerDeptId('ALL');
-                    setSinglePickerTarget('applicant');
-                  }}
+                  onClick={() => setSinglePickerTarget('applicant')}
                   className="w-1/2 text-xs font-bold px-2.5 py-1.5 bg-white hover:bg-blue-50/60 border border-slate-300 hover:border-blue-400 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-900 cursor-pointer flex items-center justify-between gap-1 transition-colors"
                   title="点击从全厂人员库搜索选择申请人"
                 >
@@ -1497,13 +1345,15 @@ export function ConfinedSpacePermitModal({
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 申请部门 / 施工班组 <span className="text-red-500">*</span>
               </label>
-              <input
-                type="text"
-                required
+              <TeamTreeSelect
                 value={department}
-                onChange={e => setDepartment(e.target.value)}
-                placeholder="部门/班组"
-                className="w-full text-xs px-2.5 py-1.5 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 font-medium"
+                mode="select"
+                valueKey="name"
+                onChange={(deptVal, node) => {
+                  setDepartment(deptVal);
+                  if (node) setApplicantDeptId(node.deptid);
+                }}
+                placeholder="请选择申请部门/班组"
               />
             </div>
 
@@ -1514,11 +1364,7 @@ export function ConfinedSpacePermitModal({
               <div className="flex gap-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSinglePickerSearch('');
-                    setSinglePickerDeptId('ALL');
-                    setSinglePickerTarget('guardian');
-                  }}
+                  onClick={() => setSinglePickerTarget('guardian')}
                   className="w-1/2 text-xs font-bold px-2.5 py-1.5 bg-white hover:bg-blue-50/60 border border-slate-300 hover:border-blue-400 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-900 cursor-pointer flex items-center justify-between gap-1 transition-colors"
                   title="点击从全厂人员库搜索选择专职监护人"
                 >
@@ -1721,11 +1567,7 @@ export function ConfinedSpacePermitModal({
                   )}
                   <button
                     type="button"
-                    onClick={() => {
-                      setPersonnelSearch('');
-                      setPersonnelPickerDeptId('ALL');
-                      setIsPersonnelPickerOpen(true);
-                    }}
+                    onClick={() => setIsPersonnelPickerOpen(true)}
                     className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
@@ -1811,267 +1653,30 @@ export function ConfinedSpacePermitModal({
                 </div>
               ) : (
                 <div
-                  onClick={() => {
-                    setPersonnelSearch('');
-                    setPersonnelPickerDeptId('ALL');
-                    setIsPersonnelPickerOpen(true);
-                  }}
+                  onClick={() => setIsPersonnelPickerOpen(true)}
                   className="py-5 border border-dashed border-slate-300 rounded-lg bg-white/80 text-center text-xs text-slate-400 hover:border-blue-400 hover:text-blue-600 cursor-pointer transition-colors"
                 >
                   暂未选派入舱作业人员，点击此处或右上角“选择人员”从全厂人员库选取
                 </div>
               )}
 
-              {/* 全厂人员库树形选派穿梭框 modal 弹窗 */}
-              {isPersonnelPickerOpen && (
-                <div className="fixed inset-0 z-[70] bg-black/60 flex items-center justify-center p-4 backdrop-blur-xs">
-                  <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-5xl overflow-hidden animate-card-entrance my-auto max-h-[90vh] flex flex-col">
-                    {/* 弹窗头部 */}
-                    <div className="px-5 py-3.5 bg-gradient-to-r from-slate-900 to-blue-950 text-white flex items-center justify-between shrink-0">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center shadow-xs">
-                          <Users className="w-4 h-4 text-white" />
-                        </div>
-                        <div>
-                          <h3 className="text-sm font-bold flex items-center gap-2">
-                            <span>全厂作业人员选派名册库</span>
-                            <span className="text-[10px] bg-blue-500/20 text-blue-200 border border-blue-400/40 px-2 py-0.5 rounded font-mono">
-                              共 {unifiedPersonnelPool.length} 名持证人员
-                            </span>
-                          </h3>
-                          <p className="text-[11px] text-slate-300">
-                            左侧选择组织部门或班组，中间勾选对应施工人员，支持按姓名、工种或部门搜索
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setIsPersonnelPickerOpen(false)}
-                        className="text-slate-400 hover:text-white p-1 rounded-md hover:bg-white/10 cursor-pointer"
-                      >
-                        <X className="w-5 h-5" />
-                      </button>
-                    </div>
-
-                    {/* 搜索过滤条 */}
-                    <div className="p-3 bg-slate-50 border-b border-slate-200 shrink-0">
-                      <div className="relative flex-1">
-                        <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                        <input
-                          type="text"
-                          placeholder="输入姓名、工种、部门或班组快速搜索..."
-                          value={personnelSearch}
-                          onChange={e => setPersonnelSearch(e.target.value)}
-                          className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium text-slate-900"
-                        />
-                      </div>
-                    </div>
-
-                    {/* 三栏树形穿梭框主体：左部门树 + 中部门人员 + 右已选名册 */}
-                    <div className="flex-1 overflow-hidden p-4 grid grid-cols-1 md:grid-cols-12 gap-3.5">
-                      {/* 左栏：组织架构部门树 (4列) */}
-                      <div className="md:col-span-4 border border-slate-200 rounded-xl overflow-hidden flex flex-col bg-slate-50/70">
-                        <div className="px-3 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-700 shrink-0">
-                          <span className="flex items-center gap-1.5">
-                            <FolderTree className="w-3.5 h-3.5 text-blue-600" />
-                            <span>组织部门树</span>
-                          </span>
-                          <span className="text-[10px] text-slate-500 font-normal">点击筛选</span>
-                        </div>
-                        <div className="flex-1 overflow-y-auto p-2 space-y-0.5 max-h-[340px]">
-                          <div
-                            onClick={() => setPersonnelPickerDeptId('ALL')}
-                            className={`flex items-center justify-between py-1.5 px-2.5 rounded-lg cursor-pointer text-xs transition-colors ${
-                              personnelPickerDeptId === 'ALL'
-                                ? 'bg-blue-50 text-blue-700 font-bold border border-blue-200'
-                                : 'text-slate-700 hover:bg-slate-100 border border-transparent'
-                            }`}
-                          >
-                            <span className="flex items-center gap-1.5">
-                              <Building2 className="w-3.5 h-3.5 text-blue-600" />
-                              <span>全部部门</span>
-                            </span>
-                            <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
-                              personnelPickerDeptId === 'ALL' ? 'bg-blue-200/70 text-blue-800 font-semibold' : 'bg-slate-200/60 text-slate-500'
-                            }`}>
-                              {unifiedPersonnelPool.length}
-                            </span>
-                          </div>
-                          {renderDeptTree(departments, personnelPickerDeptId, setPersonnelPickerDeptId)}
-                        </div>
-                      </div>
-
-                      {/* 中栏：对应部门待选人员列表 (4列) */}
-                      <div className="md:col-span-4 border border-slate-200 rounded-xl overflow-hidden flex flex-col bg-slate-50">
-                        <div className="px-3 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-700 shrink-0">
-                          <span className="truncate">
-                            {getDeptLabel(personnelPickerDeptId)} ({filteredPersonnel.length} 人)
-                          </span>
-                          {filteredPersonnel.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const visibleNames = filteredPersonnel.map(p => p.name);
-                                const allVisibleSelected = visibleNames.every(n => selectedWorkerNames.includes(n));
-                                if (allVisibleSelected) {
-                                  setSelectedWorkerNames(prev => prev.filter(n => !visibleNames.includes(n)));
-                                } else {
-                                  setSelectedWorkerNames(prev => Array.from(new Set([...prev, ...visibleNames])));
-                                }
-                              }}
-                              className="text-[11px] text-blue-600 hover:text-blue-800 font-semibold cursor-pointer shrink-0 ml-2"
-                            >
-                              {filteredPersonnel.every(p => selectedWorkerNames.includes(p.name)) ? '取消本组' : '全选本组'}
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="flex-1 overflow-y-auto p-2 space-y-1.5 max-h-[340px]">
-                          {filteredPersonnel.map(p => {
-                            const isSelected = selectedWorkerNames.includes(p.name);
-                            return (
-                              <div
-                                key={p.id}
-                                onClick={() => {
-                                  if (isSelected) {
-                                    setSelectedWorkerNames(prev => prev.filter(n => n !== p.name));
-                                  } else {
-                                    setSelectedWorkerNames(prev => [...prev, p.name]);
-                                  }
-                                }}
-                                className={`p-2 rounded-lg border text-xs cursor-pointer flex items-center justify-between transition-all ${
-                                  isSelected 
-                                    ? 'bg-blue-50/90 border-blue-400 text-blue-950 font-bold shadow-2xs' 
-                                    : 'bg-white border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50/30'
-                                }`}
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <div className={`w-7 h-7 rounded-full ${p.avatarBg || 'bg-blue-600'} text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-2xs`}>
-                                    {p.avatarText || p.name[0]}
-                                  </div>
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="font-bold text-slate-900 text-xs truncate">{p.name}</span>
-                                      <span className="text-[10px] px-1.5 py-0.2 bg-slate-100 border border-slate-200 text-slate-700 rounded font-semibold shrink-0">
-                                        {p.role}
-                                      </span>
-                                    </div>
-                                    <div className="text-[10px] text-slate-500 mt-0.5 truncate">
-                                      {p.department}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-2 shrink-0 ml-1">
-                                  <div className={`w-4 h-4 rounded flex items-center justify-center border transition-all ${
-                                    isSelected 
-                                      ? 'bg-blue-600 border-blue-600 text-white' 
-                                      : 'border-slate-300 bg-white'
-                                  }`}>
-                                    {isSelected && <Check className="w-3 h-3" />}
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })}
-
-                          {filteredPersonnel.length === 0 && (
-                            <div className="py-10 text-center text-xs text-slate-400">
-                              当前部门下暂无匹配人员
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* 右栏：已选派入舱人员清单 (4列) */}
-                      <div className="md:col-span-4 border border-blue-200 rounded-xl overflow-hidden flex flex-col bg-blue-50/30">
-                        <div className="px-3 py-2 bg-blue-100/70 border-b border-blue-200 flex items-center justify-between text-xs font-bold text-blue-950">
-                          <span className="flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
-                            <span>已选派名册 ({selectedWorkerNames.length} 人)</span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedWorkerNames([])}
-                            className="text-[11px] text-blue-600 hover:text-red-600 cursor-pointer font-bold"
-                          >
-                            清空
-                          </button>
-                        </div>
-
-                        <div className="flex-1 overflow-y-auto p-2 space-y-1.5 max-h-[320px]">
-                          {selectedWorkerNames.map((name, index) => {
-                            const personMeta = unifiedPersonnelPool.find(p => p.name === name);
-                            return (
-                              <div
-                                key={name}
-                                className="p-2 bg-white border border-blue-200 rounded-lg text-xs flex items-center justify-between shadow-2xs"
-                              >
-                                <div className="flex items-center gap-2">
-                                  <span className="w-4 h-4 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                                    {index + 1}
-                                  </span>
-                                  <div>
-                                    <div className="font-bold text-slate-900">{name}</div>
-                                    <div className="text-[10px] text-slate-500">
-                                      {personMeta ? `${personMeta.role} · ${personMeta.department}` : '作业工名册'}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedWorkerNames(prev => prev.filter(n => n !== name))}
-                                  className="text-slate-400 hover:text-red-600 p-1 rounded hover:bg-slate-100 cursor-pointer"
-                                  title="移除人员"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            );
-                          })}
-
-                          {selectedWorkerNames.length === 0 && (
-                            <div className="py-12 text-center text-xs text-slate-400 italic">
-                              暂未勾选人员，请从左侧人员框勾选...
-                            </div>
-                          )}
-                        </div>
-
-                        {/* 底部上限警示 */}
-                        <div className="p-2.5 bg-white border-t border-blue-200 text-[11px] text-slate-600 flex items-center justify-between">
-                          <span>作业名册上限: <strong className="font-bold text-slate-900">9 人</strong></span>
-                          {selectedWorkerNames.length > 9 ? (
-                            <span className="text-red-600 font-bold flex items-center gap-1">
-                              <AlertTriangle className="w-3.5 h-3.5" />
-                              超出9人规则
-                            </span>
-                          ) : (
-                            <span className="text-emerald-600 font-semibold">符合作业安全限制</span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 弹窗底栏 */}
-                    <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
-                      <div className="text-xs text-slate-600 font-semibold">
-                        已选择 <strong className="text-blue-700 font-bold">{selectedWorkerNames.length}</strong> 人派工入舱
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setIsPersonnelPickerOpen(false)}
-                          className="px-4 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs transition-colors cursor-pointer flex items-center gap-1"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>确认完成选派</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
+              {/* 统一全厂人员库树形选派弹窗 */}
+              <UnifiedPersonnelPickerModal
+                isOpen={isPersonnelPickerOpen}
+                onClose={() => setIsPersonnelPickerOpen(false)}
+                mode="multiple"
+                title="全厂作业人员选派名册库"
+                subtitle="左侧选择组织部门或班组，中间勾选对应施工人员，支持按姓名、工种或部门搜索"
+                badgeLabel={`共 ${unifiedPersonnelPool.length} 名持证人员`}
+                personnelPool={unifiedPersonnelPool}
+                selectedValues={selectedWorkerNames}
+                valueKey="name"
+                maxCount={9}
+                maxCountLabel="作业名册上限"
+                selectionVerb="人派工入舱"
+                confirmLabel="确认完成选派"
+                onConfirm={selected => setSelectedWorkerNames(selected.map(p => p.name))}
+              />
             </div>
           </div>
 
@@ -2252,164 +1857,39 @@ export function ConfinedSpacePermitModal({
         </div>
       </div>
 
-      {/* 申请人 / 专职监护人 树形部门选择弹窗 */}
-      {singlePickerTarget && (
-        <div className="fixed inset-0 z-[75] bg-black/60 flex items-center justify-center p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden animate-card-entrance max-h-[85vh] flex flex-col">
-            {/* 头部 */}
-            <div className="px-5 py-3.5 bg-gradient-to-r from-slate-900 to-blue-950 text-white flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center shadow-xs">
-                  <Users className="w-4 h-4 text-white" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold flex items-center gap-2">
-                    <span>{singlePickerTarget === 'applicant' ? '选择申请人' : '选择专职监护人'}</span>
-                    <span className="text-[10px] bg-blue-500/20 text-blue-200 border border-blue-400/40 px-2 py-0.5 rounded font-mono">
-                      人员库共 {unifiedPersonnelPool.length} 人
-                    </span>
-                  </h3>
-                  <p className="text-[11px] text-slate-300">
-                    {singlePickerTarget === 'applicant'
-                      ? '左侧选择组织部门查看对应人员，选中后自动带出联系电话及部门'
-                      : '左侧选择组织部门查看对应人员，选中后自动带出联系电话'}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSinglePickerTarget(null)}
-                className="text-slate-400 hover:text-white p-1 rounded-md hover:bg-white/10 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* 搜索栏 */}
-            <div className="p-3 bg-slate-50 border-b border-slate-200 shrink-0">
-              <div className="relative">
-                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  autoFocus
-                  placeholder="输入姓名、工种、部门/班组或手机号快速检索..."
-                  value={singlePickerSearch}
-                  onChange={e => setSinglePickerSearch(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium text-slate-900"
-                />
-              </div>
-            </div>
-
-            {/* 双栏树形主体：左侧组织部门树 + 右侧对应人员 */}
-            <div className="flex-1 overflow-hidden p-3.5 grid grid-cols-1 md:grid-cols-12 gap-3.5">
-              {/* 左侧：组织部门树 (5列) */}
-              <div className="md:col-span-5 border border-slate-200 rounded-xl overflow-hidden flex flex-col bg-slate-50/70">
-                <div className="px-3 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-700 shrink-0">
-                  <span className="flex items-center gap-1.5">
-                    <FolderTree className="w-3.5 h-3.5 text-blue-600" />
-                    <span>组织部门树</span>
-                  </span>
-                  <span className="text-[10px] text-slate-500 font-normal">选择部门</span>
-                </div>
-                <div className="flex-1 overflow-y-auto p-2 space-y-0.5 max-h-[340px]">
-                  <div
-                    onClick={() => setSinglePickerDeptId('ALL')}
-                    className={`flex items-center justify-between py-1.5 px-2.5 rounded-lg cursor-pointer text-xs transition-colors ${
-                      singlePickerDeptId === 'ALL'
-                        ? 'bg-blue-50 text-blue-700 font-bold border border-blue-200'
-                        : 'text-slate-700 hover:bg-slate-100 border border-transparent'
-                    }`}
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <Building2 className="w-3.5 h-3.5 text-blue-600" />
-                      <span>全部部门</span>
-                    </span>
-                    <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
-                      singlePickerDeptId === 'ALL' ? 'bg-blue-200/70 text-blue-800 font-semibold' : 'bg-slate-200/60 text-slate-500'
-                    }`}>
-                      {unifiedPersonnelPool.length}
-                    </span>
-                  </div>
-                  {renderDeptTree(departments, singlePickerDeptId, setSinglePickerDeptId)}
-                </div>
-              </div>
-
-              {/* 右侧：对应部门人员列表 (7列) */}
-              <div className="md:col-span-7 border border-slate-200 rounded-xl overflow-hidden flex flex-col bg-white">
-                <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-700 shrink-0">
-                  <span>{getDeptLabel(singlePickerDeptId)} 人员</span>
-                  <span className="text-[11px] text-slate-500 font-normal">共 {filteredSinglePersonnel.length} 人</span>
-                </div>
-                <div className="flex-1 overflow-y-auto p-2.5 space-y-2 max-h-[340px]">
-                  {filteredSinglePersonnel.map(p => {
-                    const currentSelectedName = singlePickerTarget === 'applicant' ? applicant : guardian;
-                    const isSelected = currentSelectedName === p.name;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => {
-                          if (singlePickerTarget === 'applicant') {
-                            handleApplicantSelect(p.name);
-                          } else {
-                            handleGuardianSelect(p.name);
-                          }
-                          setSinglePickerTarget(null);
-                        }}
-                        className={`w-full p-2.5 rounded-lg border text-left cursor-pointer flex items-center justify-between gap-2 transition-all ${
-                          isSelected
-                            ? 'bg-blue-50 border-blue-500 ring-1 ring-blue-500 shadow-2xs'
-                            : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-blue-50/30'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className={`w-8 h-8 rounded-full ${p.avatarBg || 'bg-blue-600'} text-white flex items-center justify-center text-xs font-bold shrink-0`}>
-                            {p.avatarText || p.name[0]}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-bold text-slate-900 text-xs truncate">{p.name}</span>
-                              <span className="text-[10px] px-1.5 py-0.5 bg-slate-100 border border-slate-200 text-slate-700 rounded font-semibold shrink-0">
-                                {p.role}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                              {p.department} · {p.phone.replace(/\*/g, '8')}
-                            </div>
-                          </div>
-                        </div>
-                        {isSelected && (
-                          <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
-                            <Check className="w-3.5 h-3.5" />
-                          </div>
-                        )}
-                      </button>
-                    );
-                  })}
-
-                  {filteredSinglePersonnel.length === 0 && (
-                    <div className="py-10 text-center text-xs text-slate-400">
-                      当前部门下暂无匹配人员，请切换部门或更换关键词
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* 底部栏 */}
-            <div className="px-5 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0 text-xs text-slate-500">
-              <span>当前显示：<strong className="text-slate-800">{filteredSinglePersonnel.length}</strong> 人（点击人员卡片即可选中）</span>
-              <button
-                type="button"
-                onClick={() => setSinglePickerTarget(null)}
-                className="px-3 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer"
-              >
-                关闭
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* 申请人 / 专职监护人 统一树形部门选择弹窗 */}
+      <UnifiedPersonnelPickerModal
+        isOpen={Boolean(singlePickerTarget)}
+        onClose={() => setSinglePickerTarget(null)}
+        mode="single"
+        title={singlePickerTarget === 'applicant' ? '选择申请人' : '选择专职监护人'}
+        subtitle={
+          singlePickerTarget === 'applicant'
+            ? '左侧选择组织部门查看对应人员，选中后自动带出联系电话及部门'
+            : '左侧选择组织部门查看对应人员，选中后自动带出联系电话'
+        }
+        badgeLabel={`人员库共 ${unifiedPersonnelPool.length} 人`}
+        personnelPool={unifiedPersonnelPool}
+        selectedValues={
+          singlePickerTarget === 'applicant'
+            ? applicant
+              ? [applicant]
+              : []
+            : guardian
+            ? [guardian]
+            : []
+        }
+        valueKey="name"
+        onConfirm={selected => {
+          const picked = selected[0];
+          if (!picked) return;
+          if (singlePickerTarget === 'applicant') {
+            handleApplicantSelect(picked.name);
+          } else {
+            handleGuardianSelect(picked.name);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -23,6 +23,11 @@ import {
   isSystemUserEnabled,
   isPersonnelActive
 } from '@/src/data/userPersonnelLink';
+import {
+  UnifiedPersonnelPickerModal,
+  UnifiedPickerPerson,
+  getDefaultUnifiedPersonnelPool
+} from '@/src/components/common/UnifiedPersonnelPickerModal';
 
 // 8 款主流船型模板库（与船模管理 3D 数模完全对齐）
 export interface ShipTypeOption {
@@ -280,8 +285,8 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
 
   // 2.5 区域安全员关联（与作业票审批/抄送节点自动衔接）
   const [selectedOfficerIds, setSelectedOfficerIds] = useState<string[]>([]);
-  const [officerSearch, setOfficerSearch] = useState('');
   const [showOfficerPicker, setShowOfficerPicker] = useState(false);
+  const [showManagerPicker, setShowManagerPicker] = useState(false);
   const [candidateUsers, setCandidateUsers] = useState<SystemUser[]>([]);
 
   // 3. 项目周期起止时间
@@ -330,8 +335,8 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
           return score(a) - score(b);
         });
       setCandidateUsers(activeUsers);
-      setOfficerSearch('');
       setShowOfficerPicker(false);
+      setShowManagerPicker(false);
 
       if (initialData) {
         // 编辑模式：回填已有数据
@@ -418,17 +423,32 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
     }
   }, [isOpen, initialData]);
 
-  const filteredCandidateUsers = useMemo(() => {
-    const q = officerSearch.trim().toLowerCase();
-    if (!q) return candidateUsers;
-    return candidateUsers.filter(u =>
-      (u.nickName || u.name || '').toLowerCase().includes(q) ||
-      (u.userName || '').toLowerCase().includes(q) ||
-      (u.empCode || '').toLowerCase().includes(q) ||
-      (u.deptName || '').toLowerCase().includes(q) ||
-      (u.empPostName || '').toLowerCase().includes(q)
-    );
-  }, [candidateUsers, officerSearch]);
+  const officerPickerPool = useMemo<UnifiedPickerPerson[]>(() => {
+    return candidateUsers.map(u => {
+      const isSafetyDept =
+        `${u.deptName || ''} ${u.empPostName || ''}`.includes('安环') ||
+        `${u.deptName || ''} ${u.empPostName || ''}`.includes('安全');
+      const displayName = u.nickName || u.name || u.userName;
+      return {
+        id: u.userName,
+        empId: u.empId || u.userName,
+        empCode: u.empCode || u.userName,
+        name: displayName,
+        role: u.empPostName || u.role || '安全管理人员',
+        department: u.deptName || '东南船厂',
+        deptId: u.deptId,
+        phone: u.phonenumber || u.phone || '',
+        avatarBg: isSafetyDept ? 'bg-amber-600' : 'bg-blue-600',
+        avatarText: displayName.slice(0, 1),
+        statusBadge: isSafetyDept ? '安环岗' : undefined,
+        statusBadgeTone: 'amber'
+      };
+    });
+  }, [candidateUsers]);
+
+  const managerPickerPool = useMemo<UnifiedPickerPerson[]>(() => {
+    return isOpen ? getDefaultUnifiedPersonnelPool() : [];
+  }, [isOpen]);
 
   const selectedOfficerObjects = useMemo(
     () => selectedOfficerIds
@@ -667,13 +687,23 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   <span className="text-red-500 mr-1">*</span>造船项目负责人
                 </label>
-                <input 
-                  type="text" 
-                  value={manager}
-                  onChange={(e) => setManager(e.target.value)}
-                  placeholder="请输入负责人姓名" 
-                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all" 
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={manager}
+                    onChange={(e) => setManager(e.target.value)}
+                    placeholder="请输入负责人姓名或右侧选人"
+                    className="flex-1 min-w-0 px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowManagerPicker(true)}
+                    className="px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    <span>选择</span>
+                  </button>
+                </div>
               </div>
 
               {/* 建造船厂所在区域（6 个停泊位选择） */}
@@ -757,71 +787,13 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
                       )}
                       <button
                         type="button"
-                        onClick={() => setShowOfficerPicker(prev => !prev)}
+                        onClick={() => setShowOfficerPicker(true)}
                         className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
                       >
-                        {showOfficerPicker ? '收起列表' : '选择区域安全员'}
+                        选择区域安全员
                       </button>
                     </div>
                   </div>
-
-                  {showOfficerPicker && (
-                    <div className="pt-2 border-t border-slate-100 space-y-2">
-                      <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={officerSearch}
-                          onChange={e => setOfficerSearch(e.target.value)}
-                          placeholder="搜索姓名、账号、工号或部门..."
-                          className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:bg-white focus:outline-none focus:border-amber-400"
-                        />
-                      </div>
-
-                      <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-lg">
-                        {filteredCandidateUsers.length > 0 ? (
-                          filteredCandidateUsers.map(u => {
-                            const checked = selectedOfficerIds.includes(u.userName);
-                            const isSafetyDept = `${u.deptName || ''} ${u.empPostName || ''}`.includes('安环') ||
-                              `${u.deptName || ''} ${u.empPostName || ''}`.includes('安全');
-                            return (
-                              <label
-                                key={u.userName}
-                                className={`flex items-center justify-between gap-2 px-3 py-2 cursor-pointer transition-colors text-xs ${
-                                  checked ? 'bg-amber-50/80 text-slate-900' : 'hover:bg-slate-50 text-slate-700'
-                                }`}
-                              >
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={() => toggleRegionalSafetyOfficer(u.userName)}
-                                    className="w-3.5 h-3.5 rounded text-amber-600 focus:ring-amber-500 cursor-pointer shrink-0"
-                                  />
-                                  <span className="font-semibold truncate">{u.nickName || u.name}</span>
-                                  <span className="font-mono text-[11px] text-slate-400 shrink-0">
-                                    {u.empCode || u.userName}
-                                  </span>
-                                  {isSafetyDept && (
-                                    <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-100 text-amber-800 border border-amber-200 font-medium shrink-0">
-                                      安环岗
-                                    </span>
-                                  )}
-                                </div>
-                                <span className="text-[11px] text-slate-500 truncate max-w-[180px]">
-                                  {u.deptName || '—'}
-                                </span>
-                              </label>
-                            );
-                          })
-                        ) : (
-                          <div className="py-4 text-center text-xs text-slate-400">
-                            未检索到匹配的在职系统用户
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
             </div>
@@ -985,6 +957,38 @@ export function CreateProjectModal({ isOpen, onClose, onSubmit, initialData }: C
           </button>
         </div>
       </div>
+
+      {/* 区域安全员统一树形多选弹窗 */}
+      <UnifiedPersonnelPickerModal
+        isOpen={showOfficerPicker}
+        onClose={() => setShowOfficerPicker(false)}
+        mode="multiple"
+        title="项目区域安全员选派库"
+        subtitle="左侧按组织部门筛选，中间勾选负责本项目作业票审批与抄送知会的区域安全员"
+        badgeLabel={`在职系统用户 ${officerPickerPool.length} 人`}
+        personnelPool={officerPickerPool}
+        selectedValues={selectedOfficerIds}
+        valueKey="id"
+        confirmLabel="确认关联安全员"
+        selectionVerb="位区域安全员"
+        onConfirm={selected => setSelectedOfficerIds(selected.map(p => p.id))}
+      />
+
+      {/* 造船项目负责人统一树形单选弹窗 */}
+      <UnifiedPersonnelPickerModal
+        isOpen={showManagerPicker}
+        onClose={() => setShowManagerPicker(false)}
+        mode="single"
+        title="选择造船项目负责人"
+        subtitle="左侧按组织部门查看对应人员，点击人员卡片即可选定项目负责人"
+        badgeLabel={`人员库共 ${managerPickerPool.length} 人`}
+        personnelPool={managerPickerPool}
+        selectedValues={manager ? [manager] : []}
+        valueKey="name"
+        onConfirm={selected => {
+          if (selected[0]) setManager(selected[0].name);
+        }}
+      />
     </div>
   );
 }

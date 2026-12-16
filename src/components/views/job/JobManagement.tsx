@@ -23,7 +23,8 @@ import {
   Edit3,
   X,
   Trash2,
-  Send
+  Send,
+  Calendar
 } from 'lucide-react';
 import { 
   ConfinedSpacePermit, 
@@ -43,12 +44,13 @@ import {
   transitionWithdrawAcceptance
 } from '@/src/data/permitStateMachine';
 import { WorkfaceRecord } from '@/src/data/workfaceData';
-import { MOCK_PROJECTS } from '@/src/data/mockProjects';
+import { getStoredProjects, getEquivalentProjectIds } from '@/src/data/mockProjects';
 import { ViewType } from '@/src/types';
 import { ConfinedSpacePermitModal } from './ConfinedSpacePermitModal';
 import { ConfinedSpacePermitDetailModal } from './ConfinedSpacePermitDetailModal';
 import { resolveSessionIdentity, evaluateUserAcceptanceAuth } from '@/src/data/userPersonnelLink';
-import { SessionUserDetail } from '@/src/lib/eventBus';
+import { APP_EVENTS, SessionUserDetail, onAppEvents } from '@/src/lib/eventBus';
+import { TeamTreeSelect, doesDeptMatchPersonnel } from '@/src/components/common/TeamTreeSelect';
 
 interface JobManagementProps {
   initialTab?: string;
@@ -68,21 +70,25 @@ export function JobManagement({
   // 1. 有限空间作业审批表数据集
   const [permits, setPermits] = useState<ConfinedSpacePermit[]>(() => getStoredConfinedPermits());
 
-  // 2. 系统中所有已生成的有限空间作业面底座
+  // 2. 系统中所有已生成的有限空间作业面底座与造船项目
   const [confinedWorkfaces, setConfinedWorkfaces] = useState<WorkfaceRecord[]>(() => getAvailableConfinedWorkfaces());
+  const [projects, setProjects] = useState(() => getStoredProjects());
 
   // 监听数据变动事件同步
   useEffect(() => {
     const handleSync = () => {
       setPermits(getStoredConfinedPermits());
       setConfinedWorkfaces(getAvailableConfinedWorkfaces());
+      setProjects(getStoredProjects());
     };
-    window.addEventListener('shipyard_confined_permit_changed', handleSync);
-    window.addEventListener('shipyard_workfaces_changed', handleSync);
-    return () => {
-      window.removeEventListener('shipyard_confined_permit_changed', handleSync);
-      window.removeEventListener('shipyard_workfaces_changed', handleSync);
-    };
+    return onAppEvents(
+      [
+        APP_EVENTS.CONFINED_PERMIT_CHANGED,
+        APP_EVENTS.WORKFACES_CHANGED,
+        APP_EVENTS.SHIPYARD_PROJECTS_UPDATED
+      ],
+      handleSync
+    );
   }, []);
 
   // 默认展示“审批中”状态的作业票单据
@@ -153,6 +159,9 @@ export function JobManagement({
   const [levelFilter, setLevelFilter] = useState<string>('all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [spaceFilter, setSpaceFilter] = useState<string>('all');
+  const [departmentFilter, setDepartmentFilter] = useState<string>('all');
+  const [workStartDate, setWorkStartDate] = useState<string>('');
+  const [workEndDate, setWorkEndDate] = useState<string>('');
 
   // 多作业区域浮层状态（fixed 定位避免被表格 overflow-x-auto 裁切）
   const [activeSpacePopover, setActiveSpacePopover] = useState<{
@@ -284,25 +293,58 @@ export function JobManagement({
 
   // 筛选后的作业票列表
   const filteredPermits = useMemo(() => {
+    const rangeStart = workStartDate && workEndDate && workStartDate > workEndDate ? workEndDate : workStartDate;
+    const rangeEnd = workStartDate && workEndDate && workStartDate > workEndDate ? workStartDate : workEndDate;
+    const selectedProj = projectFilter !== 'all' ? projects.find(pr => pr.id === projectFilter) : undefined;
+    const equivalentProjIds = projectFilter !== 'all' ? getEquivalentProjectIds(projectFilter) : [];
+
     return permits.filter(p => {
       if (normalizePermitState(p.status) !== stateFilter) {
         return false;
       }
       if (searchKeyword.trim()) {
-        const q = searchKeyword.toLowerCase();
+        const q = searchKeyword.trim().toLowerCase();
         const match = p.permitNo.toLowerCase().includes(q) ||
           p.confinedSpaceName.toLowerCase().includes(q) ||
+          (p.confinedSpaceCode || '').toLowerCase().includes(q) ||
           p.applicant.toLowerCase().includes(q) ||
+          p.department.toLowerCase().includes(q) ||
           p.guardian.toLowerCase().includes(q) ||
           p.projectName.toLowerCase().includes(q);
         if (!match) return false;
       }
       if (levelFilter !== 'all' && p.level !== levelFilter) return false;
-      if (projectFilter !== 'all' && p.projectId !== projectFilter) return false;
+      if (projectFilter !== 'all') {
+        const matchProject =
+          equivalentProjIds.includes(p.projectId) ||
+          (selectedProj ? p.projectName === selectedProj.name : false);
+        if (!matchProject) return false;
+      }
       if (spaceFilter !== 'all' && p.confinedSpaceId !== spaceFilter && !p.confinedSpaceIds?.includes(spaceFilter)) return false;
+      if (departmentFilter !== 'all' && !doesDeptMatchPersonnel(departmentFilter, p.department)) return false;
+
+      if (rangeStart || rangeEnd) {
+        const pStart = (p.workStartTime || '').trim().slice(0, 10);
+        const pEnd = (p.workEndTime || '').trim().slice(0, 10) || pStart;
+        if (!pStart && !pEnd) return false;
+        if (rangeStart && pEnd < rangeStart) return false;
+        if (rangeEnd && pStart > rangeEnd) return false;
+      }
+
       return true;
     });
-  }, [permits, stateFilter, searchKeyword, levelFilter, projectFilter, spaceFilter]);
+  }, [
+    permits,
+    projects,
+    stateFilter,
+    searchKeyword,
+    levelFilter,
+    projectFilter,
+    spaceFilter,
+    departmentFilter,
+    workStartDate,
+    workEndDate
+  ]);
 
   // 新增保存作业票
   const handleAddPermit = (newPermit: ConfinedSpacePermit) => {
@@ -461,12 +503,12 @@ export function JobManagement({
           </div>
 
           {/* 搜索与多维属性筛选 */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative w-64">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-60">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
-                placeholder="搜索审批单号/舱室/船舶/申请人..."
+                placeholder="搜索单号/申请人/部门/舱室/监护人..."
                 value={searchKeyword}
                 onChange={(e) => setSearchKeyword(e.target.value)}
                 className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-blue-500"
@@ -486,10 +528,10 @@ export function JobManagement({
             <select
               value={projectFilter}
               onChange={(e) => setProjectFilter(e.target.value)}
-              className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
+              className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500 max-w-[190px] truncate"
             >
-              <option value="all">全部工程船舶</option>
-              {MOCK_PROJECTS.map(proj => (
+              <option value="all">全部造船项目</option>
+              {projects.map(proj => (
                 <option key={proj.id} value={proj.id}>{proj.name}</option>
               ))}
             </select>
@@ -497,15 +539,64 @@ export function JobManagement({
             <select
               value={spaceFilter}
               onChange={(e) => setSpaceFilter(e.target.value)}
-              className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500 max-w-[180px] truncate"
+              className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500 max-w-[175px] truncate"
             >
-              <option value="all">全部关联有限空间</option>
+              <option value="all">全部作业区域</option>
               {confinedWorkfaces.map(wf => (
                 <option key={wf.id} value={wf.id}>{wf.name}</option>
               ))}
             </select>
 
-            {(searchKeyword || levelFilter !== 'all' || projectFilter !== 'all' || spaceFilter !== 'all' || stateFilter !== 'pending_approval') && (
+            <TeamTreeSelect
+              value={departmentFilter}
+              mode="filter"
+              allLabel="全部申请部门"
+              onChange={deptId => setDepartmentFilter(deptId)}
+              className="w-44"
+            />
+
+            {/* 作业时间段选择 */}
+            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs">
+              <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="text-slate-500 whitespace-nowrap">作业时间</span>
+              <input
+                type="date"
+                value={workStartDate}
+                onChange={(e) => setWorkStartDate(e.target.value)}
+                aria-label="作业开始日期"
+                className="bg-transparent text-xs text-slate-700 focus:outline-hidden cursor-pointer"
+              />
+              <span className="text-slate-400">至</span>
+              <input
+                type="date"
+                value={workEndDate}
+                onChange={(e) => setWorkEndDate(e.target.value)}
+                aria-label="作业结束日期"
+                className="bg-transparent text-xs text-slate-700 focus:outline-hidden cursor-pointer"
+              />
+              {(workStartDate || workEndDate) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWorkStartDate('');
+                    setWorkEndDate('');
+                  }}
+                  className="text-slate-400 hover:text-slate-600 cursor-pointer ml-0.5"
+                  title="清除时间段"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {(searchKeyword ||
+              levelFilter !== 'all' ||
+              projectFilter !== 'all' ||
+              spaceFilter !== 'all' ||
+              departmentFilter !== 'all' ||
+              workStartDate ||
+              workEndDate ||
+              stateFilter !== 'pending_approval') && (
               <button
                 type="button"
                 onClick={() => {
@@ -513,9 +604,12 @@ export function JobManagement({
                   setLevelFilter('all');
                   setProjectFilter('all');
                   setSpaceFilter('all');
+                  setDepartmentFilter('all');
+                  setWorkStartDate('');
+                  setWorkEndDate('');
                   setStateFilter('pending_approval');
                 }}
-                className="text-xs text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer font-medium"
+                className="px-2.5 py-1.5 text-xs text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg flex items-center gap-1 cursor-pointer font-medium transition-colors"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>重置筛选</span>

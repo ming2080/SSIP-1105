@@ -5,21 +5,23 @@
  * 东南基地加班登记表 - 新增加班申请登记弹窗 (支持安全岗位在岗检测与告警联动)
  */
 
-import React, { useState } from 'react';
-import { 
-  X, 
-  Clock, 
-  Building2, 
-  MapPin, 
-  ShieldAlert, 
-  UserCheck,
+import React, { useState, useMemo } from 'react';
+import {
+  X,
+  Clock,
+  ShieldAlert,
   AlertTriangle,
-  Phone,
-  Users,
   ShieldCheck,
-  Bell
+  Bell,
+  Search,
+  UserPlus
 } from 'lucide-react';
 import { OvertimeRecord } from '@/src/data/overtimeData';
+import { TeamTreeSelect } from '@/src/components/common/TeamTreeSelect';
+import {
+  UnifiedPersonnelPickerModal,
+  getDefaultUnifiedPersonnelPool
+} from '@/src/components/common/UnifiedPersonnelPickerModal';
 
 interface CreateOvertimeModalProps {
   isOpen: boolean;
@@ -47,7 +49,20 @@ export function CreateOvertimeModal({ isOpen, onClose, onSubmit }: CreateOvertim
   // 核心安全岗位联动配置
   const [safetyOfficer, setSafetyOfficer] = useState<string>('周卫国 (安全工程师)');
   const [safetyOfficerPhone, setSafetyOfficerPhone] = useState<string>('13890123456');
-  const [safetyStatus, setSafetyStatus] = useState<'present' | 'absent'>('present');
+  const [safetyStatus] = useState<'present' | 'absent'>('present');
+
+  // 统一人员弹窗目标
+  const [pickerTarget, setPickerTarget] = useState<'safety' | 'workers' | 'reporter' | null>(null);
+  const personnelPool = useMemo(() => (isOpen ? getDefaultUnifiedPersonnelPool() : []), [isOpen]);
+
+  const parsedWorkerNames = useMemo(
+    () =>
+      workerList
+        .split(/[,，、\s]+/)
+        .map(s => s.trim())
+        .filter(Boolean),
+    [workerList]
+  );
 
   if (!isOpen) return null;
 
@@ -126,13 +141,12 @@ export function CreateOvertimeModal({ isOpen, onClose, onSubmit }: CreateOvertim
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 <span className="text-rose-500 mr-1">*</span>部门
               </label>
-              <input
-                type="text"
+              <TeamTreeSelect
                 value={deptName}
-                onChange={(e) => setDeptName(e.target.value)}
-                placeholder="例如: 制造部"
-                className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-blue-500"
-                required
+                mode="select"
+                valueKey="name"
+                onChange={val => setDeptName(val)}
+                placeholder="请选择所属组织部门"
               />
             </div>
 
@@ -258,13 +272,23 @@ export function CreateOvertimeModal({ isOpen, onClose, onSubmit }: CreateOvertim
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                   指定安全岗位人员 / 安全员
                 </label>
-                <input
-                  type="text"
-                  value={safetyOfficer}
-                  onChange={(e) => setSafetyOfficer(e.target.value)}
-                  placeholder="例如: 周卫国 (安全工程师)"
-                  className="w-full h-8 px-2.5 rounded border border-slate-300 bg-white text-xs text-slate-800"
-                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={safetyOfficer}
+                    onChange={e => setSafetyOfficer(e.target.value)}
+                    placeholder="例如: 周卫国 (安全工程师)"
+                    className="flex-1 min-w-0 h-8 px-2.5 rounded border border-slate-300 bg-white text-xs text-slate-800"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPickerTarget('safety')}
+                    className="px-2.5 h-8 rounded border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <Search className="w-3 h-3" />
+                    <span>选人</span>
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -370,9 +394,19 @@ export function CreateOvertimeModal({ isOpen, onClose, onSubmit }: CreateOvertim
 
           {/* 施工人员名单 */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              <span className="text-rose-500 mr-1">*</span>施工人员名单 (多个姓名用逗号分隔)
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold text-slate-700">
+                <span className="text-rose-500 mr-1">*</span>施工人员名单 (多个姓名用逗号分隔)
+              </label>
+              <button
+                type="button"
+                onClick={() => setPickerTarget('workers')}
+                className="px-2.5 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <UserPlus className="w-3 h-3" />
+                <span>从人员库选派</span>
+              </button>
+            </div>
             <textarea
               rows={2}
               value={workerList}
@@ -389,14 +423,24 @@ export function CreateOvertimeModal({ isOpen, onClose, onSubmit }: CreateOvertim
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 <span className="text-rose-500 mr-1">*</span>带班人
               </label>
-              <input
-                type="text"
-                value={reporter}
-                onChange={(e) => setReporter(e.target.value)}
-                placeholder="带班人姓名"
-                className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-blue-500"
-                required
-              />
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={reporter}
+                  onChange={e => setReporter(e.target.value)}
+                  placeholder="带班人姓名"
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-blue-500"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setPickerTarget('reporter')}
+                  className="px-2.5 h-8 rounded-md border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <Search className="w-3 h-3" />
+                  <span>选人</span>
+                </button>
+              </div>
             </div>
 
             <div>
@@ -436,6 +480,48 @@ export function CreateOvertimeModal({ isOpen, onClose, onSubmit }: CreateOvertim
           </button>
         </div>
       </div>
+
+      <UnifiedPersonnelPickerModal
+        isOpen={Boolean(pickerTarget)}
+        onClose={() => setPickerTarget(null)}
+        mode={pickerTarget === 'workers' ? 'multiple' : 'single'}
+        title={
+          pickerTarget === 'safety'
+            ? '选择加班安全员'
+            : pickerTarget === 'reporter'
+            ? '选择加班带班人'
+            : '加班施工人员选派名册库'
+        }
+        subtitle="左侧按组织部门筛选人员，支持按姓名、工种、工号或部门模糊检索"
+        personnelPool={personnelPool}
+        selectedValues={
+          pickerTarget === 'workers'
+            ? parsedWorkerNames
+            : pickerTarget === 'safety'
+            ? safetyOfficer
+              ? [safetyOfficer.split(/\s*\(/)[0].trim()]
+              : []
+            : reporter
+            ? [reporter]
+            : []
+        }
+        valueKey="name"
+        confirmLabel={pickerTarget === 'workers' ? '确认施工名单' : '确认选择'}
+        onConfirm={selected => {
+          if (pickerTarget === 'workers') {
+            setWorkerList(selected.map(p => p.name).join(', '));
+            if (selected.length > 0) setWorkerCount(selected.length);
+          } else if (pickerTarget === 'safety' && selected[0]) {
+            const p = selected[0];
+            setSafetyOfficer(p.role ? `${p.name} (${p.role})` : p.name);
+            if (p.phone) setSafetyOfficerPhone(p.phone);
+          } else if (pickerTarget === 'reporter' && selected[0]) {
+            const p = selected[0];
+            setReporter(p.name);
+            if (p.phone) setReporterPhone(p.phone);
+          }
+        }}
+      />
     </div>
   );
 }

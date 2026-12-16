@@ -21,8 +21,6 @@ import {
   Battery, 
   RotateCcw, 
   FileText, 
-  ChevronRight, 
-  ChevronDown, 
   ShieldCheck, 
   Download, 
   ExternalLink,
@@ -61,6 +59,7 @@ import { DhrSyncLogsModal } from './DhrSyncLogsModal';
 import { TagIssueModal } from './TagIssueModal';
 import { PersonnelDetailModal } from './PersonnelDetailModal';
 import { PersonnelImportModal } from './PersonnelImportModal';
+import { DepartmentTreePanel } from '@/src/components/common/TeamTreeSelect';
 
 interface PersonnelManagementProps {
   onNavigateToTeams?: () => void;
@@ -89,20 +88,13 @@ export function PersonnelManagement({ onNavigateToTeams, targetDeptId }: Personn
 
   // 组织架构与选中的部门过滤
   const [selectedDeptId, setSelectedDeptId] = useState<string>(() => targetDeptId || 'ALL');
-  const [expandedDeptIds, setExpandedDeptIds] = useState<string[]>(['DEPT-001', 'DEPT-010']);
 
-  // 若传入了目标部门ID，自动切换并展开
+  // 若传入了目标部门ID，自动切换
   useEffect(() => {
     if (targetDeptId) {
       setSelectedDeptId(targetDeptId);
-      // 展开所有上级
-      const flat = flattenDepartments(departments);
-      const target = flat.find(d => d.deptid === targetDeptId);
-      if (target && target.parentid) {
-        setExpandedDeptIds(prev => Array.from(new Set([...prev, target.parentid])));
-      }
     }
-  }, [targetDeptId, departments]);
+  }, [targetDeptId]);
 
   // 搜索与过滤条件
   const [searchKeyword, setSearchKeyword] = useState('');
@@ -148,67 +140,6 @@ export function PersonnelManagement({ onNavigateToTeams, targetDeptId }: Personn
     };
     return onAppEvents([APP_EVENTS.PERSONNEL_UPDATED, APP_EVENTS.SYSTEM_USERS_UPDATED], refresh);
   }, []);
-
-  // 切换部门展开收起
-  const toggleDeptExpand = (id: string) => {
-    setExpandedDeptIds(prev => 
-      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
-    );
-  };
-
-  // 组织架构树递归渲染
-  const renderDeptTree = (depts: DepartmentNode[], level = 0) => {
-    return depts.map(dept => {
-      const isExpanded = expandedDeptIds.includes(dept.deptid);
-      const isSelected = selectedDeptId === dept.deptid;
-      const hasChildren = dept.children && dept.children.length > 0;
-      const subIds = getAllDescendantIds(departments, dept.deptid, true);
-      const count = personnelList.filter(p => subIds.includes(p.DEPT_CODE) || p.deptname?.includes(dept.deptname)).length;
-
-      return (
-        <div key={dept.deptid} className="select-none">
-          <div 
-            onClick={() => setSelectedDeptId(dept.deptid)}
-            className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-all ${
-              isSelected 
-                ? 'bg-blue-50 text-blue-700 font-bold border border-blue-200' 
-                : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900 border border-transparent'
-            }`}
-            style={{ paddingLeft: `${Math.max(10, level * 14 + 10)}px` }}
-          >
-            <div className="flex items-center gap-1.5 truncate">
-              {hasChildren ? (
-                <button 
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleDeptExpand(dept.deptid);
-                  }}
-                  className="p-0.5 text-slate-400 hover:text-slate-600 rounded transition-colors"
-                >
-                  {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                </button>
-              ) : (
-                <span className="w-3.5 h-3.5 inline-block shrink-0"></span>
-              )}
-              <span className="truncate">{dept.deptname}</span>
-            </div>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
-              isSelected ? 'bg-blue-200/70 text-blue-800' : 'bg-slate-200/60 text-slate-500'
-            }`}>
-              {count}
-            </span>
-          </div>
-
-          {hasChildren && isExpanded && (
-            <div className="space-y-0.5">
-              {renderDeptTree(dept.children!, level + 1)}
-            </div>
-          )}
-        </div>
-      );
-    });
-  };
 
   // 过滤数据计算
   const filteredPersonnel = useMemo(() => {
@@ -406,10 +337,23 @@ export function PersonnelManagement({ onNavigateToTeams, targetDeptId }: Personn
             <span className="font-mono">B01表对应</span>
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-0.5 pr-1">
-            {renderDeptTree(departments)}
-          </div>
-
+          <DepartmentTreePanel
+            departments={departments}
+            selectedDeptId={selectedDeptId}
+            onSelectDept={deptId => setSelectedDeptId(deptId)}
+            showSearch={true}
+            searchPlaceholder="模糊搜索部门/班组..."
+            allOptionLabel={null}
+            countGetter={(_node, descendantIds, matchedNames) =>
+              personnelList.filter(
+                p => descendantIds.includes(p.DEPT_CODE) || matchedNames.some(n => p.deptname?.includes(n))
+              ).length
+            }
+            showGradeBadge={false}
+            compact={true}
+            className="flex-1"
+            bodyClassName="flex-1 overflow-y-auto space-y-0.5 pr-1 max-h-[580px]"
+          />
 
         </div>
 

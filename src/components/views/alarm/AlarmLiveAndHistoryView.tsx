@@ -25,6 +25,7 @@ import { INITIAL_ALARM_RECORDS, getStoredAlarmRecords, saveStoredAlarmRecords } 
 import { AlarmRecordDetailModal } from './AlarmRecordDetailModal';
 import { AlarmSimpleProcessModal } from './AlarmSimpleProcessModal';
 import { AlarmRuleItem } from '@/src/data/alarmData';
+import { TeamTreeSelect, doesDeptMatchPersonnel } from '@/src/components/common/TeamTreeSelect';
 
 // 区分策略类型大类：人员触发告警 vs 环境检测告警
 export type AlarmTriggerCategory = 'person' | 'environment';
@@ -137,15 +138,6 @@ export function AlarmLiveAndHistoryView({ onViewRulePolicy, initialFilterType }:
     return Array.from(types).filter(Boolean);
   }, [records]);
 
-  // 动态提取全部班组信息 (按人员触发类所属班组聚合)
-  const deptList = useMemo(() => {
-    const depts = new Set<string>();
-    records.forEach(r => {
-      if (r.personDept) depts.add(r.personDept);
-    });
-    return Array.from(depts).filter(Boolean);
-  }, [records]);
-
   // 提示信息
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -223,10 +215,8 @@ export function AlarmLiveAndHistoryView({ onViewRulePolicy, initialFilterType }:
       record.deviceName === filterDeviceType ||
       (record.deviceName && record.deviceName.includes(filterDeviceType));
 
-    // 班组信息筛选 (按 personDept 匹配)
-    const matchesDept = !filterDept || 
-      record.personDept === filterDept ||
-      (record.personDept && record.personDept.includes(filterDept));
+    // 班组信息筛选 (支持组织部门树层级匹配)
+    const matchesDept = !filterDept || doesDeptMatchPersonnel(filterDept, record.personDept || '');
 
     return matchesKeyword && matchesLevel && matchesCategory && matchesProject && matchesDeviceType && matchesDept;
   });
@@ -481,19 +471,15 @@ export function AlarmLiveAndHistoryView({ onViewRulePolicy, initialFilterType }:
             <option value="environment">环境检测</option>
           </select>
 
-          {/* 当策略分类为人员触发时，显示班组信息的过滤条件选择框 */}
+          {/* 当策略分类为人员触发时，显示组织部门树筛选条件 */}
           {filterCategory === 'person' && (
-            <select 
-              value={filterDept}
-              onChange={(e) => setFilterDept(e.target.value)}
-              className="px-2.5 py-1.5 text-xs border border-blue-200 rounded-lg text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500 bg-blue-50/40 cursor-pointer max-w-[170px]"
-              title="按班组信息分类查询"
-            >
-              <option value="">全部班组信息</option>
-              {deptList.map(dept => (
-                <option key={dept} value={dept}>{dept}</option>
-              ))}
-            </select>
+            <TeamTreeSelect
+              value={filterDept || 'all'}
+              mode="filter"
+              allLabel="全部班组信息"
+              onChange={deptId => setFilterDept(deptId === 'all' ? '' : deptId)}
+              className="w-44"
+            />
           )}
 
           {/* 当策略分类为环境检测时，显示设备类型过滤条件选择框 */}

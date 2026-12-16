@@ -22,7 +22,8 @@ import {
   RotateCcw,
   Eye,
   X,
-  Lock
+  Lock,
+  Calendar
 } from 'lucide-react';
 import {
   ConfinedSpacePermit,
@@ -49,11 +50,13 @@ import {
 } from '@/src/data/userPersonnelLink';
 import { SystemUser, PERMIT_APPROVAL_ROLE_OPTIONS } from '@/src/data/userManagementData';
 import { DhrPersonnelItem } from '@/src/data/dhrPersonnelData';
+import { getStoredProjects, getEquivalentProjectIds } from '@/src/data/mockProjects';
 import { APP_EVENTS, SessionUserDetail, onAppEvents } from '@/src/lib/eventBus';
 import { WorkfaceRecord } from '@/src/data/workfaceData';
 import { ViewType } from '@/src/types';
 import { ConfinedSpacePermitDetailModal } from './ConfinedSpacePermitDetailModal';
 import { StepApprovalModal, SignerAuditMeta } from './StepApprovalModal';
+import { TeamTreeSelect, doesDeptMatchPersonnel } from '@/src/components/common/TeamTreeSelect';
 
 interface JobApprovalViewProps {
   currentUser?: Partial<SessionUserDetail> | null;
@@ -214,11 +217,18 @@ function isPermitCcToMe(p: ConfinedSpacePermit, identity: ResolvedSessionIdentit
 export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProps) {
   const [permits, setPermits] = useState<ConfinedSpacePermit[]>(() => getStoredConfinedPermits());
   const [confinedWorkfaces, setConfinedWorkfaces] = useState<WorkfaceRecord[]>(() => getAvailableConfinedWorkfaces());
+  const [projects, setProjects] = useState(() => getStoredProjects());
   const [systemUsers, setSystemUsers] = useState<SystemUser[]>(() => getReconciledSystemUsers());
   const [personnelList, setPersonnelList] = useState<DhrPersonnelItem[]>(() => getStoredPersonnelList());
   const [activeFilterTab, setActiveFilterTab] = useState<ApprovalFilterTab>('pending');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [levelFilter, setLevelFilter] = useState<string>('all');
+  const [projectFilter, setProjectFilter] = useState<string>('all');
+  const [spaceFilter, setSpaceFilter] = useState<string>('all');
+  const [departmentFilter, setDepartmentFilter] = useState<string>('all');
+  const [approvalStageFilter, setApprovalStageFilter] = useState<'all' | ApprovalStage>('all');
+  const [workStartDate, setWorkStartDate] = useState<string>('');
+  const [workEndDate, setWorkEndDate] = useState<string>('');
 
   const currentIdentity = useMemo(
     () => resolveSessionIdentity(currentUser, systemUsers, personnelList),
@@ -324,6 +334,7 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
     const handleSync = () => {
       setPermits(getStoredConfinedPermits());
       setConfinedWorkfaces(getAvailableConfinedWorkfaces());
+      setProjects(getStoredProjects());
       setSystemUsers(getReconciledSystemUsers());
       setPersonnelList(getStoredPersonnelList());
     };
@@ -546,8 +557,13 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
     };
   }, [permits, currentIdentity]);
 
-  // 过滤列表
+  // 过滤列表（多维度查询 + 作业时间段）
   const filteredPermits = useMemo(() => {
+    const rangeStart = workStartDate && workEndDate && workStartDate > workEndDate ? workEndDate : workStartDate;
+    const rangeEnd = workStartDate && workEndDate && workStartDate > workEndDate ? workStartDate : workEndDate;
+    const selectedProj = projectFilter !== 'all' ? projects.find(pr => pr.id === projectFilter) : undefined;
+    const equivalentProjIds = projectFilter !== 'all' ? getEquivalentProjectIds(projectFilter) : [];
+
     const matched = permits.filter(p => {
       if (activeFilterTab === 'pending') {
         if (!isPermitPendingApproval(p)) return false;
@@ -559,14 +575,42 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
 
       if (levelFilter !== 'all' && p.level !== levelFilter) return false;
 
+      if (projectFilter !== 'all') {
+        const matchProject =
+          equivalentProjIds.includes(p.projectId) ||
+          (selectedProj ? p.projectName === selectedProj.name : false);
+        if (!matchProject) return false;
+      }
+
+      if (spaceFilter !== 'all' && p.confinedSpaceId !== spaceFilter && !p.confinedSpaceIds?.includes(spaceFilter)) {
+        return false;
+      }
+
+      if (departmentFilter !== 'all' && !doesDeptMatchPersonnel(departmentFilter, p.department)) return false;
+
+      if (approvalStageFilter !== 'all' && getPermitApprovalStage(p) !== approvalStageFilter) {
+        return false;
+      }
+
+      if (rangeStart || rangeEnd) {
+        const pStart = (p.workStartTime || '').trim().slice(0, 10);
+        const pEnd = (p.workEndTime || '').trim().slice(0, 10) || pStart;
+        if (!pStart && !pEnd) return false;
+        if (rangeStart && pEnd < rangeStart) return false;
+        if (rangeEnd && pStart > rangeEnd) return false;
+      }
+
       if (searchKeyword.trim()) {
-        const q = searchKeyword.toLowerCase();
+        const q = searchKeyword.trim().toLowerCase();
         const match =
           p.permitNo.toLowerCase().includes(q) ||
           p.confinedSpaceName.toLowerCase().includes(q) ||
+          (p.confinedSpaceCode || '').toLowerCase().includes(q) ||
           p.projectName.toLowerCase().includes(q) ||
           p.applicant.toLowerCase().includes(q) ||
-          p.department.toLowerCase().includes(q);
+          p.department.toLowerCase().includes(q) ||
+          p.guardian.toLowerCase().includes(q) ||
+          p.approvalSteps.some(s => (s.approverName || '').toLowerCase().includes(q));
         if (!match) return false;
       }
 
@@ -582,70 +626,138 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
     }
 
     return matched;
-  }, [permits, activeFilterTab, currentIdentity, levelFilter, searchKeyword, permitAuthMap]);
+  }, [
+    permits,
+    projects,
+    activeFilterTab,
+    currentIdentity,
+    levelFilter,
+    projectFilter,
+    spaceFilter,
+    departmentFilter,
+    approvalStageFilter,
+    workStartDate,
+    workEndDate,
+    searchKeyword,
+    permitAuthMap
+  ]);
+
+  const hasActiveFilters = Boolean(
+    searchKeyword ||
+      levelFilter !== 'all' ||
+      projectFilter !== 'all' ||
+      spaceFilter !== 'all' ||
+      departmentFilter !== 'all' ||
+      approvalStageFilter !== 'all' ||
+      workStartDate ||
+      workEndDate
+  );
 
   return (
     <div className="space-y-4">
       {/* 主工作区：筛选栏 + 审批流程队列 */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          {/* 页签筛选：待审批（默认）、我的审批、抄送我的 */}
-          <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-lg text-xs">
-            <button
-              type="button"
-              onClick={() => setActiveFilterTab('pending')}
-              className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeFilterTab === 'pending'
-                  ? 'bg-white text-amber-700 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span>待审批</span>
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-100 text-amber-800 font-mono">
-                {stats.pendingCount}
-              </span>
-            </button>
+        <div className="p-4 border-b border-slate-200 space-y-3 bg-white">
+          {/* 顶部栏：页签筛选 + 当前签批人切换 */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* 页签筛选：待审批（默认）、我的审批、抄送我的 */}
+            <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-lg text-xs">
+              <button
+                type="button"
+                onClick={() => setActiveFilterTab('pending')}
+                className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeFilterTab === 'pending'
+                    ? 'bg-white text-amber-700 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span>待审批</span>
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-100 text-amber-800 font-mono">
+                  {stats.pendingCount}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveFilterTab('my_approved')}
-              className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeFilterTab === 'my_approved'
-                  ? 'bg-white text-blue-700 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span>我的审批</span>
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-blue-100 text-blue-800 font-mono">
-                {stats.myApprovedCount}
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setActiveFilterTab('my_approved')}
+                className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeFilterTab === 'my_approved'
+                    ? 'bg-white text-blue-700 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span>我的审批</span>
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-blue-100 text-blue-800 font-mono">
+                  {stats.myApprovedCount}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveFilterTab('cc_me')}
-              className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeFilterTab === 'cc_me'
-                  ? 'bg-white text-cyan-700 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span>抄送我的</span>
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-cyan-100 text-cyan-800 font-mono">
-                {stats.ccMeCount}
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setActiveFilterTab('cc_me')}
+                className={`px-3 py-1.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeFilterTab === 'cc_me'
+                    ? 'bg-white text-cyan-700 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span>抄送我的</span>
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-cyan-100 text-cyan-800 font-mono">
+                  {stats.ccMeCount}
+                </span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3 shrink-0 flex-wrap">
+              <div className="text-xs text-slate-500 font-medium hidden sm:block">
+                共 <strong className="text-blue-600 font-bold">{filteredPermits.length}</strong> 份单据
+              </div>
+
+              <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-lg flex items-center gap-1.5">
+                <UserCheck className={`w-3.5 h-3.5 shrink-0 ${currentIdentity.isLinked ? 'text-emerald-600' : 'text-amber-500'}`} />
+                <span className="whitespace-nowrap">当前签批人：</span>
+                <select
+                  value={currentIdentity.username}
+                  onChange={e => {
+                    const chosen = switchableApproverUsers.find(u => u.userName === e.target.value);
+                    if (chosen) switchActiveSessionUser(chosen);
+                  }}
+                  className="font-semibold text-slate-900 bg-transparent focus:outline-hidden cursor-pointer max-w-[210px]"
+                  title="可切换实名账号体验对应独立审批权限"
+                >
+                  {switchableApproverUsers.map(u => {
+                    const isRegional = isUserAssignedRegionalSafetyForProject(u);
+                    const perms = (u.permitApprovalRoles || [])
+                      .slice(0, 1)
+                      .map(r => PERMIT_APPROVAL_ROLE_OPTIONS.find(o => o.id === r)?.shortLabel || r)
+                      .join('');
+                    const suffix = (u.permitApprovalRoles?.length || 0) >= 4
+                      ? '全节点'
+                      : isRegional && !perms
+                        ? '区域安全员'
+                        : isRegional && perms === '完工验收'
+                          ? '区域安全员'
+                          : perms || '无审批权';
+                    return (
+                      <option key={u.userName} value={u.userName}>
+                        {u.nickName} ({suffix})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </div>
           </div>
 
-          {/* 搜索与等级过滤 */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative w-64">
+          {/* 第二行：多维度查询条件 + 作业时间段筛选 */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-60">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={searchKeyword}
                 onChange={e => setSearchKeyword(e.target.value)}
-                placeholder="搜索单号、作业区域、项目或申请人..."
+                placeholder="搜单号/区域/项目/申请人/审批人..."
                 className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-blue-500"
               />
             </div>
@@ -660,53 +772,102 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
               <option value="level_2">二级有限空间 (1级审批+抄送)</option>
             </select>
 
-            {(searchKeyword || levelFilter !== 'all') && (
+            <select
+              value={projectFilter}
+              onChange={e => setProjectFilter(e.target.value)}
+              className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500 max-w-[185px] truncate"
+            >
+              <option value="all">全部造船项目</option>
+              {projects.map(proj => (
+                <option key={proj.id} value={proj.id}>{proj.name}</option>
+              ))}
+            </select>
+
+            <select
+              value={spaceFilter}
+              onChange={e => setSpaceFilter(e.target.value)}
+              className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500 max-w-[175px] truncate"
+            >
+              <option value="all">全部作业区域</option>
+              {confinedWorkfaces.map(wf => (
+                <option key={wf.id} value={wf.id}>{wf.name}</option>
+              ))}
+            </select>
+
+            <TeamTreeSelect
+              value={departmentFilter}
+              mode="filter"
+              allLabel="全部申请部门"
+              onChange={deptId => setDepartmentFilter(deptId)}
+              className="w-44"
+            />
+
+            <select
+              value={approvalStageFilter}
+              onChange={e => setApprovalStageFilter(e.target.value as 'all' | ApprovalStage)}
+              className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
+            >
+              <option value="all">全部审批状态</option>
+              <option value="pending">待审批</option>
+              <option value="in_progress">审批中</option>
+              <option value="approved">已通过</option>
+              <option value="rejected">已驳回</option>
+              <option value="cancelled">已作废</option>
+            </select>
+
+            {/* 作业时间段选择 */}
+            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs">
+              <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="text-slate-500 whitespace-nowrap">作业时间</span>
+              <input
+                type="date"
+                value={workStartDate}
+                onChange={e => setWorkStartDate(e.target.value)}
+                aria-label="作业开始日期"
+                className="bg-transparent text-xs text-slate-700 focus:outline-hidden cursor-pointer"
+              />
+              <span className="text-slate-400">至</span>
+              <input
+                type="date"
+                value={workEndDate}
+                onChange={e => setWorkEndDate(e.target.value)}
+                aria-label="作业结束日期"
+                className="bg-transparent text-xs text-slate-700 focus:outline-hidden cursor-pointer"
+              />
+              {(workStartDate || workEndDate) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWorkStartDate('');
+                    setWorkEndDate('');
+                  }}
+                  className="text-slate-400 hover:text-slate-600 cursor-pointer ml-0.5"
+                  title="清除时间段"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {hasActiveFilters && (
               <button
                 type="button"
                 onClick={() => {
                   setSearchKeyword('');
                   setLevelFilter('all');
+                  setProjectFilter('all');
+                  setSpaceFilter('all');
+                  setDepartmentFilter('all');
+                  setApprovalStageFilter('all');
+                  setWorkStartDate('');
+                  setWorkEndDate('');
                 }}
-                className="text-xs text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer font-medium"
+                className="px-2.5 py-1.5 text-xs text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg flex items-center gap-1 cursor-pointer font-medium transition-colors"
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>重置</span>
+                <span>重置筛选</span>
               </button>
             )}
-
-            <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg flex items-center gap-1.5">
-              <UserCheck className={`w-3.5 h-3.5 shrink-0 ${currentIdentity.isLinked ? 'text-emerald-600' : 'text-amber-500'}`} />
-              <span className="whitespace-nowrap">当前签批人：</span>
-              <select
-                value={currentIdentity.username}
-                onChange={e => {
-                  const chosen = switchableApproverUsers.find(u => u.userName === e.target.value);
-                  if (chosen) switchActiveSessionUser(chosen);
-                }}
-                className="font-semibold text-slate-900 bg-transparent focus:outline-hidden cursor-pointer max-w-[210px]"
-                title="可切换实名账号体验对应独立审批权限"
-              >
-                {switchableApproverUsers.map(u => {
-                  const isRegional = isUserAssignedRegionalSafetyForProject(u);
-                  const perms = (u.permitApprovalRoles || [])
-                    .slice(0, 1)
-                    .map(r => PERMIT_APPROVAL_ROLE_OPTIONS.find(o => o.id === r)?.shortLabel || r)
-                    .join('');
-                  const suffix = (u.permitApprovalRoles?.length || 0) >= 4
-                    ? '全节点'
-                    : isRegional && !perms
-                      ? '区域安全员'
-                      : isRegional && perms === '完工验收'
-                        ? '区域安全员'
-                        : perms || '无审批权';
-                  return (
-                    <option key={u.userName} value={u.userName}>
-                      {u.nickName} ({suffix})
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
           </div>
         </div>
 

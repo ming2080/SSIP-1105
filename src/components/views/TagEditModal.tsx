@@ -7,10 +7,15 @@
  * 仅保留标签编码、标签状态及人员绑定分配项。
  */
 
-import React, { useState, useEffect } from 'react';
-import { X, Radio, AlertCircle } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { X, Radio, AlertCircle, Search } from 'lucide-react';
 import { LocationTagItem } from '@/src/data/tagData';
 import { DhrPersonnelItem } from '@/src/data/dhrPersonnelData';
+import { formatPersonnelShortDept } from '@/src/data/userPersonnelLink';
+import {
+  UnifiedPersonnelPickerModal,
+  UnifiedPickerPerson
+} from '@/src/components/common/UnifiedPersonnelPickerModal';
 
 interface TagEditModalProps {
   isOpen: boolean;
@@ -33,10 +38,33 @@ export function TagEditModal({
   const [tagStatus, setTagStatus] = useState<'used' | 'unused'>('unused');
   const [selectedEmpId, setSelectedEmpId] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isPersonnelPickerOpen, setIsPersonnelPickerOpen] = useState(false);
+
+  const pickerPool = useMemo<UnifiedPickerPerson[]>(() => {
+    return personnelList.map(p => ({
+      id: p.empID,
+      empId: p.empID,
+      empCode: p.empcode || p.empID,
+      name: p.name,
+      role: p.gwName || '作业工人',
+      department: formatPersonnelShortDept(p.deptname) || p.deptname || '未分配班组',
+      deptId: p.DEPT_CODE,
+      phone: p.cellphone || '',
+      tagCode: p.tagCode,
+      avatarBg: 'bg-blue-600',
+      avatarText: p.name.slice(0, 1)
+    }));
+  }, [personnelList]);
+
+  const selectedPersonObj = useMemo(
+    () => personnelList.find(item => item.empID === selectedEmpId) || null,
+    [personnelList, selectedEmpId]
+  );
 
   useEffect(() => {
     if (isOpen) {
       setErrorMsg(null);
+      setIsPersonnelPickerOpen(false);
       if (mode === 'edit' && initialTag) {
         setTagCode(initialTag.tagCode || '');
         setTagStatus(initialTag.tagStatus || 'unused');
@@ -184,18 +212,18 @@ export function TagEditModal({
               <label className="block text-slate-700 font-semibold">
                 分配绑定人员 <span className="text-rose-500">*</span>
               </label>
-              <select
-                value={selectedEmpId}
-                onChange={e => setSelectedEmpId(e.target.value)}
-                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
+              <button
+                type="button"
+                onClick={() => setIsPersonnelPickerOpen(true)}
+                className="w-full px-3 py-2 bg-white hover:bg-blue-50/50 border border-slate-300 hover:border-blue-400 rounded-lg text-xs text-slate-800 flex items-center justify-between gap-2 cursor-pointer transition-colors"
               >
-                <option value="">-- 请选择人员 --</option>
-                {personnelList.map(p => (
-                  <option key={p.empID} value={p.empID}>
-                    {p.name} [{p.empcode}] - {p.gwName || '作业工人'} ({p.deptname?.split('//').pop()})
-                  </option>
-                ))}
-              </select>
+                <span className={selectedPersonObj ? 'font-semibold text-slate-900 truncate' : 'text-slate-400'}>
+                  {selectedPersonObj
+                    ? `${selectedPersonObj.name} [${selectedPersonObj.empcode}] · ${formatPersonnelShortDept(selectedPersonObj.deptname)}`
+                    : '-- 点击从组织人员库选择人员 --'}
+                </span>
+                <Search className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              </button>
               <p className="text-[11px] text-blue-600 leading-tight">
                 绑定后系统将在人员库中同步更新该员工的标签工牌与发卡记录
               </p>
@@ -221,6 +249,22 @@ export function TagEditModal({
         </form>
 
       </div>
+
+      <UnifiedPersonnelPickerModal
+        isOpen={isPersonnelPickerOpen}
+        onClose={() => setIsPersonnelPickerOpen(false)}
+        mode="single"
+        title="选择定位标签绑定人员"
+        subtitle="左侧选择组织部门或班组，右侧点击需要分配定位标签的员工"
+        badgeLabel={`人员库共 ${pickerPool.length} 人`}
+        personnelPool={pickerPool}
+        selectedValues={selectedEmpId ? [selectedEmpId] : []}
+        valueKey="id"
+        onConfirm={selected => {
+          const picked = selected[0];
+          if (picked) setSelectedEmpId(picked.id);
+        }}
+      />
     </div>
   );
 }

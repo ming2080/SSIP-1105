@@ -24,6 +24,7 @@ import { INITIAL_SYSTEM_USERS } from '@/src/data/userManagementData';
 import { SHIPYARD_SAFETY_OFFICERS } from '@/src/data/workfaceData';
 import { MOCK_PERSONNEL_LIST } from '@/src/data/mockPersonnel';
 import { PersonnelMultiSelect, NotificationPersonOption } from './alarm/PersonnelMultiSelect';
+import { TeamTreeSelect } from '@/src/components/common/TeamTreeSelect';
 import { APP_EVENTS, onAppEvent } from '@/src/lib/eventBus';
 
 import {
@@ -100,6 +101,7 @@ export function AlarmFormModal({ isOpen, onClose, onSubmit, editRule }: AlarmFor
           name: displayName,
           role: u.role || '系统用户',
           department: u.deptName || '东南船厂',
+          deptId: u.deptId,
           phone: u.phonenumber || u.phone,
           empId: u.empId
         });
@@ -1611,23 +1613,38 @@ export function AlarmFormModal({ isOpen, onClose, onSubmit, editRule }: AlarmFor
                             包含
                           </span>
 
-                          {/* 目标工种或班组下拉列表 */}
-                          <select 
-                            value={cond.target}
-                            onChange={(e) => {
-                              const updated = [...personConditions];
-                              updated[idx].target = e.target.value;
-                              setPersonConditions(updated);
-                            }}
-                            className="flex-1 px-3 py-1.5 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-blue-500 text-[13px] bg-white font-medium cursor-pointer"
-                          >
-                            <option value="" disabled hidden>
-                              {cond.scope === '工种类别' ? '请选择工种' : '请选择作业班组'}
-                            </option>
-                            {targetOptions.map(t => (
-                              <option key={t} value={t}>{t}</option>
-                            ))}
-                          </select>
+                          {/* 目标工种或班组选择（作业班组采用统一组织部门树） */}
+                          {cond.scope === '作业班组' ? (
+                            <TeamTreeSelect
+                              value={cond.target}
+                              mode="select"
+                              valueKey="name"
+                              onChange={val => {
+                                const updated = [...personConditions];
+                                updated[idx].target = val;
+                                setPersonConditions(updated);
+                              }}
+                              placeholder="请选择作业班组 / 组织部门"
+                              className="flex-1 min-w-0"
+                            />
+                          ) : (
+                            <select 
+                              value={cond.target}
+                              onChange={(e) => {
+                                const updated = [...personConditions];
+                                updated[idx].target = e.target.value;
+                                setPersonConditions(updated);
+                              }}
+                              className="flex-1 px-3 py-1.5 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-blue-500 text-[13px] bg-white font-medium cursor-pointer"
+                            >
+                              <option value="" disabled hidden>
+                                请选择工种
+                              </option>
+                              {targetOptions.map(t => (
+                                <option key={t} value={t}>{t}</option>
+                              ))}
+                            </select>
+                          )}
 
                           {personConditions.length > 1 && (
                             <button

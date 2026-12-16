@@ -16,7 +16,8 @@ import {
   Plus,
   RotateCcw,
   Search,
-  X
+  X,
+  Calendar
 } from 'lucide-react';
 import {
   ConfinedSpacePermit,
@@ -33,6 +34,8 @@ import {
   PERMIT_STATE_MACHINE_LIST,
   normalizePermitState
 } from '@/src/data/permitStateMachine';
+import { getStoredProjects, getEquivalentProjectIds } from '@/src/data/mockProjects';
+import { APP_EVENTS, onAppEvents } from '@/src/lib/eventBus';
 import { ViewType } from '@/src/types';
 import { GasMonitoringModal } from './GasMonitoringModal';
 import { ConfinedSpacePermitDetailModal } from './ConfinedSpacePermitDetailModal';
@@ -97,19 +100,29 @@ function getOperationScenarioLabel(permit: ConfinedSpacePermit): string {
 
 export function GasDetectionManagement({ currentUser, onNavigate }: GasDetectionManagementProps) {
   const [permits, setPermits] = useState<ConfinedSpacePermit[]>(() => getStoredConfinedPermits());
+  const [projects, setProjects] = useState(() => getStoredProjects());
 
   useEffect(() => {
     const handleSync = () => {
       setPermits(getStoredConfinedPermits());
+      setProjects(getStoredProjects());
     };
-    window.addEventListener('shipyard_confined_permit_changed', handleSync);
-    return () => window.removeEventListener('shipyard_confined_permit_changed', handleSync);
+    return onAppEvents(
+      [APP_EVENTS.CONFINED_PERMIT_CHANGED, APP_EVENTS.SHIPYARD_PROJECTS_UPDATED],
+      handleSync
+    );
   }, []);
 
   // 筛选条件
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [permitFilter, setPermitFilter] = useState<string>('all');
+  const [levelFilter, setLevelFilter] = useState<string>('all');
+  const [projectFilter, setProjectFilter] = useState<string>('all');
+  const [detectionStatusFilter, setDetectionStatusFilter] = useState<'all' | GasDetectionStatus>('all');
+  const [measureStatusFilter, setMeasureStatusFilter] = useState<'all' | 'all_ok' | 'pending'>('all');
   const [stateFilter, setStateFilter] = useState<'all' | CanonicalPermitState>('all');
+  const [testStartDate, setTestStartDate] = useState<string>('');
+  const [testEndDate, setTestEndDate] = useState<string>('');
 
   // 弹窗状态
   const [monitoringPermitId, setMonitoringPermitId] = useState<string | null>(null);
@@ -204,72 +217,203 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
       });
   }, [permits]);
 
-  // 过滤主列表（同步作业票状态机筛选）
+  // 过滤主列表（多维度查询 + 最近检测时间段）
   const filteredRows = useMemo(() => {
+    const rangeStart = testStartDate && testEndDate && testStartDate > testEndDate ? testEndDate : testStartDate;
+    const rangeEnd = testStartDate && testEndDate && testStartDate > testEndDate ? testStartDate : testEndDate;
+    const selectedProj = projectFilter !== 'all' ? projects.find(pr => pr.id === projectFilter) : undefined;
+    const equivalentProjIds = projectFilter !== 'all' ? getEquivalentProjectIds(projectFilter) : [];
+
     return allPermitRows.filter(row => {
-      const { permit, canonicalState, records } = row;
+      const { permit, canonicalState, detectionStatus, records, latestRecord } = row;
       if (stateFilter !== 'all' && canonicalState !== stateFilter) return false;
       if (permitFilter !== 'all' && permit.id !== permitFilter) return false;
+      if (levelFilter !== 'all' && permit.level !== levelFilter) return false;
+      if (projectFilter !== 'all') {
+        const matchProject =
+          equivalentProjIds.includes(permit.projectId) ||
+          (selectedProj ? permit.projectName === selectedProj.name : false);
+        if (!matchProject) return false;
+      }
+      if (detectionStatusFilter !== 'all' && detectionStatus !== detectionStatusFilter) return false;
+      if (measureStatusFilter !== 'all') {
+        const allMeasuresOk = SAFETY_MEASURE_ITEMS.every(item => permit.safetyMeasures[item.key]);
+        if (measureStatusFilter === 'all_ok' && !allMeasuresOk) return false;
+        if (measureStatusFilter === 'pending' && allMeasuresOk) return false;
+      }
+      if (rangeStart || rangeEnd) {
+        if (!latestRecord?.testTime) return false;
+        const testDate = latestRecord.testTime.trim().slice(0, 10);
+        if (!testDate) return false;
+        if (rangeStart && testDate < rangeStart) return false;
+        if (rangeEnd && testDate > rangeEnd) return false;
+      }
       if (searchKeyword.trim()) {
         const q = searchKeyword.trim().toLowerCase();
         const matchPermit =
           permit.permitNo.toLowerCase().includes(q) ||
           permit.projectName.toLowerCase().includes(q) ||
           permit.department.toLowerCase().includes(q) ||
+          permit.applicant.toLowerCase().includes(q) ||
           permit.guardian.toLowerCase().includes(q) ||
-          permit.confinedSpaceName.toLowerCase().includes(q);
+          permit.confinedSpaceName.toLowerCase().includes(q) ||
+          (permit.confinedSpaceCode || '').toLowerCase().includes(q);
         const matchRecord = records.some(
           r =>
             r.cabinName.toLowerCase().includes(q) ||
-            r.testerName.toLowerCase().includes(q)
+            r.testerName.toLowerCase().includes(q) ||
+            (r.instrumentNo || '').toLowerCase().includes(q)
         );
         if (!matchPermit && !matchRecord) return false;
       }
       return true;
     });
-  }, [allPermitRows, stateFilter, permitFilter, searchKeyword]);
+  }, [
+    allPermitRows,
+    projects,
+    stateFilter,
+    permitFilter,
+    levelFilter,
+    projectFilter,
+    detectionStatusFilter,
+    measureStatusFilter,
+    testStartDate,
+    testEndDate,
+    searchKeyword
+  ]);
 
   const filteredRecordCount = useMemo(
     () => filteredRows.reduce((sum, row) => sum + row.records.length, 0),
     [filteredRows]
   );
 
+  const hasActiveFilters = Boolean(
+    searchKeyword ||
+      permitFilter !== 'all' ||
+      levelFilter !== 'all' ||
+      projectFilter !== 'all' ||
+      detectionStatusFilter !== 'all' ||
+      measureStatusFilter !== 'all' ||
+      stateFilter !== 'all' ||
+      testStartDate ||
+      testEndDate
+  );
+
   const handleResetFilters = () => {
     setSearchKeyword('');
     setPermitFilter('all');
+    setLevelFilter('all');
+    setProjectFilter('all');
+    setDetectionStatusFilter('all');
+    setMeasureStatusFilter('all');
     setStateFilter('all');
+    setTestStartDate('');
+    setTestEndDate('');
   };
 
   return (
     <div className="space-y-4">
       {/* 筛选栏 + 气体检测管理列表 */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
-        <div className="p-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-white">
-          {/* 筛选控件 */}
-          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchKeyword}
-                onChange={e => setSearchKeyword(e.target.value)}
-                placeholder="搜作业票/船舶项目/检测人..."
-                className="pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 w-56 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
-              />
+        <div className="p-3.5 border-b border-slate-200 space-y-2.5 bg-white">
+          {/* 第一行：主搜索 + 关键快捷下拉 + 汇总统计与操作按钮 */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+              <div className="relative w-60">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchKeyword}
+                  onChange={e => setSearchKeyword(e.target.value)}
+                  placeholder="搜作业票/船舶/舱室/检测人/仪器..."
+                  className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+
+              <select
+                value={permitFilter}
+                onChange={e => setPermitFilter(e.target.value)}
+                className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500 max-w-[205px] truncate"
+                title="关联作业票筛选"
+              >
+                <option value="all">关联作业票（全部）</option>
+                {allPermitRows.map(({ permit: p, canonicalState }) => (
+                  <option key={p.id} value={p.id}>
+                    {p.permitNo} · {p.projectName} [{PERMIT_STATE_META[canonicalState].shortLabel}]
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={levelFilter}
+                onChange={e => setLevelFilter(e.target.value)}
+                className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
+                title="按作业等级筛选"
+              >
+                <option value="all">全部作业等级</option>
+                <option value="level_1">一级有限空间</option>
+                <option value="level_2">二级有限空间</option>
+              </select>
+
+              <select
+                value={projectFilter}
+                onChange={e => setProjectFilter(e.target.value)}
+                className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500 max-w-[185px] truncate"
+                title="按船舶项目筛选"
+              >
+                <option value="all">全部船舶项目</option>
+                {projects.map(proj => (
+                  <option key={proj.id} value={proj.id}>
+                    {proj.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
+            <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+              <span className="text-xs text-slate-500 font-medium hidden sm:inline whitespace-nowrap">
+                共 <strong className="text-blue-600 font-bold">{filteredRows.length}</strong> 份作业票 ·{' '}
+                <strong className="text-slate-700 font-bold">{filteredRecordCount}</strong> 条测点
+              </span>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMonitoringPermitId(null);
+                  setIsCreateMonitoringOpen(true);
+                }}
+                className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>新增气体检测</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 第二行：检测结论、安全措施、单据状态与最近检测时间段筛选 */}
+          <div className="flex flex-wrap items-center gap-2">
             <select
-              value={permitFilter}
-              onChange={e => setPermitFilter(e.target.value)}
-              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500 max-w-[220px]"
-              title="关联作业票筛选"
+              value={detectionStatusFilter}
+              onChange={e => setDetectionStatusFilter(e.target.value as 'all' | GasDetectionStatus)}
+              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
+              title="按气体检测结论状态筛选"
             >
-              <option value="all">关联作业票（全部）</option>
-              {allPermitRows.map(({ permit: p, canonicalState }) => (
-                <option key={p.id} value={p.id}>
-                  {p.permitNo} · {p.projectName} [{PERMIT_STATE_META[canonicalState].shortLabel}]
-                </option>
-              ))}
+              <option value="all">全部检测结论</option>
+              <option value="pending">待检测</option>
+              <option value="detected">检测合格</option>
+              <option value="retest_needed">待2h复测</option>
+              <option value="abnormal">检测超标异常</option>
+            </select>
+
+            <select
+              value={measureStatusFilter}
+              onChange={e => setMeasureStatusFilter(e.target.value as 'all' | 'all_ok' | 'pending')}
+              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
+              title="按安全措施落实情况筛选"
+            >
+              <option value="all">全部安全措施</option>
+              <option value="all_ok">8/8 全部到位</option>
+              <option value="pending">存在待落实措施</option>
             </select>
 
             <select
@@ -286,33 +430,50 @@ export function GasDetectionManagement({ currentUser, onNavigate }: GasDetection
               ))}
             </select>
 
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>重置</span>
-            </button>
-          </div>
+            {/* 最近检测时间段选择 */}
+            <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs">
+              <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="text-slate-500 whitespace-nowrap">检测时间</span>
+              <input
+                type="date"
+                value={testStartDate}
+                onChange={e => setTestStartDate(e.target.value)}
+                aria-label="检测开始日期"
+                className="bg-transparent text-xs text-slate-700 focus:outline-hidden cursor-pointer"
+              />
+              <span className="text-slate-400">至</span>
+              <input
+                type="date"
+                value={testEndDate}
+                onChange={e => setTestEndDate(e.target.value)}
+                aria-label="检测结束日期"
+                className="bg-transparent text-xs text-slate-700 focus:outline-hidden cursor-pointer"
+              />
+              {(testStartDate || testEndDate) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTestStartDate('');
+                    setTestEndDate('');
+                  }}
+                  className="text-slate-400 hover:text-slate-600 cursor-pointer ml-0.5"
+                  title="清除时间段"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
 
-          <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-            <span className="text-xs text-slate-500 font-medium hidden xl:inline whitespace-nowrap">
-              共 <strong className="text-blue-600 font-bold">{filteredRows.length}</strong> 份作业票 ·{' '}
-              <strong className="text-slate-700 font-bold">{filteredRecordCount}</strong> 条测点
-            </span>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMonitoringPermitId(null);
-                setIsCreateMonitoringOpen(true);
-              }}
-              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              <span>新增气体检测</span>
-            </button>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="px-2.5 py-1.5 text-xs text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>重置筛选</span>
+              </button>
+            )}
           </div>
         </div>
 

@@ -27,9 +27,9 @@ import {
 } from '@/src/data/dhrPersonnelData';
 import {
   getStoredDepartments,
-  flattenDepartments,
   getDepartmentFullPath
 } from '@/src/data/departmentData';
+import { TeamTreeSelect } from '@/src/components/common/TeamTreeSelect';
 
 interface PersonnelDetailModalProps {
   isOpen: boolean;
@@ -47,10 +47,6 @@ export function PersonnelDetailModal({
   onSave
 }: PersonnelDetailModalProps) {
   const [showIdCard, setShowIdCard] = useState(false);
-
-  // 动态读取最新的部门与班组架构
-  const deptTree = getStoredDepartments();
-  const flatDepts = flattenDepartments(deptTree);
 
   // 表单状态
   const [formData, setFormData] = useState<Partial<DhrPersonnelItem>>({
@@ -317,22 +313,19 @@ export function PersonnelDetailModal({
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="block font-semibold text-slate-700">所属部门/班组</label>
-                  <select 
-                    value={formData.DEPT_CODE || 'DEPT-0101'} 
-                    onChange={e => {
-                      const code = e.target.value;
-                      const path = getDepartmentFullPath(deptTree, code);
-                      setFormData({ ...formData, DEPT_CODE: code, deptname: path || '东南船厂//作业班组' });
+                  <TeamTreeSelect
+                    value={formData.DEPT_CODE || 'DEPT-0101'}
+                    mode="select"
+                    valueKey="id"
+                    placeholder="请选择所属部门/班组"
+                    onChange={(code, selectedNode) => {
+                      const path =
+                        getDepartmentFullPath(getStoredDepartments(), code) ||
+                        selectedNode?.deptname ||
+                        '东南船厂//作业班组';
+                      setFormData({ ...formData, DEPT_CODE: code, deptname: path });
                     }}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:border-blue-500 bg-white"
-                  >
-                    {flatDepts.map(d => (
-                      <option key={d.deptid} value={d.deptid}>
-                        {'— '.repeat(Math.max(0, d.deptgrade - 1))}
-                        {d.deptname} ({d.deptgrade === 1 ? '公司' : d.deptgrade === 2 ? '部门' : '班组'})
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
 
                 <div className="space-y-1">
