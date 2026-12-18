@@ -131,6 +131,7 @@ export type ApprovalHistoryAction =
   | 'resubmitted'         // 修改后重新提交审批
   | 'approved'            // 审批通过
   | 'rejected'            // 审批驳回（可修改重提）
+  | 'approval_revoked'    // 审批人撤销审批（退回本节点重新审批）
   | 'refused'             // 审批拒绝（流程彻底终结）
   | 'withdrawn'           // 发起人撤回
   | 'transferred'         // 转审

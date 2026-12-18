@@ -2119,6 +2119,7 @@ export function ConfinedSpacePermitDetailModal({
                       : [];
                   const approvedCount = historyItems.filter(h => h.action === 'approved').length;
                   const rejectedCount = historyItems.filter(h => h.action === 'rejected').length;
+                  const revokedCount = historyItems.filter(h => h.action === 'approval_revoked').length;
                   const resubmitCount = historyItems.filter(h => h.action === 'resubmitted').length;
                   const pendingApprovalCount = pendingSteps.filter(s => s.stepType !== 'cc').length;
                   const hasMultiRounds = historyItems.some(h => (h.round || 1) > 1);
@@ -2138,6 +2139,11 @@ export function ConfinedSpacePermitDetailModal({
                           {rejectedCount > 0 && (
                             <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-red-50 border border-red-200 text-red-700">
                               已驳回 {rejectedCount}
+                            </span>
+                          )}
+                          {revokedCount > 0 && (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700">
+                              撤销审批 {revokedCount}
                             </span>
                           )}
                           {resubmitCount > 0 && (
@@ -2197,6 +2203,12 @@ export function ConfinedSpacePermitDetailModal({
                               card: 'bg-orange-50/70 border-orange-300 shadow-2xs',
                               numBg: 'w-5 bg-orange-600 text-white',
                               pill: 'bg-orange-100 text-orange-800 border-orange-300'
+                            },
+                            approval_revoked: {
+                              label: '撤销审批',
+                              card: 'bg-amber-50/60 border-amber-300 shadow-2xs',
+                              numBg: 'w-5 bg-amber-600 text-white',
+                              pill: 'bg-amber-100 text-amber-800 border-amber-300'
                             },
                             withdrawn: {
                               label: '已撤回',
@@ -2299,7 +2311,7 @@ export function ConfinedSpacePermitDetailModal({
                                     <Ban className="w-3 h-3" />
                                   ) : actionType === 'approved' || actionType === 'accepted' || isCc ? (
                                     <Check className="w-3 h-3" />
-                                  ) : actionType === 'resubmitted' || actionType === 'withdrawn' || actionType === 'withdrawn_acceptance' ? (
+                                  ) : actionType === 'resubmitted' || actionType === 'withdrawn' || actionType === 'withdrawn_acceptance' || actionType === 'approval_revoked' ? (
                                     <RotateCcw className="w-3 h-3" />
                                   ) : (
                                     <FileCheck2 className="w-3 h-3" />

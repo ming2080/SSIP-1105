@@ -20,6 +20,7 @@ import {
   Layers,
   Check,
   RotateCcw,
+  Undo2,
   Eye,
   X,
   Lock,
@@ -27,6 +28,7 @@ import {
 } from 'lucide-react';
 import {
   ConfinedSpacePermit,
+  ApprovalStepItem,
   ApprovalHistoryItem,
   getStoredConfinedPermits,
   saveStoredConfinedPermits,
@@ -48,7 +50,11 @@ import {
   isPersonnelActive,
   isUserAssignedRegionalSafetyForProject
 } from '@/src/data/userPersonnelLink';
-import { SystemUser, PERMIT_APPROVAL_ROLE_OPTIONS } from '@/src/data/userManagementData';
+import {
+  SystemUser,
+  PermitApprovalRole,
+  PERMIT_APPROVAL_ROLE_OPTIONS
+} from '@/src/data/userManagementData';
 import { DhrPersonnelItem } from '@/src/data/dhrPersonnelData';
 import { getStoredProjects, getEquivalentProjectIds } from '@/src/data/mockProjects';
 import { APP_EVENTS, SessionUserDetail, onAppEvents } from '@/src/lib/eventBus';
@@ -134,6 +140,105 @@ function isPermitPendingApproval(p: ConfinedSpacePermit): boolean {
   );
 }
 
+/** 判断当前登录用户是否具备指定审批节点的权限（或为该项目的区域安全员） */
+function hasNodePermissionForStep(
+  p: ConfinedSpacePermit,
+  step: ApprovalStepItem | undefined,
+  identity: ResolvedSessionIdentity
+): boolean {
+  if (!step || step.stepType === 'cc') return false;
+  const user = identity.user;
+  const standaloneRoles = identity.permitApprovalRoles || [];
+  const isAdminFallback = Boolean(user && user.userName === 'admin' && standaloneRoles.length >= 4);
+
+  if (step.roleName === '安全环保部区域安全员') {
+    if (isAdminFallback) return true;
+    return Boolean(user && isUserAssignedRegionalSafetyForProject(user, p.projectId));
+  }
+  return standaloneRoles.includes(step.roleName as PermitApprovalRole);
+}
+
+/** 待审批列表可见性：过滤掉无该节点权限或非本项目区域安全员的票据记录 */
+function isPermitVisibleInPendingTab(
+  p: ConfinedSpacePermit,
+  stepAuth: ReturnType<typeof evaluateUserStepApprovalAuth> | undefined,
+  identity: ResolvedSessionIdentity
+): boolean {
+  if (!isPermitPendingApproval(p)) return false;
+  if (!stepAuth) return false;
+  if (stepAuth.status === 'role_mismatch' || stepAuth.status === 'project_mismatch') {
+    return false;
+  }
+  const firstPendingIdx = p.approvalSteps.findIndex(s => s.stepType !== 'cc' && s.status === 'pending');
+  const currentStep = firstPendingIdx >= 0 ? p.approvalSteps[firstPendingIdx] : undefined;
+  return hasNodePermissionForStep(p, currentStep, identity);
+}
+
+/**
+ * 查找当前登录用户可撤销的已审批节点：
+ * 仅当单据处于审批中或已驳回态，且当前用户审批处理过的节点之后无任何已审批/已驳回节点时，允许撤销并重新审批
+ */
+function findRevocableApprovalStep(
+  p: ConfinedSpacePermit,
+  identity: ResolvedSessionIdentity
+): { stepIndex: number; step: ApprovalStepItem } | null {
+  if (p.status !== 'pending_approval' && p.status !== 'rejected') {
+    return null;
+  }
+
+  let lastProcessedIdx = -1;
+  for (let i = p.approvalSteps.length - 1; i >= 0; i--) {
+    const s = p.approvalSteps[i];
+    if (s.stepType === 'cc') continue;
+    if (s.status === 'approved' || s.status === 'rejected') {
+      lastProcessedIdx = i;
+      break;
+    }
+  }
+  if (lastProcessedIdx < 0) return null;
+
+  const lastStep = p.approvalSteps[lastProcessedIdx];
+  const isMine = matchesCurrentIdentity(identity, {
+    userId: lastStep.approverUserId,
+    username: lastStep.approverUsername,
+    empId: lastStep.approverEmpId,
+    empCode: lastStep.approverEmpCode,
+    name: lastStep.approverName
+  });
+
+  if (!isMine) return null;
+  return { stepIndex: lastProcessedIdx, step: lastStep };
+}
+
+/** 判断指定待审节点最近一次由当前用户触发的动作是否为“撤销审批”（用于文案提示“重新审批”） */
+function hasCurrentUserRevokedStep(
+  p: ConfinedSpacePermit,
+  roleName: string,
+  identity: ResolvedSessionIdentity
+): boolean {
+  const history = getPermitApprovalHistory(p);
+  for (let i = history.length - 1; i >= 0; i--) {
+    const item = history[i];
+    if (item.roleName !== roleName) continue;
+    if (
+      item.action === 'approval_revoked' &&
+      matchesCurrentIdentity(identity, {
+        userId: item.operatorUserId,
+        username: item.operatorUsername,
+        empId: item.operatorEmpId,
+        empCode: item.operatorEmpCode,
+        name: item.operatorName
+      })
+    ) {
+      return true;
+    }
+    if (item.action === 'approved' || item.action === 'rejected') {
+      return false;
+    }
+  }
+  return false;
+}
+
 function isPermitMyApproved(p: ConfinedSpacePermit, identity: ResolvedSessionIdentity): boolean {
   if (p.status === 'draft') return false;
 
@@ -154,6 +259,7 @@ function isPermitMyApproved(p: ConfinedSpacePermit, identity: ResolvedSessionIde
   const approvalActions = new Set([
     'approved',
     'rejected',
+    'approval_revoked',
     'refused',
     'transferred',
     'countersigned',
@@ -256,6 +362,14 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
     permit: ConfinedSpacePermit;
     stepIndex: number;
   } | null>(null);
+
+  // 撤销审批确认弹窗状态（用于“我的审批”中后续节点未通过时撤销并重新审批）
+  const [revokeTarget, setRevokeTarget] = useState<{
+    permit: ConfinedSpacePermit;
+    stepIndex: number;
+    step: ApprovalStepItem;
+  } | null>(null);
+  const [revokeReason, setRevokeReason] = useState<string>('');
 
   // 多作业区域浮层状态（fixed 定位避免被表格 overflow-x-auto 裁切）
   const [activeSpacePopover, setActiveSpacePopover] = useState<{
@@ -525,6 +639,79 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
     setQuickSignTarget(null);
   };
 
+  // 撤销当前用户最近处理的审批节点（保留完整审批流转记录，退回至本节点可重新审批）
+  const handleConfirmRevokeApproval = () => {
+    if (!revokeTarget) return;
+    const latestPermit = permits.find(item => item.id === revokeTarget.permit.id) || revokeTarget.permit;
+    const verified = findRevocableApprovalStep(latestPermit, currentIdentity);
+    if (!verified || verified.stepIndex !== revokeTarget.stepIndex) {
+      setRevokeTarget(null);
+      setRevokeReason('');
+      return;
+    }
+
+    const { stepIndex, step } = verified;
+    const nowTimeStr = formatLocalDateTime(new Date());
+    const prevDecisionLabel = step.status === 'rejected' ? '已驳回' : '已通过';
+    const trimmedReason = revokeReason.trim();
+    const resolvedOperator = currentIdentity.signerLabel || currentIdentity.displayName || '岗位授权人';
+
+    const updatedSteps = latestPermit.approvalSteps.map((s, idx) => {
+      if (idx !== stepIndex) return s;
+      return {
+        ...s,
+        approverName: '',
+        approverUserId: undefined,
+        approverUsername: undefined,
+        approverEmpId: undefined,
+        approverEmpCode: undefined,
+        approverDeptName: undefined,
+        approverPostName: undefined,
+        status: 'pending' as const,
+        comment: undefined,
+        checkedItems: undefined,
+        rejectReason: undefined,
+        time: undefined
+      };
+    });
+
+    const prevHistory = getPermitApprovalHistory(latestPermit);
+    const currentRound = prevHistory.reduce((max, item) => Math.max(max, item.round || 1), 1);
+    const revokeComment = trimmedReason
+      ? `撤销【${step.roleName}】原审批意见（${prevDecisionLabel}），撤销原因：${trimmedReason}。本节点已退回待重新审批。`
+      : `撤销【${step.roleName}】原审批意见（${prevDecisionLabel}），本节点已退回待重新审批。`;
+
+    const appendedHistory: ApprovalHistoryItem[] = [
+      ...prevHistory,
+      {
+        id: `AH-${Date.now()}-revoke-${stepIndex}`,
+        round: currentRound,
+        action: 'approval_revoked',
+        roleName: step.roleName,
+        operatorName: resolvedOperator,
+        operatorUserId: currentIdentity.user?.userId,
+        operatorUsername: currentIdentity.username,
+        operatorEmpId: currentIdentity.empId,
+        operatorEmpCode: currentIdentity.empCode,
+        operatorDeptName: currentIdentity.deptName,
+        time: nowTimeStr,
+        comment: revokeComment
+      }
+    ];
+
+    const updatedPermit: ConfinedSpacePermit = {
+      ...latestPermit,
+      approvalSteps: updatedSteps,
+      approvalHistory: appendedHistory,
+      status: 'pending_approval',
+      updatedAt: nowTimeStr + ':00'
+    };
+
+    handleUpdatePermit(updatedPermit);
+    setRevokeTarget(null);
+    setRevokeReason('');
+  };
+
   // 为每张作业票预计算当前登录用户的实时鉴权结果
   const permitAuthMap = useMemo(() => {
     const map = new Map<string, ReturnType<typeof evaluateUserStepApprovalAuth>>();
@@ -538,14 +725,14 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
     return map;
   }, [permits, currentUser, systemUsers, personnelList]);
 
-  // 统计口径：待审批、我的审批、抄送我的
+  // 统计口径：待审批（仅计入当前账号具备权限的记录）、我的审批、抄送我的
   const stats = useMemo(() => {
     let pendingCount = 0;
     let myApprovedCount = 0;
     let ccMeCount = 0;
 
     permits.forEach(p => {
-      if (isPermitPendingApproval(p)) pendingCount += 1;
+      if (isPermitVisibleInPendingTab(p, permitAuthMap.get(p.id), currentIdentity)) pendingCount += 1;
       if (isPermitMyApproved(p, currentIdentity)) myApprovedCount += 1;
       if (isPermitCcToMe(p, currentIdentity)) ccMeCount += 1;
     });
@@ -555,7 +742,7 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
       myApprovedCount,
       ccMeCount
     };
-  }, [permits, currentIdentity]);
+  }, [permits, permitAuthMap, currentIdentity]);
 
   // 过滤列表（多维度查询 + 作业时间段）
   const filteredPermits = useMemo(() => {
@@ -566,7 +753,7 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
 
     const matched = permits.filter(p => {
       if (activeFilterTab === 'pending') {
-        if (!isPermitPendingApproval(p)) return false;
+        if (!isPermitVisibleInPendingTab(p, permitAuthMap.get(p.id), currentIdentity)) return false;
       } else if (activeFilterTab === 'my_approved') {
         if (!isPermitMyApproved(p, currentIdentity)) return false;
       } else if (activeFilterTab === 'cc_me') {
@@ -902,9 +1089,9 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
                     </div>
                     <div className="text-[11px] text-slate-400 mt-1">
                       {activeFilterTab === 'pending'
-                        ? '新建作业票需先在「气体检测管理」完成检测并达标后，自动流转进入待审批队列'
+                        ? '仅展示当前账号具备审批节点权限（或所属项目区域安全员）的待审批作业票'
                         : activeFilterTab === 'my_approved'
-                          ? '您参与同意、驳回等签批处理的作业票将自动归档展示在此处'
+                          ? '您参与同意、驳回、撤销等审批处理的作业票将自动归档展示在此处'
                           : '二级有限空间作业票审批通过后，系统将自动抄送项目区域安全员知会'}
                     </div>
                   </td>
@@ -912,7 +1099,6 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
               ) : (
                 filteredPermits.map(p => {
                   const approvalOnlySteps = p.approvalSteps.filter(s => s.stepType !== 'cc');
-                  const ccStep = p.approvalSteps.find(s => s.stepType === 'cc');
                   const firstPendingIdx = p.approvalSteps.findIndex(s => s.stepType !== 'cc' && s.status === 'pending');
                   const currentPendingStep = firstPendingIdx >= 0 ? p.approvalSteps[firstPendingIdx] : null;
                   const rejectedStep = approvalOnlySteps.find(s => s.status === 'rejected');
@@ -927,8 +1113,11 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
 
                   const approvalStage = getPermitApprovalStage(p);
                   const stepAuth = permitAuthMap.get(p.id);
-                  const directApprovers = stepAuth?.pool.authorized.filter(c => !c.isAdminFallback) || [];
-                  const displayApprovers = directApprovers.length > 0 ? directApprovers : (stepAuth?.pool.authorized || []);
+                  const revocableStep =
+                    activeFilterTab === 'my_approved' ? findRevocableApprovalStep(p, currentIdentity) : null;
+                  const isReapprovingRevokedStep = Boolean(
+                    currentPendingStep && hasCurrentUserRevokedStep(p, currentPendingStep.roleName, currentIdentity)
+                  );
                   const spaces = getPermitSpaces(p);
                   const primarySpace = spaces[0];
                   const extraSpaceCount = spaces.length - 1;
@@ -1016,8 +1205,8 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
                           <span className="text-slate-700">{p.department}</span>
                         </td>
 
-                        {/* 会签进度 / 当前节点与实名授权审批人 */}
-                        <td className="py-3 px-3 min-w-[195px]">
+                        {/* 会签进度 / 当前节点 */}
+                        <td className="py-3 px-3 min-w-[180px]">
                           <div className="space-y-1">
                             <div className="flex items-center justify-between gap-2 text-[11px]">
                               <span
@@ -1058,17 +1247,6 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
                                 style={{ width: `${progressPct}%` }}
                               />
                             </div>
-                            {currentPendingStep && displayApprovers.length > 0 && (
-                              <div className="text-[10px] text-slate-500 truncate max-w-[200px]" title={`节点授权人员：${displayApprovers.map(c => `${c.empName}(${c.empCode})`).join('、')}`}>
-                                授权：{displayApprovers.slice(0, 2).map(c => c.empName).join('、')}
-                                {displayApprovers.length > 2 ? ` 等${displayApprovers.length}人` : ''}
-                              </div>
-                            )}
-                            {ccStep && (
-                              <div className="text-[10px] text-cyan-700 font-medium truncate">
-                                {ccStep.status === 'approved' ? '已抄送' : '抄送'}：{ccStep.approverName || ccStep.roleName}
-                              </div>
-                            )}
                             {!stepGate.allowed && (
                               <div className="text-[10px] text-red-600 font-semibold flex items-center gap-1" title={stepGate.reason}>
                                 <AlertTriangle className="w-3 h-3 shrink-0" />
@@ -1117,19 +1295,19 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
                           )}
                         </td>
 
-                        {/* 操作（按用户-人员关联及节点审批权限精准控制） */}
+                        {/* 操作（按当前页签与节点审批权限精准控制；我的审批支持后续节点未通过时撤销审批并重新审批） */}
                         <td className="py-3 px-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5 justify-end flex-nowrap whitespace-nowrap">
-                            {p.status === 'pending_approval' && currentPendingStep && stepGate.allowed && (
+                            {activeFilterTab === 'pending' && p.status === 'pending_approval' && currentPendingStep && stepGate.allowed && (
                               stepAuth?.canApprove ? (
                                 <button
                                   type="button"
                                   onClick={() => setQuickSignTarget({ permit: p, stepIndex: firstPendingIdx })}
-                                  title={`打开【${currentPendingStep.roleName}】节点签批（${stepAuth.badgeLabel}）`}
+                                  title={`打开【${currentPendingStep.roleName}】节点签批`}
                                   className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded font-bold text-xs shadow-2xs transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                                 >
                                   <FileSignature className="w-3.5 h-3.5" />
-                                  <span>审批</span>
+                                  <span>{isReapprovingRevokedStep ? '重新审批' : '审批'}</span>
                                 </button>
                               ) : (
                                 <span
@@ -1145,6 +1323,41 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
                                 </span>
                               )
                             )}
+
+                            {activeFilterTab === 'my_approved' && revocableStep && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRevokeReason('');
+                                  setRevokeTarget({
+                                    permit: p,
+                                    stepIndex: revocableStep.stepIndex,
+                                    step: revocableStep.step
+                                  });
+                                }}
+                                title={`撤销【${revocableStep.step.roleName}】的审批结果，退回本节点可重新审批`}
+                                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded font-bold text-xs transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                              >
+                                <Undo2 className="w-3.5 h-3.5" />
+                                <span>撤销审批</span>
+                              </button>
+                            )}
+
+                            {activeFilterTab === 'my_approved' &&
+                              p.status === 'pending_approval' &&
+                              currentPendingStep &&
+                              stepGate.allowed &&
+                              stepAuth?.canApprove && (
+                                <button
+                                  type="button"
+                                  onClick={() => setQuickSignTarget({ permit: p, stepIndex: firstPendingIdx })}
+                                  title={`打开【${currentPendingStep.roleName}】节点重新审批`}
+                                  className="px-2.5 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded font-bold text-xs shadow-2xs transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                                >
+                                  <FileSignature className="w-3.5 h-3.5" />
+                                  <span>{isReapprovingRevokedStep ? '重新审批' : '审批'}</span>
+                                </button>
+                              )}
 
                             <button
                               type="button"
@@ -1200,6 +1413,115 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
           approvalTabLabel="审批流转"
           showApprovalHistoryMode={true}
         />
+      )}
+
+      {/* 弹窗 3：撤销审批确认弹窗 */}
+      {revokeTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          onClick={() => {
+            setRevokeTarget(null);
+            setRevokeReason('');
+          }}
+        >
+          <div
+            className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 bg-gradient-to-r from-amber-700 to-orange-700 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Undo2 className="w-4 h-4 shrink-0" />
+                <h3 className="text-sm font-bold">确认撤销审批</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setRevokeTarget(null);
+                  setRevokeReason('');
+                }}
+                className="p-1 text-white/80 hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">审批单号</span>
+                  <span className="font-mono font-bold text-slate-900">{revokeTarget.permit.permitNo}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">造船项目</span>
+                  <span className="font-semibold text-slate-800 truncate max-w-[240px]">
+                    {revokeTarget.permit.projectName}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">撤销节点</span>
+                  <span className="font-bold text-blue-700">{revokeTarget.step.roleName}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">原审批结果</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${
+                      revokeTarget.step.status === 'rejected'
+                        ? 'bg-orange-50 text-orange-700 border-orange-200'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    }`}
+                  >
+                    {revokeTarget.step.status === 'rejected' ? '已驳回' : '已通过'}
+                  </span>
+                </div>
+                {revokeTarget.step.time && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500">原审批时间</span>
+                    <span className="font-mono text-slate-700">{revokeTarget.step.time}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block font-semibold text-slate-700">撤销原因（选填）</label>
+                <textarea
+                  rows={3}
+                  value={revokeReason}
+                  onChange={e => setRevokeReason(e.target.value)}
+                  placeholder="请输入撤销审批说明（如：需重新复核作业内容或补充安全措施意见）..."
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500 resize-none text-slate-800"
+                />
+              </div>
+
+              <div className="p-2.5 bg-amber-50/80 border border-amber-200 rounded-lg text-[11px] text-amber-900 leading-relaxed flex items-start gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                <span>
+                  撤销后该节点将退回待审批状态，您可重新进行审批；原审批意见与本次撤销操作将完整留存于「查看详情 → 审批流转」记录中。
+                </span>
+              </div>
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setRevokeTarget(null);
+                  setRevokeReason('');
+                }}
+                className="px-3.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRevokeApproval}
+                className="px-4 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold shadow-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                <span>确认撤销审批</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* 多作业区域悬浮/点击清单浮层 */}

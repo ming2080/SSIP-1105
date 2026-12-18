@@ -559,6 +559,34 @@ export function inferDefaultApprovalRoles(): { roles: PermitApprovalRole[]; dept
   };
 }
 
+const MENU_PERMISSIONS_SYNC_KEY = 'shipyard_menu_permissions_version';
+const MENU_PERMISSIONS_SYNC_VERSION = 'v3';
+
+function parseRoleNamesFromUser(user?: {
+  role?: string;
+  roles?: SystemUserRole[];
+} | null): SystemUserRole[] {
+  const result: SystemUserRole[] = [];
+  if (Array.isArray(user?.roles)) {
+    user.roles.forEach(r => {
+      if (r && ROLE_MENU_DEFAULTS[r] && !result.includes(r)) {
+        result.push(r);
+      }
+    });
+  }
+  if (typeof user?.role === 'string' && user.role.trim()) {
+    user.role
+      .split('/')
+      .map(s => s.trim() as SystemUserRole)
+      .forEach(r => {
+        if (r && ROLE_MENU_DEFAULTS[r] && !result.includes(r)) {
+          result.push(r);
+        }
+      });
+  }
+  return result;
+}
+
 export function getStoredSystemUsers(): SystemUser[] {
   try {
     const saved = localStorage.getItem('shipyard_system_users');
@@ -566,6 +594,7 @@ export function getStoredSystemUsers(): SystemUser[] {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) {
         const seedByUserName = new Map(INITIAL_SYSTEM_USERS.map(u => [u.userName, u]));
+        const needsMenuSync = localStorage.getItem(MENU_PERMISSIONS_SYNC_KEY) !== MENU_PERMISSIONS_SYNC_VERSION;
         let normalized: SystemUser[] = parsed.map((u, idx) => {
           const uname = u.userName || u.username || `user_${idx}`;
           const seed = seedByUserName.get(uname);
@@ -576,14 +605,23 @@ export function getStoredSystemUsers(): SystemUser[] {
               ? [u.role as SystemUserRole]
               : (!hasExplicitRoleInfo && seed?.role ? [seed.role] : []);
           const role = resolvedRoles[0] as SystemUserRole | undefined;
+          const isAdminAccount = uname.toLowerCase() === 'admin' || resolvedRoles.includes('系统管理员');
           const mergedRoleMenus = Array.from(
             new Set(resolvedRoles.flatMap(r => ROLE_MENU_DEFAULTS[r]?.menuPermissions || []))
           );
           const roleDefault = role ? ROLE_MENU_DEFAULTS[role] : undefined;
           const isPublic = u.accountType === 'public_terminal' || uname === 'exhibition';
-          const resolvedMenuPerms = Array.isArray(u.menuPermissions)
+
+          let resolvedMenuPerms: ViewType[] = Array.isArray(u.menuPermissions)
             ? (u.menuPermissions.length > 0 ? u.menuPermissions : mergedRoleMenus)
             : mergedRoleMenus;
+
+          if (isAdminAccount) {
+            resolvedMenuPerms = Array.from(new Set([...ALL_MENU_PERMISSION_IDS, ...resolvedMenuPerms]));
+          } else if (needsMenuSync && mergedRoleMenus.length > 0) {
+            resolvedMenuPerms = Array.from(new Set([...resolvedMenuPerms, ...mergedRoleMenus]));
+          }
+
           return {
             userId: u.userId ?? seed?.userId ?? (idx === 0 ? 145 : idx + 1),
             userName: uname,
@@ -643,11 +681,22 @@ export function getStoredSystemUsers(): SystemUser[] {
           }
           localStorage.setItem('shipyard_system_users', JSON.stringify(normalized));
           localStorage.setItem('shipyard_user_personnel_link_v1', '1');
+          localStorage.setItem(MENU_PERMISSIONS_SYNC_KEY, MENU_PERMISSIONS_SYNC_VERSION);
         } else {
-          const hasExhibition = normalized.some(u => (u.userName || u.username) === 'exhibition');
-          if (!hasExhibition) {
-            const exUser = INITIAL_SYSTEM_USERS.find(u => u.userName === 'exhibition');
-            if (exUser) normalized.splice(1, 0, exUser);
+          let changed = needsMenuSync;
+          for (const seedUser of INITIAL_SYSTEM_USERS) {
+            if (!normalized.some(u => (u.userName || u.username) === seedUser.userName)) {
+              if (seedUser.userName === 'exhibition') {
+                normalized.splice(1, 0, { ...seedUser });
+              } else {
+                normalized.push({ ...seedUser });
+              }
+              changed = true;
+            }
+          }
+          if (changed) {
+            localStorage.setItem('shipyard_system_users', JSON.stringify(normalized));
+            localStorage.setItem(MENU_PERMISSIONS_SYNC_KEY, MENU_PERMISSIONS_SYNC_VERSION);
           }
         }
         return normalized;
@@ -662,43 +711,35 @@ export function getStoredSystemUsers(): SystemUser[] {
 export function getEffectiveMenuPermissions(user?: {
   username?: string;
   role?: string;
+  roles?: SystemUserRole[];
   menuPermissions?: ViewType[];
 } | null): ViewType[] {
   if (!user) return [...ALL_MENU_PERMISSION_IDS];
+
+  const resolvedRoles = parseRoleNamesFromUser(user);
+  const isAdmin =
+    (user.username || '').toLowerCase() === 'admin' ||
+    resolvedRoles.includes('系统管理员');
+
+  if (isAdmin) {
+    return [...ALL_MENU_PERMISSION_IDS];
+  }
+
+  const roleMenus = Array.from(
+    new Set(resolvedRoles.flatMap(r => ROLE_MENU_DEFAULTS[r]?.menuPermissions || []))
+  );
+
   if (Array.isArray(user.menuPermissions) && user.menuPermissions.length > 0) {
-    try {
-      if (!localStorage.getItem('shipyard_session_job_migrated_v1')) {
-        const role = (user.role || '') as SystemUserRole;
-        const jobIds: ViewType[] =
-          role === '系统管理员' || role === '造船项目管理员' || role === '安环巡检员'
-            ? ['job_permits', 'gas_detection', 'job_approval']
-            : role === '车间主任/班组长'
-              ? ['job_permits', 'gas_detection']
-              : [];
-        if (jobIds.length > 0) {
-          const merged = Array.from(new Set([...user.menuPermissions, ...jobIds]));
-          const rawSession = localStorage.getItem('shipyard_session_user');
-          if (rawSession) {
-            const parsed = JSON.parse(rawSession);
-            if (parsed && typeof parsed === 'object') {
-              parsed.menuPermissions = merged;
-              localStorage.setItem('shipyard_session_user', JSON.stringify(parsed));
-            }
-          }
-          localStorage.setItem('shipyard_session_job_migrated_v1', '1');
-          return merged;
-        }
-        localStorage.setItem('shipyard_session_job_migrated_v1', '1');
-      }
-    } catch {
-      // ignore
+    if (roleMenus.length > 0) {
+      return Array.from(new Set([...user.menuPermissions, ...roleMenus]));
     }
     return user.menuPermissions;
   }
-  const roleKey = user.role as SystemUserRole | undefined;
-  if (roleKey && ROLE_MENU_DEFAULTS[roleKey]) {
-    return ROLE_MENU_DEFAULTS[roleKey].menuPermissions;
+
+  if (roleMenus.length > 0) {
+    return roleMenus;
   }
+
   if (Array.isArray(user.menuPermissions) && user.menuPermissions.length === 0 && !user.role) {
     return ['dashboard'];
   }
@@ -706,16 +747,18 @@ export function getEffectiveMenuPermissions(user?: {
 }
 
 export function getEffectiveDefaultView(user?: {
+  username?: string;
   defaultView?: ViewType;
   role?: string;
+  roles?: SystemUserRole[];
   menuPermissions?: ViewType[];
 } | null): ViewType {
   const perms = getEffectiveMenuPermissions(user);
   if (user?.defaultView && perms.includes(user.defaultView)) {
     return user.defaultView;
   }
-  const roleKey = user?.role as SystemUserRole | undefined;
-  const roleDefault = roleKey && ROLE_MENU_DEFAULTS[roleKey]?.defaultView;
+  const primaryRole = parseRoleNamesFromUser(user)[0];
+  const roleDefault = primaryRole && ROLE_MENU_DEFAULTS[primaryRole]?.defaultView;
   if (roleDefault && perms.includes(roleDefault)) {
     return roleDefault;
   }

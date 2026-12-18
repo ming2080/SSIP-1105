@@ -11,13 +11,34 @@ import { ViewType } from './types';
 import { APP_EVENTS, SessionUserDetail, onAppEvent } from './lib/eventBus';
 import { STORAGE_KEYS, readStorageJson, writeStorageJson, removeStorageItem } from './lib/storage';
 import { getReconciledSystemUsers, buildSessionFromSystemUser } from './data/userPersonnelLink';
+import { getEffectiveMenuPermissions } from './data/userManagementData';
 
 export type UserSession = SessionUserDetail;
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<UserSession | null>(() =>
-    readStorageJson<UserSession | null>(STORAGE_KEYS.SESSION_USER, null)
-  );
+  const [currentUser, setCurrentUser] = useState<UserSession | null>(() => {
+    const saved = readStorageJson<UserSession | null>(STORAGE_KEYS.SESSION_USER, null);
+    if (!saved) return null;
+    try {
+      const users = getReconciledSystemUsers();
+      const matched = users.find(
+        u => (u.userName || u.username || '').toLowerCase() === String(saved.username || '').toLowerCase()
+      );
+      if (matched) {
+        const refreshed = buildSessionFromSystemUser(matched);
+        writeStorageJson(STORAGE_KEYS.SESSION_USER, refreshed);
+        return refreshed;
+      }
+      const refreshed: UserSession = {
+        ...saved,
+        menuPermissions: getEffectiveMenuPermissions(saved),
+      };
+      writeStorageJson(STORAGE_KEYS.SESSION_USER, refreshed);
+      return refreshed;
+    } catch {
+      return saved;
+    }
+  });
 
   // 是否处于独立移动端 H5 模式 (通过URL参数 ?view=m_alarm 或事件切换)
   const [isMobileMode, setIsMobileMode] = useState<boolean>(() => {

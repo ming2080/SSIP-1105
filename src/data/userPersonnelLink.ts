@@ -532,7 +532,7 @@ export function resolveSessionIdentity(
     : (sessionUser?.role || '系统管理员');
   const isSystemAdmin = matchedUser
     ? (matchedUser.role === '系统管理员' || Boolean(matchedUser.roles?.includes('系统管理员')))
-    : role === '系统管理员';
+    : role.split('/').map(s => s.trim()).includes('系统管理员');
 
   const displayName =
     matchedPerson?.name ||
