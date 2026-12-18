@@ -99,6 +99,7 @@ export interface SpatialDevice {
   battery: string;
   valueText?: string;
   status?: 'online' | 'offline' | 'alarm';
+  imageUrl?: string;
 }
 
 export interface YardWorkerPoint {

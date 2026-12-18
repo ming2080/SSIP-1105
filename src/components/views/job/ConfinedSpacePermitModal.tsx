@@ -36,7 +36,9 @@ import {
   FileSignature,
   Save,
   Copy,
-  Lock
+  Lock,
+  Calendar,
+  RotateCcw
 } from 'lucide-react';
 import { 
   ConfinedSpacePermit, 
@@ -45,10 +47,18 @@ import {
   HazardIdentification, 
   ConfinedSafetyMeasures, 
   ApprovalHistoryItem,
+  OccupiedSpaceInterval,
   buildApprovalStepsForLevel,
   getAvailableConfinedWorkfaces,
   getPermitApprovalHistory,
+  getStoredConfinedPermits,
   formatLocalDateTime,
+  formatLocalDateOnly,
+  minutesToTimeStr,
+  timeStrToMinutes,
+  getOccupiedIntervalsForSpaceOnDate,
+  getAvailableWindowsForDay,
+  findConflictingOccupiedIntervals,
   isConfinedSpaceSealed,
   doesWorkfaceMatchProject,
   validatePermitProjectAndSpace
@@ -141,16 +151,20 @@ export function ConfinedSpacePermitModal({
   const templatePermit = editingPermit || copyFromPermit || null;
   const editCanonicalState = editingPermit ? normalizePermitState(editingPermit.status) : null;
   const isEditLocked = Boolean(editingPermit && PERMIT_STATE_META[normalizePermitState(editingPermit.status)].isFormLocked);
-  // 1. 实时读取项目清单与有限空间作业面清单，并监听变更事件
+  // 1. 实时读取项目清单、有限空间作业面清单及现有作业票清单，并监听变更事件
   const [liveProjects, setLiveProjects] = useState<CreatedProjectData[]>(() => getStoredProjects());
   const [availableConfinedSpaces, setAvailableConfinedSpaces] = useState<WorkfaceRecord[]>(() =>
     getAvailableConfinedWorkfaces()
+  );
+  const [livePermits, setLivePermits] = useState<ConfinedSpacePermit[]>(() =>
+    getStoredConfinedPermits()
   );
 
   useEffect(() => {
     const syncLiveSources = () => {
       setLiveProjects(getStoredProjects());
       setAvailableConfinedSpaces(getAvailableConfinedWorkfaces());
+      setLivePermits(getStoredConfinedPermits());
     };
     if (isOpen) {
       syncLiveSources();
@@ -158,11 +172,13 @@ export function ConfinedSpacePermitModal({
     window.addEventListener('shipyard_projects_updated', syncLiveSources);
     window.addEventListener('workfaces_updated', syncLiveSources);
     window.addEventListener('shipyard_workfaces_changed', syncLiveSources);
+    window.addEventListener('shipyard_confined_permit_changed', syncLiveSources);
     window.addEventListener('storage', syncLiveSources);
     return () => {
       window.removeEventListener('shipyard_projects_updated', syncLiveSources);
       window.removeEventListener('workfaces_updated', syncLiveSources);
       window.removeEventListener('shipyard_workfaces_changed', syncLiveSources);
+      window.removeEventListener('shipyard_confined_permit_changed', syncLiveSources);
       window.removeEventListener('storage', syncLiveSources);
     };
   }, [isOpen]);
@@ -368,29 +384,277 @@ export function ConfinedSpacePermitModal({
   const [guardianPhone, setGuardianPhone] = useState<string>(templatePermit?.guardianPhone || '');
   const [guardianEmpId, setGuardianEmpId] = useState<string | undefined>(templatePermit?.guardianEmpId);
 
-  // 格式化本地日期时间为 datetime-local 标准值 (YYYY-MM-DDTHH:mm)
-  const formatLocalDatetimeValue = (date: Date) => {
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  };
+  // 解析初始日期与当日 00:00 - 23:59 起止时段（新建/复制模式日期默认当天，起止时间默认为空）
+  const initialScheduleState = useMemo(() => {
+    const todayStr = formatLocalDateOnly(new Date());
+    if (!isCopyMode && editingPermit?.workStartTime) {
+      const startParts = editingPermit.workStartTime.trim().replace('T', ' ').split(/\s+/);
+      const endParts = (editingPermit.workEndTime || '').trim().replace('T', ' ').split(/\s+/);
+      const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(startParts[0] || '') ? startParts[0] : todayStr;
+      const startTimePart = /^\d{2}:\d{2}$/.test((startParts[1] || '').slice(0, 5))
+        ? startParts[1].slice(0, 5)
+        : '';
+      const endDateStr = endParts[0] || dateStr;
+      const rawEndTimePart = /^\d{2}:\d{2}$/.test((endParts[1] || '').slice(0, 5))
+        ? endParts[1].slice(0, 5)
+        : '';
+      const clampedEnd =
+        startTimePart && rawEndTimePart
+          ? endDateStr > dateStr || rawEndTimePart <= startTimePart
+            ? '23:59'
+            : rawEndTimePart
+          : rawEndTimePart;
+      return {
+        workDate: dateStr,
+        startTimeStr: startTimePart,
+        endTimeStr: clampedEnd
+      };
+    }
+    return {
+      workDate: todayStr,
+      startTimeStr: '',
+      endTimeStr: ''
+    };
+  }, [isCopyMode, editingPermit]);
 
-  const toDatetimeLocalValue = (value?: string, fallbackDate?: Date) => {
-    if (value && value.trim()) {
-      const normalized = value.trim().replace(' ', 'T').slice(0, 16);
-      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(normalized)) {
-        return normalized;
+  const [workDate, setWorkDate] = useState<string>(initialScheduleState.workDate);
+  const [startTimeStr, setStartTimeStr] = useState<string>(initialScheduleState.startTimeStr);
+  const [endTimeStr, setEndTimeStr] = useState<string>(initialScheduleState.endTimeStr);
+  const [slotActionNotice, setSlotActionNotice] = useState<string | null>(null);
+  const [isStartDropdownOpen, setIsStartDropdownOpen] = useState<boolean>(false);
+  const [isEndDropdownOpen, setIsEndDropdownOpen] = useState<boolean>(false);
+  const startDropdownRef = React.useRef<HTMLDivElement | null>(null);
+  const endDropdownRef = React.useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isStartDropdownOpen && !isEndDropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (isStartDropdownOpen && startDropdownRef.current && !startDropdownRef.current.contains(target)) {
+        setIsStartDropdownOpen(false);
+      }
+      if (isEndDropdownOpen && endDropdownRef.current && !endDropdownRef.current.contains(target)) {
+        setIsEndDropdownOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsStartDropdownOpen(false);
+        setIsEndDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isStartDropdownOpen, isEndDropdownOpen]);
+
+  const workStartTime = workDate && startTimeStr ? `${workDate}T${startTimeStr}` : '';
+  const workEndTime = workDate && endTimeStr ? `${workDate}T${endTimeStr}` : '';
+
+  // 当前选中项目 + 有限空间在所选日期 00:00 - 23:59 内的其他票据占用情况
+  const occupiedIntervals = useMemo<OccupiedSpaceInterval[]>(() => {
+    if (!selectedProjectId || !currentWorkface || !workDate) return [];
+    return getOccupiedIntervalsForSpaceOnDate({
+      permits: livePermits,
+      projectId: currentProject?.id || selectedProjectId,
+      projectName: currentProject?.name,
+      spaceId: currentWorkface.id,
+      spaceCode: currentWorkface.code,
+      dateStr: workDate,
+      excludePermitId: editingPermit?.id
+    });
+  }, [livePermits, selectedProjectId, currentProject, currentWorkface, workDate, editingPermit?.id]);
+
+  const availableWindows = useMemo(
+    () => getAvailableWindowsForDay(occupiedIntervals),
+    [occupiedIntervals]
+  );
+
+  const selectedStartMin = useMemo(() => timeStrToMinutes(startTimeStr), [startTimeStr]);
+  const selectedEndMin = useMemo(() => timeStrToMinutes(endTimeStr), [endTimeStr]);
+
+  const conflictingIntervals = useMemo(() => {
+    if (selectedStartMin === null || selectedEndMin === null || selectedEndMin <= selectedStartMin) {
+      return [];
+    }
+    return findConflictingOccupiedIntervals(selectedStartMin, selectedEndMin, occupiedIntervals);
+  }, [selectedStartMin, selectedEndMin, occupiedIntervals]);
+
+  const isDayFullyOccupied = Boolean(
+    selectedProjectId && currentWorkface && workDate && availableWindows.length === 0
+  );
+
+  // 汇总当日 00:00 - 23:59 的标准 30 分钟刻度与已有占用边界刻度，确保精确匹配任何票据起止时间
+  const timeTicks = useMemo(() => {
+    const set = new Set<number>();
+    for (let m = 0; m <= 1410; m += 30) {
+      set.add(m);
+    }
+    set.add(1439);
+    occupiedIntervals.forEach(occ => {
+      set.add(occ.startMin);
+      set.add(occ.endMin);
+    });
+    return Array.from(set).sort((a, b) => a - b);
+  }, [occupiedIntervals]);
+
+  // 开始时间下拉选项（已被占用的时间点标记为灰色不可选择）
+  const startTimeDropdownOptions = useMemo(() => {
+    return timeTicks
+      .filter(m => m < 1439)
+      .map(min => {
+        const label = minutesToTimeStr(min);
+        const directOcc = occupiedIntervals.find(occ => min >= occ.startMin && min < occ.endMin);
+        let disabledReason: string | null = null;
+        if (directOcc) {
+          disabledReason = `已占用 (${directOcc.permitNo})`;
+        } else if (selectedEndMin !== null) {
+          if (min >= selectedEndMin) {
+            disabledReason = '需早于结束时间';
+          } else {
+            const cross = findConflictingOccupiedIntervals(min, selectedEndMin, occupiedIntervals);
+            if (cross.length > 0) {
+              disabledReason = `跨越已占用 (${cross[0].permitNo})`;
+            }
+          }
+        }
+        return {
+          min,
+          label,
+          disabled: Boolean(disabledReason),
+          isOccupied: Boolean(directOcc),
+          disabledReason
+        };
+      });
+  }, [timeTicks, occupiedIntervals, selectedEndMin]);
+
+  // 结束时间下拉选项（已被占用的时间点及会跨越占用区间的结束时间均标记为灰色不可选择）
+  const endTimeDropdownOptions = useMemo(() => {
+    return timeTicks
+      .filter(m => m > 0)
+      .map(min => {
+        const label = minutesToTimeStr(min);
+        const directOcc = occupiedIntervals.find(occ => min > occ.startMin && min <= occ.endMin);
+        let disabledReason: string | null = null;
+        if (directOcc) {
+          disabledReason = `已占用 (${directOcc.permitNo})`;
+        } else if (selectedStartMin !== null) {
+          if (min <= selectedStartMin) {
+            disabledReason = '需晚于开始时间';
+          } else {
+            const cross = findConflictingOccupiedIntervals(selectedStartMin, min, occupiedIntervals);
+            if (cross.length > 0) {
+              disabledReason = `跨越已占用 (${cross[0].permitNo})`;
+            }
+          }
+        }
+        return {
+          min,
+          label,
+          disabled: Boolean(disabledReason),
+          isOccupied: Boolean(directOcc),
+          disabledReason
+        };
+      });
+  }, [timeTicks, occupiedIntervals, selectedStartMin]);
+
+  // 切换有限空间或日期时：保持默认时间为空；仅当用户已填写且与新空间/日期发生占用冲突时清空并提示
+  const prevScheduleContextRef = React.useRef<string>('');
+  useEffect(() => {
+    if (!selectedProjectId || !currentWorkface || !workDate) {
+      prevScheduleContextRef.current = '';
+      return;
+    }
+    const contextKey = `${selectedProjectId}|${currentWorkface.id}|${workDate}`;
+    const isFirstMountForEditing =
+      Boolean(editingPermit) && prevScheduleContextRef.current === '' && workDate === initialScheduleState.workDate;
+    if (prevScheduleContextRef.current === contextKey) return;
+    prevScheduleContextRef.current = contextKey;
+
+    if (isFirstMountForEditing) {
+      return;
+    }
+
+    if (availableWindows.length === 0) {
+      setStartTimeStr('');
+      setEndTimeStr('');
+      setSlotActionNotice('当日 00:00 - 23:59 已全部被占用，请切换其他日期或有限空间');
+      return;
+    }
+
+    const sMin = timeStrToMinutes(startTimeStr);
+    const eMin = timeStrToMinutes(endTimeStr);
+    if (sMin !== null && eMin !== null && eMin > sMin) {
+      const conflicts = findConflictingOccupiedIntervals(sMin, eMin, occupiedIntervals);
+      if (conflicts.length > 0) {
+        setStartTimeStr('');
+        setEndTimeStr('');
+        setSlotActionNotice('原选择时段与当前有限空间已有占用时段冲突，已清空，请从下方下拉列表重新选择');
+        return;
+      }
+    } else if (sMin !== null) {
+      const sConflict = occupiedIntervals.some(occ => sMin >= occ.startMin && sMin < occ.endMin);
+      if (sConflict) {
+        setStartTimeStr('');
+        setEndTimeStr('');
+        setSlotActionNotice('原选择开始时间已被占用，已清空，请重新选择');
+        return;
       }
     }
-    return formatLocalDatetimeValue(fallbackDate || new Date());
+    setSlotActionNotice(null);
+  }, [
+    selectedProjectId,
+    currentWorkface,
+    workDate,
+    occupiedIntervals,
+    availableWindows.length,
+    editingPermit,
+    initialScheduleState.workDate,
+    startTimeStr,
+    endTimeStr
+  ]);
+
+  const formatDurationLabel = (mins: number) => {
+    if (mins <= 0) return '0分钟';
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    if (h > 0 && m > 0) return `${h}小时${m}分钟`;
+    if (h > 0) return `${h}小时`;
+    return `${m}分钟`;
   };
 
-  // 作业起止时间 (复制新建模式默认重置为当前起 24 小时有效窗)
-  const [workStartTime, setWorkStartTime] = useState<string>(() =>
-    toDatetimeLocalValue(isCopyMode ? undefined : editingPermit?.workStartTime, new Date())
-  );
-  const [workEndTime, setWorkEndTime] = useState<string>(() =>
-    toDatetimeLocalValue(isCopyMode ? undefined : editingPermit?.workEndTime, new Date(Date.now() + 24 * 3600 * 1000))
-  );
+  const handleSelectStartOption = (label: string, min: number) => {
+    setStartTimeStr(label);
+    setIsStartDropdownOpen(false);
+    setSlotActionNotice(null);
+    setSubmitError(null);
+    if (selectedEndMin !== null) {
+      const invalidEnd =
+        selectedEndMin <= min ||
+        findConflictingOccupiedIntervals(min, selectedEndMin, occupiedIntervals).length > 0;
+      if (invalidEnd) {
+        setEndTimeStr('');
+      }
+    }
+  };
+
+  const handleSelectEndOption = (label: string, min: number) => {
+    setEndTimeStr(label);
+    setIsEndDropdownOpen(false);
+    setSlotActionNotice(null);
+    setSubmitError(null);
+    if (selectedStartMin !== null) {
+      const invalidStart =
+        selectedStartMin >= min ||
+        findConflictingOccupiedIntervals(selectedStartMin, min, occupiedIntervals).length > 0;
+      if (invalidStart) {
+        setStartTimeStr('');
+      }
+    }
+  };
 
   // 存在以下作业 (多选)
   const [specialOps, setSpecialOps] = useState<SpecificOperationFlags>(() =>
@@ -564,6 +828,41 @@ export function ConfinedSpacePermitModal({
       return;
     }
 
+    if (workDate && startTimeStr && endTimeStr) {
+      const startMinCheck = timeStrToMinutes(startTimeStr);
+      const endMinCheck = timeStrToMinutes(endTimeStr);
+      if (startMinCheck === null || endMinCheck === null || endMinCheck <= startMinCheck) {
+        setSubmitError('请正确选择计划作业时间段，结束时间必须晚于开始时间（且在当天 00:00 至 23:59 范围内）！');
+        setEditTab('form');
+        return;
+      }
+
+      const latestPermits = getStoredConfinedPermits();
+      setLivePermits(latestPermits);
+      const latestOccupied = getOccupiedIntervalsForSpaceOnDate({
+        permits: latestPermits,
+        projectId: currentProject.id,
+        projectName: currentProject.name,
+        spaceId: currentWorkface.id,
+        spaceCode: currentWorkface.code,
+        dateStr: workDate,
+        excludePermitId: editingPermit?.id
+      });
+      const submitConflicts = findConflictingOccupiedIntervals(
+        startMinCheck,
+        endMinCheck,
+        latestOccupied
+      );
+      if (submitConflicts.length > 0) {
+        const summary = submitConflicts
+          .map(c => `${c.permitNo}（${c.startLabel}-${c.endLabel}）`)
+          .join('、');
+        setSubmitError(`所选作业时间段与已有作业票占用时段重叠：${summary}，已占用时段不可选择！`);
+        setEditTab('form');
+        return;
+      }
+    }
+
     if (targetMode === 'submit') {
       // 提交审核前实时读取最新存储态，再次校验项目是否被竣工、有限空间是否被封舱
       const latestCheck = validatePermitProjectAndSpace({
@@ -587,8 +886,8 @@ export function ConfinedSpacePermitModal({
         return;
       }
 
-      if (!workStartTime || !workEndTime || new Date(workEndTime) <= new Date(workStartTime)) {
-        setSubmitError('请正确选择计划作业起止时间，结束时间必须晚于开始时间！');
+      if (!workDate || !startTimeStr || !endTimeStr) {
+        setSubmitError('请选择计划作业日期及当天 00:00 - 23:59 内的可用起止时间段！');
         setEditTab('form');
         return;
       }
@@ -1249,7 +1548,7 @@ export function ConfinedSpacePermitModal({
               </div>
             )}
 
-            {/* 关联项目 / 已选有限空间紧凑档案摘要条 */}
+            {/* 仅在项目竣工/封舱/无可用空间等异常约束时展示告警 */}
             {currentProject?.status === 'completed' ? (
               <div className="w-full text-xs py-2.5 px-3 bg-red-50 border border-red-200 rounded-lg text-red-800 flex items-center gap-2 font-semibold">
                 <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
@@ -1265,48 +1564,405 @@ export function ConfinedSpacePermitModal({
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>「{currentProject?.name}」下暂无非封舱可选有限空间，请切换其他项目或前往【作业面管理】检查舱室状态</span>
               </div>
-            ) : currentWorkface ? (
-              <div className="bg-white rounded-lg border border-indigo-200/80 px-3.5 py-2.5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
-                <div className="min-w-0">
-                  <div className="text-[10px] text-slate-400">项目编号</div>
-                  <div className="font-mono font-semibold text-slate-800 truncate mt-0.5">
-                    {currentProject?.id || currentWorkface.projectId || editingPermit?.projectId || '-'}
-                  </div>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[10px] text-slate-400">船厂区域</div>
-                  <div className="font-semibold text-slate-800 truncate mt-0.5">
-                    {currentWorkface.dockingArea || currentProject?.dockingArea || editingPermit?.dockingArea || '-'}
-                  </div>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[10px] text-slate-400">所属层位</div>
-                  <div className="font-semibold text-indigo-700 truncate mt-0.5">
-                    {currentWorkface.shipModelLayerName || currentWorkface.modelLevelName || '密闭舱室'}
-                  </div>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[10px] text-slate-400">定员上限 / 责任安全员</div>
-                  <div className="font-semibold text-slate-800 truncate mt-0.5">
-                    <span className="font-mono font-bold text-slate-900">{currentWorkface.capacityLimit || 9} 人</span>
-                    <span className="mx-1.5 text-slate-300">|</span>
-                    <span>{currentWorkface.safetyOfficer || '周卫国'}</span>
-                  </div>
-                </div>
-              </div>
-            ) : selectedProjectId ? (
-              <div className="bg-white/90 rounded-lg border border-blue-200/70 px-3.5 py-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-slate-500">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <span>
-                    项目编号: <strong className="font-mono font-semibold text-slate-800">{currentProject?.id || editingPermit?.projectId || '-'}</strong>
-                  </span>
-                  <span>
-                    船厂区域: <strong className="font-semibold text-slate-800">{currentProject?.dockingArea || editingPermit?.dockingArea || '-'}</strong>
-                  </span>
-                </div>
-                <span className="text-indigo-600 font-medium">请在右侧下拉选择 1 处非封舱有限空间</span>
-              </div>
             ) : null}
+          </div>
+
+          {/* 1.1 计划作业日期与时段选择（紧接选择项目和有限空间下方；默认当天，时间默认为空，下拉已占用时段置灰不可选） */}
+          <div className="p-4 bg-slate-50/90 rounded-xl border border-slate-200 space-y-3.5">
+            {/* 标题与规则说明 */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-blue-600 shrink-0" />
+                <label className="text-xs font-bold text-slate-900">
+                  计划作业日期与时段选择（当日 00:00 - 23:59） <span className="text-red-500">*</span>
+                </label>
+              </div>
+              <span className="text-[11px] font-mono text-slate-500">
+                同项目有限空间排期互斥 · 已占用下拉时段置灰不可选
+              </span>
+            </div>
+
+            {/* 日期与开始/结束时间下拉选择行 */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              {/* 作业日期 */}
+              <div className="md:col-span-4">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-semibold text-slate-700 flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5 text-blue-600" />
+                    <span>作业日期</span>
+                    <span className="text-red-500">*</span>
+                  </label>
+                  {workDate !== formatLocalDateOnly(new Date()) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWorkDate(formatLocalDateOnly(new Date()));
+                        setSlotActionNotice(null);
+                      }}
+                      className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
+                    >
+                      回到今天
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="date"
+                  required
+                  value={workDate}
+                  onChange={e => {
+                    setWorkDate(e.target.value);
+                    setIsStartDropdownOpen(false);
+                    setIsEndDropdownOpen(false);
+                    setSubmitError(null);
+                  }}
+                  className="w-full h-9 text-xs font-mono font-bold px-3 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 cursor-pointer tabular-nums"
+                />
+              </div>
+
+              {/* 开始时间下拉选择 */}
+              <div className="md:col-span-3 relative" ref={startDropdownRef}>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  开始时间段 (00:00 起) <span className="text-red-500">*</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={isDayFullyOccupied}
+                  onClick={() => {
+                    setIsEndDropdownOpen(false);
+                    setIsStartDropdownOpen(prev => !prev);
+                  }}
+                  className={`w-full h-9 px-3 rounded-lg border text-xs flex items-center justify-between gap-2 transition-all text-left ${
+                    isDayFullyOccupied
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                      : isStartDropdownOpen
+                        ? 'bg-white border-blue-500 ring-2 ring-blue-500/20 cursor-pointer'
+                        : 'bg-white border-slate-300 hover:border-blue-400 cursor-pointer'
+                  }`}
+                >
+                  <span
+                    className={`font-mono tabular-nums truncate ${
+                      startTimeStr ? 'font-bold text-slate-900' : 'text-slate-400 font-normal'
+                    }`}
+                  >
+                    {startTimeStr || '请选择开始时间...'}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {startTimeStr && (
+                      <span
+                        role="button"
+                        tabIndex={-1}
+                        onClick={e => {
+                          e.stopPropagation();
+                          setStartTimeStr('');
+                          setSlotActionNotice(null);
+                        }}
+                        title="清空开始时间"
+                        className="p-0.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </span>
+                    )}
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-400 transition-transform ${
+                        isStartDropdownOpen ? 'rotate-180 text-blue-600' : ''
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                {isStartDropdownOpen && (
+                  <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white rounded-lg border border-slate-200 shadow-xl max-h-64 overflow-y-auto divide-y divide-slate-100">
+                    {startTimeDropdownOptions.map(opt => {
+                      const isSelected = startTimeStr === opt.label;
+                      return (
+                        <button
+                          key={opt.min}
+                          type="button"
+                          disabled={opt.disabled}
+                          aria-disabled={opt.disabled}
+                          onClick={() => !opt.disabled && handleSelectStartOption(opt.label, opt.min)}
+                          className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                            opt.disabled
+                              ? 'bg-slate-100 text-slate-400 cursor-not-allowed select-none'
+                              : isSelected
+                                ? 'bg-blue-50 text-blue-700 font-bold cursor-pointer'
+                                : 'bg-white text-slate-900 hover:bg-blue-50/70 cursor-pointer'
+                          }`}
+                        >
+                          <span className="font-mono tabular-nums">{opt.label}</span>
+                          {opt.disabled ? (
+                            <span className="text-[10px] text-slate-400 flex items-center gap-1 truncate">
+                              {opt.isOccupied && <Lock className="w-2.5 h-2.5 shrink-0" />}
+                              <span className="truncate">{opt.disabledReason}</span>
+                            </span>
+                          ) : isSelected ? (
+                            <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* 结束时间下拉选择 */}
+              <div className="md:col-span-3 relative" ref={endDropdownRef}>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  结束时间段 (至 23:59) <span className="text-red-500">*</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={isDayFullyOccupied}
+                  onClick={() => {
+                    setIsStartDropdownOpen(false);
+                    setIsEndDropdownOpen(prev => !prev);
+                  }}
+                  className={`w-full h-9 px-3 rounded-lg border text-xs flex items-center justify-between gap-2 transition-all text-left ${
+                    isDayFullyOccupied
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                      : isEndDropdownOpen
+                        ? 'bg-white border-blue-500 ring-2 ring-blue-500/20 cursor-pointer'
+                        : 'bg-white border-slate-300 hover:border-blue-400 cursor-pointer'
+                  }`}
+                >
+                  <span
+                    className={`font-mono tabular-nums truncate ${
+                      endTimeStr ? 'font-bold text-slate-900' : 'text-slate-400 font-normal'
+                    }`}
+                  >
+                    {endTimeStr || '请选择结束时间...'}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {endTimeStr && (
+                      <span
+                        role="button"
+                        tabIndex={-1}
+                        onClick={e => {
+                          e.stopPropagation();
+                          setEndTimeStr('');
+                          setSlotActionNotice(null);
+                        }}
+                        title="清空结束时间"
+                        className="p-0.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </span>
+                    )}
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-400 transition-transform ${
+                        isEndDropdownOpen ? 'rotate-180 text-blue-600' : ''
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                {isEndDropdownOpen && (
+                  <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white rounded-lg border border-slate-200 shadow-xl max-h-64 overflow-y-auto divide-y divide-slate-100">
+                    {endTimeDropdownOptions.map(opt => {
+                      const isSelected = endTimeStr === opt.label;
+                      return (
+                        <button
+                          key={opt.min}
+                          type="button"
+                          disabled={opt.disabled}
+                          aria-disabled={opt.disabled}
+                          onClick={() => !opt.disabled && handleSelectEndOption(opt.label, opt.min)}
+                          className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                            opt.disabled
+                              ? 'bg-slate-100 text-slate-400 cursor-not-allowed select-none'
+                              : isSelected
+                                ? 'bg-blue-50 text-blue-700 font-bold cursor-pointer'
+                                : 'bg-white text-slate-900 hover:bg-blue-50/70 cursor-pointer'
+                          }`}
+                        >
+                          <span className="font-mono tabular-nums">{opt.label}</span>
+                          {opt.disabled ? (
+                            <span className="text-[10px] text-slate-400 flex items-center gap-1 truncate">
+                              {opt.isOccupied && <Lock className="w-2.5 h-2.5 shrink-0" />}
+                              <span className="truncate">{opt.disabledReason}</span>
+                            </span>
+                          ) : isSelected ? (
+                            <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* 时长显示与重选 */}
+              <div className="md:col-span-2 flex items-center justify-between md:justify-end gap-2 h-9 px-2.5 bg-white border border-slate-200 rounded-lg">
+                <span className="text-[11px] font-mono font-bold text-slate-800 tabular-nums truncate">
+                  {selectedStartMin !== null && selectedEndMin !== null && selectedEndMin > selectedStartMin
+                    ? formatDurationLabel(selectedEndMin - selectedStartMin)
+                    : '未选时段'}
+                </span>
+                {(startTimeStr || endTimeStr) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStartTimeStr('');
+                      setEndTimeStr('');
+                      setSlotActionNotice(null);
+                    }}
+                    title="清空起止时间"
+                    className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors cursor-pointer shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 未选择项目或有限空间时的引导提示；选择后展示当日 00:00 - 23:59 占用情况 */}
+            {!selectedProjectId || !currentWorkface ? (
+              <div className="p-3 bg-white border border-dashed border-slate-300 rounded-lg text-xs text-slate-500 flex items-center gap-2">
+                <Info className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>
+                  请先在上方选择【项目】与【有限空间】，系统将立即显示该空间在 <strong className="font-mono text-slate-700">{workDate}</strong> 当天 00:00 - 23:59 时间段的占用情况。
+                </span>
+              </div>
+            ) : (
+              <div className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-3">
+                {/* 图例 */}
+                <div className="flex flex-wrap items-center justify-end gap-3 text-[11px] text-slate-600 pb-2 border-b border-slate-100">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded-xs bg-slate-100 border border-slate-200 inline-block" />
+                    <span>空闲可选</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded-xs bg-blue-600 inline-block" />
+                    <span>已选时段</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded-xs border border-rose-300 bg-[repeating-linear-gradient(-45deg,#fff1f2,#fff1f2_3px,#fecdd3_3px,#fecdd3_6px)] inline-block" />
+                    <span>已占用(不可选)</span>
+                  </span>
+                </div>
+
+                {/* 24 小时连续占用标尺 (00:00 - 23:59) */}
+                <div className="space-y-1">
+                  <div className="h-6 w-full bg-slate-100 border border-slate-200 rounded-md relative overflow-hidden">
+                    {selectedStartMin !== null &&
+                      selectedEndMin !== null &&
+                      selectedEndMin > selectedStartMin && (
+                        <div
+                          style={{
+                            left: `${(selectedStartMin / 1439) * 100}%`,
+                            width: `${Math.max(1.2, ((selectedEndMin - selectedStartMin) / 1439) * 100)}%`
+                          }}
+                          title={`当前所选时段：${startTimeStr} - ${endTimeStr}`}
+                          className={`absolute top-0 bottom-0 z-10 flex items-center justify-center text-[10px] font-mono font-bold text-white transition-all ${
+                            conflictingIntervals.length > 0
+                              ? 'bg-red-600/85 ring-1 ring-red-700'
+                              : 'bg-blue-600/90'
+                          }`}
+                        >
+                          {((selectedEndMin - selectedStartMin) / 1439) * 100 >= 12 && (
+                            <span className="truncate px-1 tabular-nums">
+                              {startTimeStr}-{endTimeStr}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                    {occupiedIntervals.map(occ => {
+                      const leftPct = (occ.startMin / 1439) * 100;
+                      const widthPct = Math.max(1.2, ((occ.endMin - occ.startMin) / 1439) * 100);
+                      return (
+                        <div
+                          key={occ.permitId}
+                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          title={`已占用：${occ.permitNo}（${occ.applicant} · ${occ.statusLabel}）${occ.startLabel}-${occ.endLabel}`}
+                          className="absolute top-0 bottom-0 z-20 border-x border-rose-300 bg-[repeating-linear-gradient(-45deg,#fff1f2,#fff1f2_4px,#fecdd3_4px,#fecdd3_8px)] flex items-center justify-center overflow-hidden"
+                        >
+                          {widthPct >= 10 && (
+                            <span className="text-[10px] font-mono font-bold text-rose-800 px-1 truncate flex items-center gap-0.5 bg-white/80 rounded-xs">
+                              <Lock className="w-2.5 h-2.5 shrink-0" />
+                              <span className="tabular-nums">{occ.startLabel}-{occ.endLabel}</span>
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 tabular-nums px-0.5">
+                    <span>00:00</span>
+                    <span>04:00</span>
+                    <span>08:00</span>
+                    <span>12:00</span>
+                    <span>16:00</span>
+                    <span>20:00</span>
+                    <span>23:59</span>
+                  </div>
+                </div>
+
+                {/* 时段提示或冲突告警 */}
+                {conflictingIntervals.length > 0 ? (
+                  <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 font-semibold flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    <span>
+                      当前所选时段（{startTimeStr} - {endTimeStr}）与已有占用票据冲突：
+                      {conflictingIntervals.map(c => `${c.permitNo}（${c.startLabel}-${c.endLabel}）`).join('、')}
+                      ，请重新选择未占用的开始与结束时间。
+                    </span>
+                  </div>
+                ) : selectedStartMin !== null && selectedEndMin !== null && selectedEndMin <= selectedStartMin ? (
+                  <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                    <span>结束时间必须晚于开始时间（当天 00:00 至 23:59 内）。</span>
+                  </div>
+                ) : slotActionNotice ? (
+                  <div className="p-2 bg-blue-50/70 border border-blue-200 rounded-lg text-[11px] text-blue-800 flex items-center gap-1.5">
+                    <Info className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    <span>{slotActionNotice}</span>
+                  </div>
+                ) : null}
+
+                {/* 当日其他票据占用明细清单 */}
+                {occupiedIntervals.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                    <div className="text-[11px] font-bold text-slate-700">
+                      {workDate} 当天该有限空间其他票据占用明细（共 {occupiedIntervals.length} 项）：
+                    </div>
+                    <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg bg-slate-50/60 overflow-hidden">
+                      {occupiedIntervals.map(occ => (
+                        <div
+                          key={occ.permitId}
+                          className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="font-mono font-bold text-slate-900">{occ.permitNo}</span>
+                            <span
+                              className={`font-semibold ${
+                                occ.status === 'pending_approval' ? 'text-amber-700' : 'text-emerald-700'
+                              }`}
+                            >
+                              {occ.statusLabel}
+                            </span>
+                            <span className="text-slate-600 truncate">
+                              {occ.applicant} · {occ.department}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 font-mono tabular-nums">
+                            <span className="font-bold text-rose-700">
+                              {occ.startLabel} - {occ.endLabel}
+                            </span>
+                            {occ.isCrossDayClipped && (
+                              <span className="text-[10px] text-slate-400">
+                                （原票 {occ.originalStartTime.slice(5, 16)} ~ {occ.originalEndTime.slice(5, 16)}）
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 2. 审批表基础栏 (申请人、部门、监护人) */}
@@ -1440,57 +2096,6 @@ export function ConfinedSpacePermitModal({
                   </span>
                 </div>
               </label>
-            </div>
-          </div>
-
-          {/* 2.1 计划作业有效时间 */}
-          <div className="p-3.5 bg-blue-50/70 rounded-xl border border-blue-200/90 space-y-2.5 shadow-2xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200/60 pb-2">
-              <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-blue-600 shrink-0" />
-                <label className="text-xs font-bold text-blue-950">
-                  计划作业有效时间（作业许可时效） <span className="text-red-500">*</span>
-                </label>
-                <span className="text-[10px] bg-blue-100 text-blue-700 border border-blue-200 px-2 py-0.5 rounded font-mono font-medium">
-                  管理规定：单张审批表有效期最长不超过24小时
-                </span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  计划作业开始时间 (点击选择日期与时间) <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="datetime-local"
-                  required
-                  value={workStartTime}
-                  onChange={e => {
-                    const nextStart = e.target.value;
-                    setWorkStartTime(nextStart);
-                    if (nextStart && workEndTime && new Date(workEndTime) <= new Date(nextStart)) {
-                      const nextEnd = new Date(new Date(nextStart).getTime() + 8 * 3600 * 1000);
-                      setWorkEndTime(formatLocalDatetimeValue(nextEnd));
-                    }
-                  }}
-                  className="w-full text-xs font-mono font-bold px-3 py-1.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 cursor-pointer"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  计划作业结束时间 (点击选择日期与时间) <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="datetime-local"
-                  required
-                  min={workStartTime}
-                  value={workEndTime}
-                  onChange={e => setWorkEndTime(e.target.value)}
-                  className="w-full text-xs font-mono font-bold px-3 py-1.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-900 cursor-pointer"
-                />
-              </div>
             </div>
           </div>
 

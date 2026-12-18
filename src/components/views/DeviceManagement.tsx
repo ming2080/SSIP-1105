@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { 
   Search, 
   RotateCcw, 
@@ -31,7 +31,10 @@ import {
   Zap,
   Gauge,
   CheckCircle2,
-  Tag
+  Tag,
+  Image as ImageIcon,
+  Upload,
+  ZoomIn
 } from 'lucide-react';
 import { MOCK_PROJECTS } from '@/src/data/mockProjects';
 import { getStoredWorkfaces, WorkfaceRecord } from '@/src/data/workfaceData';
@@ -55,24 +58,89 @@ import {
   AlarmDevice,
   CameraDevice,
   ExciterDevice,
-  initialExciters,
-  initialBaseStations,
-  initialGasDetectors,
-  initialAlarms,
-  initialCameras,
+  DEFAULT_DEVICE_IMAGE_BY_TYPE,
+  DEVICE_TYPE_PHOTO_LABELS,
+  isPhysicalPhotoDeviceType,
+  resolveDeviceImageUrl,
+  getStoredBaseStations,
+  saveStoredBaseStations,
+  getStoredExciters,
+  saveStoredExciters,
+  getStoredGasDetectors,
+  saveStoredGasDetectors,
+  getStoredAlarms,
+  saveStoredAlarms,
+  getStoredCameras,
+  saveStoredCameras,
 } from './device/deviceConfig';
 export * from './device/deviceConfig';
 
+/** 将用户选择的本地设备图片压缩缩放为适合本地持久化与展示的 DataURL */
+async function resizeImageFileToDataUrl(file: File, maxSize = 640): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('图片文件读取失败'));
+    reader.onload = () => {
+      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawUrl) {
+        reject(new Error('图片内容为空'));
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => reject(new Error('无法解析所选图片格式'));
+      img.onload = () => {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const scale = Math.min(1, maxSize / Math.max(w, h));
+        const targetW = Math.max(1, Math.round(w * scale));
+        const targetH = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawUrl);
+          return;
+        }
+        ctx.clearRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        try {
+          const webpUrl = canvas.toDataURL('image/webp', 0.88);
+          if (webpUrl && webpUrl.startsWith('data:image/webp')) {
+            resolve(webpUrl);
+            return;
+          }
+        } catch {
+          // fallback below
+        }
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function DeviceManagement() {
-  // 当前激活的设备 Tab 页 (主基站 | 气体探测器 | 声光报警器 | 摄像头)
+  // 当前激活的设备 Tab 页 (主基站 | 激励器 | 气体探测器 | 声光报警器 | 摄像头)
   const [activeTab, setActiveTab] = useState<DeviceTab>('main_station');
 
-  // 数据列表状态
-  const [baseStations, setBaseStations] = useState<BaseStationDevice[]>(initialBaseStations);
-  const [exciters, setExciters] = useState<ExciterDevice[]>(initialExciters);
-  const [gasDetectors, setGasDetectors] = useState<GasDetectorDevice[]>(initialGasDetectors);
-  const [alarms, setAlarms] = useState<AlarmDevice[]>(initialAlarms);
-  const [cameras, setCameras] = useState<CameraDevice[]>(initialCameras);
+  // 数据列表状态（从本地存储初始化，保留用户自定义实物图与参数修改）
+  const [baseStations, setBaseStations] = useState<BaseStationDevice[]>(() => getStoredBaseStations());
+  const [exciters, setExciters] = useState<ExciterDevice[]>(() => getStoredExciters());
+  const [gasDetectors, setGasDetectors] = useState<GasDetectorDevice[]>(() => getStoredGasDetectors());
+  const [alarms, setAlarms] = useState<AlarmDevice[]>(() => getStoredAlarms());
+  const [cameras, setCameras] = useState<CameraDevice[]>(() => getStoredCameras());
+
+  // 实物图上传与大图预览状态
+  const imageFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
+  const [previewImageModal, setPreviewImageModal] = useState<{
+    title: string;
+    subtitle: string;
+    src: string;
+    isDefault: boolean;
+  } | null>(null);
 
   // 将激励器与摄像头列表同步至共享存储，便于船舶项目登船点配置直接关联
   React.useEffect(() => {
@@ -498,6 +566,7 @@ export function DeviceManagement() {
   // 打开新增模态框
   const handleOpenCreate = () => {
     setFormError(null);
+    setImageUploadError(null);
     setIsAddingAssoc(false);
     setNewSpaceName('');
 
@@ -548,7 +617,8 @@ export function DeviceManagement() {
         signalLossTime: 5,
         attenuationCoeff: '0',
         coverageRange: '50',
-        auxPositioning: '是'
+        auxPositioning: '是',
+        imageUrl: DEFAULT_DEVICE_IMAGE_BY_TYPE[activeTab],
       });
     } else if (activeTab === 'gas_detector') {
       const randomSn = '866833080' + Math.floor(100050 + Math.random() * 899900);
@@ -558,7 +628,8 @@ export function DeviceManagement() {
         sn: randomSn,
         name: '液货舱四合一在线环境监测探头',
         location: '1#液货舱合拢面底部',
-        floor: '2'
+        floor: '2',
+        imageUrl: DEFAULT_DEVICE_IMAGE_BY_TYPE.gas_detector,
       });
     } else if (activeTab === 'alarm') {
       const randomSn = '867655086' + Math.floor(100050 + Math.random() * 899900);
@@ -568,7 +639,8 @@ export function DeviceManagement() {
         sn: randomSn,
         name: '应急预警防爆声光器',
         location: '1#液货舱进出卡口',
-        floor: '2'
+        floor: '2',
+        imageUrl: DEFAULT_DEVICE_IMAGE_BY_TYPE.alarm,
       });
     } else if (activeTab === 'camera') {
       const nextIp = `192.168.205.${110 + cameras.length}`;
@@ -595,6 +667,7 @@ export function DeviceManagement() {
   // 打开编辑模态框
   const handleOpenEdit = (item: any) => {
     setFormError(null);
+    setImageUploadError(null);
     setIsAddingAssoc(false);
     setNewSpaceName('');
     setSelectedDevice(item);
@@ -684,9 +757,32 @@ export function DeviceManagement() {
       installationSite: item.installationSite ?? '舱内',
       auxPositioning: item.auxPositioning ?? '否',
       electricFence: item.electricFence || (isGlobal ? 'EF-SEC-01' : 'EF-LNG-01'),
-      sn: item.sn ?? ''
+      sn: item.sn ?? '',
+      imageUrl: isPhysicalPhotoDeviceType(activeTab) ? resolveDeviceImageUrl(activeTab, item.imageUrl) : undefined,
     });
     setModalMode('edit');
+  };
+
+  // 上传并更换设备实物图
+  const handleDeviceImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setImageUploadError('请选择有效的图片文件（PNG / JPG / WEBP）');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setImageUploadError('图片文件大小不能超过 10MB');
+      return;
+    }
+    try {
+      setImageUploadError(null);
+      const dataUrl = await resizeImageFileToDataUrl(file);
+      setFormFields((prev) => ({ ...prev, imageUrl: dataUrl }));
+    } catch (err: any) {
+      setImageUploadError(err?.message || '图片处理失败，请重试');
+    }
   };
 
   // 打开详情模态框
@@ -774,8 +870,10 @@ export function DeviceManagement() {
 
     if (activeTab === 'main_station' || activeTab === 'exciter') {
       const setList = activeTab === 'main_station' ? setBaseStations : setExciters;
+      const saveList = activeTab === 'main_station' ? saveStoredBaseStations : saveStoredExciters;
       const listData = activeTab === 'main_station' ? baseStations : exciters;
       const prefix = activeTab === 'main_station' ? 'BS' : 'EX';
+      const resolvedImage = resolveDeviceImageUrl(activeTab, formFields.imageUrl);
 
       if (modalMode === 'create') {
         const newItem: ExciterDevice = {
@@ -808,11 +906,14 @@ export function DeviceManagement() {
           lastUpdated: new Date().toISOString().replace('T', ' ').substring(0, 19),
           ipAddress: `192.168.10.${100 + listData.length}`,
           macAddress: `11:5D:6D:BC:${Math.floor(10+Math.random()*89)}:${Math.floor(10+Math.random()*89)}`,
-          firmwareVersion: 'v2.4.12'
+          firmwareVersion: 'v2.4.12',
+          imageUrl: resolvedImage,
         };
-        setList([newItem, ...listData]);
+        const nextList = [newItem, ...listData];
+        setList(nextList);
+        saveList(nextList);
       } else if (modalMode === 'edit' && selectedDevice) {
-        setList(prev => prev.map(d => d.id === selectedDevice.id ? { 
+        const nextList = listData.map(d => d.id === selectedDevice.id ? { 
           ...d, 
           ...formFields, 
           associationType: assocType, 
@@ -829,10 +930,14 @@ export function DeviceManagement() {
           positionZ: Number(formFields.positionZ ?? -150.40),
           installationSite: formFields.installationSite || '舱内',
           electricFence: finalElectricFence,
-          lastUpdated: new Date().toISOString().replace('T', ' ').substring(0, 19)
-        } : d));
+          lastUpdated: new Date().toISOString().replace('T', ' ').substring(0, 19),
+          imageUrl: resolvedImage,
+        } : d);
+        setList(nextList);
+        saveList(nextList);
       }
     } else if (activeTab === 'gas_detector') {
+      const resolvedImage = resolveDeviceImageUrl('gas_detector', formFields.imageUrl);
       if (modalMode === 'create') {
         const newItem: GasDetectorDevice = {
           id: `GD-${Date.now().toString().slice(-4)}`,
@@ -855,11 +960,14 @@ export function DeviceManagement() {
           positionY: Number(formFields.positionY ?? 10.10),
           positionZ: Number(formFields.positionZ ?? -150.40),
           installationSite: formFields.installationSite || '舱内',
-          electricFence: finalElectricFence
+          electricFence: finalElectricFence,
+          imageUrl: resolvedImage,
         };
-        setGasDetectors([newItem, ...gasDetectors]);
+        const nextList = [newItem, ...gasDetectors];
+        setGasDetectors(nextList);
+        saveStoredGasDetectors(nextList);
       } else if (modalMode === 'edit' && selectedDevice) {
-        setGasDetectors(prev => prev.map(d => d.id === selectedDevice.id ? { 
+        const nextList = gasDetectors.map(d => d.id === selectedDevice.id ? { 
           ...d, 
           ...formFields, 
           associationType: assocType, 
@@ -874,10 +982,14 @@ export function DeviceManagement() {
           positionX: Number(formFields.positionX ?? 350.20),
           positionY: Number(formFields.positionY ?? 10.10),
           positionZ: Number(formFields.positionZ ?? -150.40),
-          electricFence: finalElectricFence
-        } : d));
+          electricFence: finalElectricFence,
+          imageUrl: resolvedImage,
+        } : d);
+        setGasDetectors(nextList);
+        saveStoredGasDetectors(nextList);
       }
     } else if (activeTab === 'alarm') {
+      const resolvedImage = resolveDeviceImageUrl('alarm', formFields.imageUrl);
       if (modalMode === 'create') {
         const newItem: AlarmDevice = {
           id: `AL-${Date.now().toString().slice(-4)}`,
@@ -900,11 +1012,14 @@ export function DeviceManagement() {
           positionY: Number(formFields.positionY ?? 10.10),
           positionZ: Number(formFields.positionZ ?? -150.40),
           installationSite: formFields.installationSite || '舱内',
-          electricFence: finalElectricFence
+          electricFence: finalElectricFence,
+          imageUrl: resolvedImage,
         };
-        setAlarms([newItem, ...alarms]);
+        const nextList = [newItem, ...alarms];
+        setAlarms(nextList);
+        saveStoredAlarms(nextList);
       } else if (modalMode === 'edit' && selectedDevice) {
-        setAlarms(prev => prev.map(d => d.id === selectedDevice.id ? { 
+        const nextList = alarms.map(d => d.id === selectedDevice.id ? { 
           ...d, 
           ...formFields, 
           associationType: assocType, 
@@ -919,8 +1034,11 @@ export function DeviceManagement() {
           positionX: Number(formFields.positionX ?? 350.20),
           positionY: Number(formFields.positionY ?? 10.10),
           positionZ: Number(formFields.positionZ ?? -150.40),
-          electricFence: finalElectricFence
-        } : d));
+          electricFence: finalElectricFence,
+          imageUrl: resolvedImage,
+        } : d);
+        setAlarms(nextList);
+        saveStoredAlarms(nextList);
       }
     } else if (activeTab === 'camera') {
       if (modalMode === 'create') {
@@ -941,9 +1059,11 @@ export function DeviceManagement() {
           positionY: Number(formFields.positionY ?? 10.10),
           positionZ: Number(formFields.positionZ ?? -150.40)
         };
-        setCameras([newItem, ...cameras]);
+        const nextList = [newItem, ...cameras];
+        setCameras(nextList);
+        saveStoredCameras(nextList);
       } else if (modalMode === 'edit' && selectedDevice) {
-        setCameras(prev => prev.map(d => d.id === selectedDevice.id ? {
+        const nextList = cameras.map(d => d.id === selectedDevice.id ? {
           ...d,
           code: (formFields.code || '').trim(),
           name: (formFields.name || '').trim(),
@@ -957,7 +1077,9 @@ export function DeviceManagement() {
           positionX: Number(formFields.positionX ?? 350.20),
           positionY: Number(formFields.positionY ?? 10.10),
           positionZ: Number(formFields.positionZ ?? -150.40)
-        } : d));
+        } : d);
+        setCameras(nextList);
+        saveStoredCameras(nextList);
       }
     }
     setModalMode(null);
@@ -968,15 +1090,25 @@ export function DeviceManagement() {
   const confirmDelete = () => {
     if (!deleteTargetId) return;
     if (activeTab === 'gas_detector') {
-      setGasDetectors(prev => prev.filter(d => d.id !== deleteTargetId));
+      const nextList = gasDetectors.filter(d => d.id !== deleteTargetId);
+      setGasDetectors(nextList);
+      saveStoredGasDetectors(nextList);
     } else if (activeTab === 'alarm') {
-      setAlarms(prev => prev.filter(d => d.id !== deleteTargetId));
+      const nextList = alarms.filter(d => d.id !== deleteTargetId);
+      setAlarms(nextList);
+      saveStoredAlarms(nextList);
     } else if (activeTab === 'camera') {
-      setCameras(prev => prev.filter(d => d.id !== deleteTargetId));
+      const nextList = cameras.filter(d => d.id !== deleteTargetId);
+      setCameras(nextList);
+      saveStoredCameras(nextList);
     } else if (activeTab === 'main_station') {
-      setBaseStations(prev => prev.filter(d => d.id !== deleteTargetId));
+      const nextList = baseStations.filter(d => d.id !== deleteTargetId);
+      setBaseStations(nextList);
+      saveStoredBaseStations(nextList);
     } else if (activeTab === 'exciter') {
-      setExciters(prev => prev.filter(d => d.id !== deleteTargetId));
+      const nextList = exciters.filter(d => d.id !== deleteTargetId);
+      setExciters(nextList);
+      saveStoredExciters(nextList);
     }
     setDeleteTargetId(null);
     setModalMode(null);
@@ -1279,6 +1411,7 @@ export function DeviceManagement() {
               <thead className="bg-slate-50/90 text-slate-600 border-b border-slate-200 sticky top-0 z-10 font-medium">
                 <tr>
                   <th className="py-2.5 px-2 text-center whitespace-nowrap w-12 border-r border-slate-100">序号</th>
+                  <th className="py-2.5 px-2.5 text-center whitespace-nowrap w-20 border-r border-slate-100">实物图</th>
                   <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100">基站编码</th>
                   <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100">基站名称</th>
                   <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100 min-w-[160px]">厂区通用/关联项目</th>
@@ -1295,14 +1428,27 @@ export function DeviceManagement() {
               <tbody className="divide-y divide-slate-100 text-slate-700 bg-white">
                 {filteredBaseStations.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="py-12 text-center text-slate-400">
+                    <td colSpan={13} className="py-12 text-center text-slate-400">
                       暂无符合条件的主基站设备记录
                     </td>
                   </tr>
                 ) : (
-                  filteredBaseStations.map((device, idx) => (
+                  filteredBaseStations.map((device, idx) => {
+                    const photoSrc = resolveDeviceImageUrl('main_station', device.imageUrl);
+                    const isDefaultPhoto = photoSrc === DEFAULT_DEVICE_IMAGE_BY_TYPE.main_station;
+                    return (
                     <tr key={device.id} className="hover:bg-blue-50/30 transition-colors">
                       <td className="py-2.5 px-2 text-center text-slate-500 font-mono text-[11px] border-r border-slate-50">{idx + 1}</td>
+                      <td className="py-1.5 px-2 text-center border-r border-slate-50">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewImageModal({ title: device.name, subtitle: `${device.code} · 主基站实物图`, src: photoSrc, isDefault: isDefaultPhoto })}
+                          className="w-11 h-11 mx-auto rounded-lg border border-slate-200 bg-white p-1 flex items-center justify-center shadow-2xs hover:border-blue-400 hover:shadow-sm transition-all cursor-pointer overflow-hidden group"
+                          title="点击放大查看实物图"
+                        >
+                          <img src={photoSrc} alt={device.name} className="w-full h-full object-contain group-hover:scale-105 transition-transform" />
+                        </button>
+                      </td>
                       <td className="py-2.5 px-3 text-center font-mono text-slate-800 text-[11px] whitespace-nowrap border-r border-slate-50">{device.code}</td>
                       <td className="py-2.5 px-3 text-center text-slate-800 font-medium whitespace-nowrap border-r border-slate-50">{device.name}</td>
                       <td className="py-2.5 px-3 text-center border-r border-slate-50">
@@ -1334,7 +1480,8 @@ export function DeviceManagement() {
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1346,6 +1493,7 @@ export function DeviceManagement() {
               <thead className="bg-slate-50/90 text-slate-600 border-b border-slate-200 sticky top-0 z-10 font-medium">
                 <tr>
                   <th className="py-2.5 px-2 text-center whitespace-nowrap w-12 border-r border-slate-100">序号</th>
+                  <th className="py-2.5 px-2.5 text-center whitespace-nowrap w-20 border-r border-slate-100">实物图</th>
                   <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100">激励器编码</th>
                   <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100">激励器名称</th>
                   <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100 min-w-[160px]">厂区通用/关联项目</th>
@@ -1362,14 +1510,27 @@ export function DeviceManagement() {
               <tbody className="divide-y divide-slate-100 text-slate-700 bg-white">
                 {filteredExciters.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="py-12 text-center text-slate-400">
+                    <td colSpan={13} className="py-12 text-center text-slate-400">
                       暂无符合条件的激励器设备记录
                     </td>
                   </tr>
                 ) : (
-                  filteredExciters.map((device, idx) => (
+                  filteredExciters.map((device, idx) => {
+                    const photoSrc = resolveDeviceImageUrl('exciter', device.imageUrl);
+                    const isDefaultPhoto = photoSrc === DEFAULT_DEVICE_IMAGE_BY_TYPE.exciter;
+                    return (
                     <tr key={device.id} className="hover:bg-blue-50/30 transition-colors">
                       <td className="py-2.5 px-2 text-center text-slate-500 font-mono text-[11px] border-r border-slate-50">{idx + 1}</td>
+                      <td className="py-1.5 px-2 text-center border-r border-slate-50">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewImageModal({ title: device.name, subtitle: `${device.code} · 激励器实物图`, src: photoSrc, isDefault: isDefaultPhoto })}
+                          className="w-11 h-11 mx-auto rounded-lg border border-slate-200 bg-white p-1 flex items-center justify-center shadow-2xs hover:border-blue-400 hover:shadow-sm transition-all cursor-pointer overflow-hidden group"
+                          title="点击放大查看实物图"
+                        >
+                          <img src={photoSrc} alt={device.name} className="w-full h-full object-contain group-hover:scale-105 transition-transform" />
+                        </button>
+                      </td>
                       <td className="py-2.5 px-3 text-center font-mono text-slate-800 text-[11px] whitespace-nowrap border-r border-slate-50">{device.code}</td>
                       <td className="py-2.5 px-3 text-center text-slate-800 font-medium whitespace-nowrap border-r border-slate-50">{device.name}</td>
                       <td className="py-2.5 px-3 text-center border-r border-slate-50">
@@ -1401,7 +1562,8 @@ export function DeviceManagement() {
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1413,6 +1575,7 @@ export function DeviceManagement() {
               <thead className="bg-slate-50/90 text-slate-600 border-b border-slate-200 sticky top-0 z-10 font-medium">
                 <tr>
                   <th className="py-2.5 px-2 text-center whitespace-nowrap w-12 border-r border-slate-100">序号</th>
+                  <th className="py-2.5 px-2.5 text-center whitespace-nowrap w-20 border-r border-slate-100">实物图</th>
                   <th className="py-2.5 px-4 text-center whitespace-nowrap border-r border-slate-100">创建时间</th>
                   <th className="py-2.5 px-4 text-center whitespace-nowrap border-r border-slate-100">设备SN</th>
                   <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100 min-w-[160px]">厂区通用/关联项目</th>
@@ -1424,14 +1587,27 @@ export function DeviceManagement() {
               <tbody className="divide-y divide-slate-100 text-slate-700 bg-white">
                 {filteredGasDetectors.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-400">
+                    <td colSpan={8} className="py-12 text-center text-slate-400">
                       暂无气体探测器数据记录
                     </td>
                   </tr>
                 ) : (
-                  filteredGasDetectors.map((device, idx) => (
+                  filteredGasDetectors.map((device, idx) => {
+                    const photoSrc = resolveDeviceImageUrl('gas_detector', device.imageUrl);
+                    const isDefaultPhoto = photoSrc === DEFAULT_DEVICE_IMAGE_BY_TYPE.gas_detector;
+                    return (
                     <tr key={device.id} className="hover:bg-blue-50/30 transition-colors">
                       <td className="py-2.5 px-2 text-center text-slate-500 font-mono text-[11px] border-r border-slate-50">{idx + 1}</td>
+                      <td className="py-1.5 px-2 text-center border-r border-slate-50">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewImageModal({ title: device.name || device.sn, subtitle: `${device.sn} · 气体探测器实物图`, src: photoSrc, isDefault: isDefaultPhoto })}
+                          className="w-11 h-11 mx-auto rounded-lg border border-slate-200 bg-white p-1 flex items-center justify-center shadow-2xs hover:border-blue-400 hover:shadow-sm transition-all cursor-pointer overflow-hidden group"
+                          title="点击放大查看实物图"
+                        >
+                          <img src={photoSrc} alt={device.name || device.sn} className="w-full h-full object-contain group-hover:scale-105 transition-transform" />
+                        </button>
+                      </td>
                       <td className="py-2.5 px-4 text-center font-mono text-slate-600 text-[11px] whitespace-nowrap border-r border-slate-50">{device.createdAt}</td>
                       <td className="py-2.5 px-4 text-center font-mono text-slate-800 text-[11px] whitespace-nowrap border-r border-slate-50">{device.sn}</td>
                       <td className="py-2.5 px-3 text-center border-r border-slate-50">
@@ -1453,7 +1629,8 @@ export function DeviceManagement() {
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1465,6 +1642,7 @@ export function DeviceManagement() {
               <thead className="bg-slate-50/90 text-slate-600 border-b border-slate-200 sticky top-0 z-10 font-medium">
                 <tr>
                   <th className="py-2.5 px-2 text-center whitespace-nowrap w-12 border-r border-slate-100">序号</th>
+                  <th className="py-2.5 px-2.5 text-center whitespace-nowrap w-20 border-r border-slate-100">实物图</th>
                   <th className="py-2.5 px-4 text-center whitespace-nowrap border-r border-slate-100">创建时间</th>
                   <th className="py-2.5 px-4 text-center whitespace-nowrap border-r border-slate-100">设备SN</th>
                   <th className="py-2.5 px-3 text-center whitespace-nowrap border-r border-slate-100 min-w-[160px]">厂区通用/关联项目</th>
@@ -1476,14 +1654,27 @@ export function DeviceManagement() {
               <tbody className="divide-y divide-slate-100 text-slate-700 bg-white">
                 {filteredAlarms.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-400">
+                    <td colSpan={8} className="py-12 text-center text-slate-400">
                       暂无声光报警器数据记录
                     </td>
                   </tr>
                 ) : (
-                  filteredAlarms.map((device, idx) => (
+                  filteredAlarms.map((device, idx) => {
+                    const photoSrc = resolveDeviceImageUrl('alarm', device.imageUrl);
+                    const isDefaultPhoto = photoSrc === DEFAULT_DEVICE_IMAGE_BY_TYPE.alarm;
+                    return (
                     <tr key={device.id} className="hover:bg-blue-50/30 transition-colors">
                       <td className="py-2.5 px-2 text-center text-slate-500 font-mono text-[11px] border-r border-slate-50">{idx + 1}</td>
+                      <td className="py-1.5 px-2 text-center border-r border-slate-50">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewImageModal({ title: device.name || device.sn, subtitle: `${device.sn} · 声光报警器实物图`, src: photoSrc, isDefault: isDefaultPhoto })}
+                          className="w-11 h-11 mx-auto rounded-lg border border-slate-200 bg-white p-1 flex items-center justify-center shadow-2xs hover:border-blue-400 hover:shadow-sm transition-all cursor-pointer overflow-hidden group"
+                          title="点击放大查看实物图"
+                        >
+                          <img src={photoSrc} alt={device.name || device.sn} className="w-full h-full object-contain group-hover:scale-105 transition-transform" />
+                        </button>
+                      </td>
                       <td className="py-2.5 px-4 text-center font-mono text-slate-600 text-[11px] whitespace-nowrap border-r border-slate-50">{device.createdAt}</td>
                       <td className="py-2.5 px-4 text-center font-mono text-slate-800 text-[11px] whitespace-nowrap border-r border-slate-50">{device.sn}</td>
                       <td className="py-2.5 px-3 text-center border-r border-slate-50">
@@ -1505,7 +1696,8 @@ export function DeviceManagement() {
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1629,6 +1821,85 @@ export function DeviceManagement() {
 
             <form onSubmit={handleSaveForm} className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
               
+              {/* [设备实物图管理区] 支持主基站、激励器、气体探测器、声光报警器查看、上传更换与恢复默认图 */}
+              {isPhysicalPhotoDeviceType(activeTab) && (() => {
+                const defaultImg = DEFAULT_DEVICE_IMAGE_BY_TYPE[activeTab];
+                const currentImg = resolveDeviceImageUrl(activeTab, formFields.imageUrl);
+                const isCustom = currentImg !== defaultImg;
+                return (
+                  <div className="bg-slate-50/90 rounded-xl border border-slate-200/90 p-3.5 flex items-center gap-4">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewImageModal({
+                          title: formFields.name || DEVICE_TYPE_PHOTO_LABELS[activeTab],
+                          subtitle: `${formFields.code || formFields.sn || '设备预览'} · ${DEVICE_TYPE_PHOTO_LABELS[activeTab]}`,
+                          src: currentImg,
+                          isDefault: !isCustom,
+                        })
+                      }
+                      className="w-22 h-22 rounded-xl border border-slate-200 bg-white p-1.5 flex items-center justify-center shrink-0 shadow-xs hover:border-blue-400 transition-all cursor-pointer overflow-hidden relative group"
+                      title="点击放大预览设备实物图"
+                    >
+                      <img src={currentImg} alt={DEVICE_TYPE_PHOTO_LABELS[activeTab]} className="w-full h-full object-contain" />
+                      <span className="absolute inset-0 bg-slate-900/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                        <ZoomIn className="w-4 h-4" />
+                      </span>
+                    </button>
+
+                    <div className="flex-1 min-w-0 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <span className="p-1 rounded-md bg-blue-100 text-blue-700">
+                          <ImageIcon className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="text-slate-800 font-bold text-xs">
+                          {DEVICE_TYPE_PHOTO_LABELS[activeTab]}
+                        </span>
+                      </div>
+
+                      <p className="text-[11px] text-slate-500">
+                        支持 PNG、JPG、JPEG、WEBP、GIF 格式图片，单张大小不超过 10MB。
+                      </p>
+
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <input
+                          ref={imageFileInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          onChange={handleDeviceImageFileChange}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => imageFileInputRef.current?.click()}
+                          className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded text-[11px] font-semibold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>更新图片</span>
+                        </button>
+                        {isCustom && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setImageUploadError(null);
+                              setFormFields((prev) => ({ ...prev, imageUrl: defaultImg }));
+                            }}
+                            className="px-2.5 py-1.5 bg-white hover:bg-amber-50 text-amber-700 border border-amber-200 rounded text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>恢复默认图</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {imageUploadError && (
+                        <p className="text-[11px] text-rose-600 font-medium">{imageUploadError}</p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* [可扩展关联作业面与船舶有限空间管理区] (摄像头不关联作业面/有限空间) */}
               {activeTab !== 'camera' && (
               <div className="bg-slate-50/90 rounded-xl border border-slate-200/90 p-3.5 space-y-3">
@@ -2494,17 +2765,59 @@ export function DeviceManagement() {
 
             <div className="p-5 space-y-4 text-xs text-slate-700">
               
-              {/* 核心参数列表 */}
-              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1.5 font-mono">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">唯一识别码：</span>
-                  <span className="font-bold text-slate-900">{selectedDevice.code || selectedDevice.sn || selectedDevice.id}</span>
+              {/* 核心参数与实物图展示 */}
+              {isPhysicalPhotoDeviceType(activeTab) ? (
+                <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 flex items-center gap-3.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const photoSrc = resolveDeviceImageUrl(activeTab, selectedDevice.imageUrl);
+                      setPreviewImageModal({
+                        title: selectedDevice.name || DEVICE_TYPE_PHOTO_LABELS[activeTab],
+                        subtitle: `${selectedDevice.code || selectedDevice.sn || selectedDevice.id} · ${DEVICE_TYPE_PHOTO_LABELS[activeTab]}`,
+                        src: photoSrc,
+                        isDefault: photoSrc === DEFAULT_DEVICE_IMAGE_BY_TYPE[activeTab],
+                      });
+                    }}
+                    className="w-20 h-20 rounded-xl border border-slate-200 bg-white p-1.5 flex items-center justify-center shrink-0 shadow-2xs hover:border-blue-400 transition-all cursor-pointer overflow-hidden relative group"
+                    title="点击放大查看实物图"
+                  >
+                    <img
+                      src={resolveDeviceImageUrl(activeTab, selectedDevice.imageUrl)}
+                      alt={selectedDevice.name || DEVICE_TYPE_PHOTO_LABELS[activeTab]}
+                      className="w-full h-full object-contain"
+                    />
+                    <span className="absolute inset-0 bg-slate-900/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                      <ZoomIn className="w-4 h-4" />
+                    </span>
+                  </button>
+                  <div className="flex-1 min-w-0 space-y-1.5 font-mono">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 shrink-0">唯一识别码：</span>
+                      <span className="font-bold text-slate-900 truncate">{selectedDevice.code || selectedDevice.sn || selectedDevice.id}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 shrink-0">设备名称：</span>
+                      <span className="font-bold text-blue-700 truncate">{selectedDevice.name}</span>
+                    </div>
+                    <div className="flex justify-between gap-2 items-center pt-0.5">
+                      <span className="text-slate-500 shrink-0 font-sans">设备实物图：</span>
+                      <span className="text-[10px] font-sans text-slate-500">点击左侧图片可放大查看</span>
+                    </div>
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">设备名称：</span>
-                  <span className="font-bold text-blue-700">{selectedDevice.name}</span>
+              ) : (
+                <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1.5 font-mono">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">唯一识别码：</span>
+                    <span className="font-bold text-slate-900">{selectedDevice.code || selectedDevice.sn || selectedDevice.id}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">设备名称：</span>
+                    <span className="font-bold text-blue-700">{selectedDevice.name}</span>
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* 造船工程项目与空间关联卡片 (支持多作业面/有限空间清单展示，摄像头不显示) */}
               {activeTab !== 'camera' && (
@@ -3225,6 +3538,38 @@ export function DeviceManagement() {
                   <p className="text-slate-400 text-[11px] font-mono">编码: {mapViewDevice.code || mapViewDevice.sn}</p>
                 </div>
 
+                {!isMapViewCamera && isPhysicalPhotoDeviceType(activeTab) && (() => {
+                  const photoSrc = resolveDeviceImageUrl(activeTab, mapViewDevice.imageUrl);
+                  return (
+                    <div className="p-2.5 bg-slate-950 rounded-xl border border-sky-800/50 space-y-2">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="text-sky-400 font-semibold flex items-center gap-1">
+                          <ImageIcon className="w-3.5 h-3.5" />
+                          <span>{DEVICE_TYPE_PHOTO_LABELS[activeTab]}</span>
+                        </span>
+                        <span className="text-slate-500">点击放大</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewImageModal({
+                            title: mapViewDevice.name || DEVICE_TYPE_PHOTO_LABELS[activeTab],
+                            subtitle: `${mapViewDevice.code || mapViewDevice.sn} · ${DEVICE_TYPE_PHOTO_LABELS[activeTab]}`,
+                            src: photoSrc,
+                            isDefault: photoSrc === DEFAULT_DEVICE_IMAGE_BY_TYPE[activeTab],
+                          })
+                        }
+                        className="w-full h-32 rounded-lg bg-white p-2 flex items-center justify-center overflow-hidden cursor-pointer relative group border border-slate-700/60"
+                      >
+                        <img src={photoSrc} alt={mapViewDevice.name} className="w-full h-full object-contain group-hover:scale-105 transition-transform" />
+                        <span className="absolute bottom-1.5 right-1.5 p-1 rounded-md bg-slate-900/75 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                          <ZoomIn className="w-3.5 h-3.5" />
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })()}
+
                 <div className="space-y-2.5">
                   {isMapViewCamera ? (
                     <>
@@ -3364,6 +3709,54 @@ export function DeviceManagement() {
         </div>
         );
       })()}
+
+      {/* 11. 设备实物图大图预览弹窗 */}
+      {previewImageModal && (
+        <div
+          onClick={() => setPreviewImageModal(null)}
+          className="fixed inset-0 z-[60] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden border border-slate-200"
+          >
+            <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
+              <div className="min-w-0">
+                <h4 className="font-bold text-sm truncate">{previewImageModal.title}</h4>
+                <p className="text-xs text-slate-400 font-mono truncate mt-0.5">{previewImageModal.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewImageModal(null)}
+                className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 bg-slate-50 flex flex-col items-center gap-3">
+              <div className="w-full h-80 bg-white rounded-xl border border-slate-200 p-4 flex items-center justify-center shadow-inner">
+                <img
+                  src={previewImageModal.src}
+                  alt={previewImageModal.title}
+                  className="max-w-full max-h-full object-contain"
+                />
+              </div>
+              <div className="w-full flex items-center justify-between text-xs text-slate-500">
+                <span>
+                  图片来源：{previewImageModal.isDefault ? '系统默认标准设备实物图' : '自定义上传设备实物照片'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewImageModal(null)}
+                  className="px-4 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg font-medium cursor-pointer"
+                >
+                  关闭预览
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

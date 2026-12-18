@@ -2023,7 +2023,308 @@ export const INITIAL_CONFINED_PERMITS: ConfinedSpacePermit[] = [
     interruptionMinutes: 0,
     createdAt: '2026-11-10 12:35:00',
     updatedAt: '2026-11-10 15:18:00'
-  }
+  },
+  // 13-15. 当日有限空间排期占用示例（用于新建/编辑作业票时直观展示当日 00:00-23:59 时段占用与空闲可选窗口）
+  ...(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    const todayStr = `${y}-${m}-${d}`;
+    const todayCompact = `${y}${m}${d}`;
+    const list: ConfinedSpacePermit[] = [
+      {
+        id: `CSP-${todayCompact}-101`,
+        permitNo: `YXKJ-${todayCompact}-101`,
+        confinedSpaceId: 'WF-2026-001',
+        confinedSpaceIds: ['WF-2026-001'],
+        confinedSpaceName: '1#液货舱绝热合拢作业面',
+        confinedSpaceCode: 'WF-LNG-01',
+        projectId: 'PRJ-2026-LNG01',
+        projectName: '17.4万m³ 薄膜型大型LNG船 1号舰',
+        modelLevelName: '中舱货油/货舱层',
+        dockingArea: '东南造船厂 1号造船台',
+        applicant: '周晓峰',
+        applicantPhone: '13812345678',
+        department: '船体二分厂-绝热结构合拢班',
+        applyDate: todayStr,
+        level: 'level_1',
+        levelReason: '1#液货舱薄膜绝热箱上午班合拢焊接，属一级有限空间作业',
+        guardian: '周卫国',
+        guardianPhone: '13812345601',
+        workStartTime: `${todayStr} 08:00`,
+        workEndTime: `${todayStr} 11:30`,
+        hasSpecialOperations: true,
+        specialOperations: {
+          gasCutting: false,
+          manualArcWelding: false,
+          co2Welding: false,
+          argonArcWelding: true,
+          coating: false
+        },
+        workContent: '1#液货舱主屏蔽层绝热板上午班氩弧焊合拢施工作业。',
+        workers: ['赵宏', '钱大勇', '李强', '孙学文'],
+        workerCount: 4,
+        capacityLimit: 12,
+        hazardIdentification: {
+          hypoxia: true,
+          gasAccumulation: true,
+          naturalGas: false,
+          coatingExhaust: false,
+          o2Abnormal: true,
+          h2s: false,
+          co: true,
+          co2: false,
+          dust: true,
+          otherHazards: '氩气下沉窒息风险'
+        },
+        safetyMeasures: {
+          instrumentReliable: true,
+          gasDustQualified: true,
+          ventilationGood: true,
+          hatchBoardHung: true,
+          lightingElectricityGood: true,
+          ppeProvided: true,
+          toolsIntact: true,
+          guardianInPlace: true
+        },
+        ventilationMinutes: 30,
+        ventilationStatus: 'continuous_running',
+        gasChecks: [
+          {
+            id: `GC-${todayCompact}-101`,
+            cabinName: '1#液货舱-上层通风口',
+            combustibleGasLel: 0,
+            o2Percent: 20.9,
+            h2sPpm: 0,
+            coPpm: 2,
+            testerName: '郑立明',
+            testerRole: '专职气体检测员',
+            testTime: `${todayStr} 07:45`,
+            conclusion: 'qualified',
+            instrumentNo: 'DET-GAS-4IN1-008',
+            checkType: 'initial'
+          }
+        ],
+        approvalSteps: [
+          { roleName: '作业部门负责人', stepType: 'approval', approverName: '张德胜 (DN-8017)', approverUserId: 106, approverUsername: 'zhangds', approverEmpId: 'EMP-1017', approverEmpCode: 'DN-8017', status: 'approved', comment: '现场交底与通风就绪，同意作业。', time: `${todayStr} 07:48` },
+          { roleName: '安全环保部区域安全员', stepType: 'approval', approverName: '黄潘增 (DN-8004)', approverUserId: 145, approverUsername: 'huangpz', approverEmpId: 'EMP-1004', approverEmpCode: 'DN-8004', status: 'approved', comment: '检测合格，监护到位。', time: `${todayStr} 07:52` },
+          { roleName: '安全环保部负责人', stepType: 'approval', approverName: '李建峰 (DN-8016)', approverUserId: 147, approverUsername: 'lijf', approverEmpId: 'EMP-1016', approverEmpCode: 'DN-8016', status: 'approved', comment: '同意作业。', time: `${todayStr} 07:55` },
+          { roleName: '生产管理部项目经理', stepType: 'approval', approverName: '杨培林 (DN-8011)', approverUserId: 102, approverUsername: 'yangpl', approverEmpId: 'EMP-1011', approverEmpCode: 'DN-8011', status: 'approved', comment: '核准上午班施工窗口。', time: `${todayStr} 07:58` }
+        ],
+        approvalHistory: [
+          {
+            id: `AH-${todayCompact}-101`,
+            round: 1,
+            action: 'submitted',
+            roleName: '发起作业申请',
+            operatorName: '周晓峰',
+            time: `${todayStr} 07:35`,
+            comment: '申请 1#液货舱上午时段有限空间作业。'
+          }
+        ],
+        status: 'working',
+        isBoardHung: true,
+        enteredWorkerCount: 4,
+        lastRoutineCheckTime: `${todayStr} 09:30`,
+        interruptionMinutes: 0,
+        createdAt: `${todayStr} 07:35:00`,
+        updatedAt: `${todayStr} 07:58:00`
+      },
+      {
+        id: `CSP-${todayCompact}-102`,
+        permitNo: `YXKJ-${todayCompact}-102`,
+        confinedSpaceId: 'WF-2026-001',
+        confinedSpaceIds: ['WF-2026-001'],
+        confinedSpaceName: '1#液货舱绝热合拢作业面',
+        confinedSpaceCode: 'WF-LNG-01',
+        projectId: 'PRJ-2026-LNG01',
+        projectName: '17.4万m³ 薄膜型大型LNG船 1号舰',
+        modelLevelName: '中舱货油/货舱层',
+        dockingArea: '东南造船厂 1号造船台',
+        applicant: '吴建军',
+        applicantPhone: '13822334455',
+        department: '质检分厂-射线超声探伤组',
+        applyDate: todayStr,
+        level: 'level_2',
+        levelReason: '1#液货舱下午班无损探伤与焊缝密性复测，属二级有限空间作业',
+        guardian: '李建明',
+        guardianPhone: '13812345602',
+        workStartTime: `${todayStr} 14:00`,
+        workEndTime: `${todayStr} 17:30`,
+        hasSpecialOperations: false,
+        specialOperations: {
+          gasCutting: false,
+          manualArcWelding: false,
+          co2Welding: false,
+          argonArcWelding: false,
+          coating: false
+        },
+        workContent: '1#液货舱下午班绝热薄膜焊缝渗透检测及气密性抽检。',
+        workers: ['吴建军', '郑立明', '陈学文'],
+        workerCount: 3,
+        capacityLimit: 12,
+        hazardIdentification: {
+          hypoxia: true,
+          gasAccumulation: true,
+          naturalGas: false,
+          coatingExhaust: false,
+          o2Abnormal: false,
+          h2s: false,
+          co: false,
+          co2: false,
+          dust: true,
+          otherHazards: '密闭舱室通风监测'
+        },
+        safetyMeasures: {
+          instrumentReliable: true,
+          gasDustQualified: true,
+          ventilationGood: true,
+          hatchBoardHung: false,
+          lightingElectricityGood: true,
+          ppeProvided: true,
+          toolsIntact: true,
+          guardianInPlace: true
+        },
+        ventilationMinutes: 25,
+        ventilationStatus: 'continuous_running',
+        gasChecks: [
+          {
+            id: `GC-${todayCompact}-102`,
+            cabinName: '1#液货舱-舱底检测点',
+            combustibleGasLel: 0,
+            o2Percent: 20.8,
+            h2sPpm: 0,
+            coPpm: 1,
+            testerName: '郑立明',
+            testerRole: '专职气体检测员',
+            testTime: `${todayStr} 13:20`,
+            conclusion: 'qualified',
+            instrumentNo: 'DET-GAS-4IN1-009',
+            checkType: 'initial'
+          }
+        ],
+        approvalSteps: [
+          { roleName: '作业部门负责人', stepType: 'approval', approverName: '', approverScope: '申请作业分厂/部门 · 当班负责人（任一授权人可审）', status: 'pending' },
+          { roleName: '安全环保部区域安全员', stepType: 'cc', approverName: '', approverScope: '安全环保部 · 当班区域安全员（审批通过后自动抄送）', status: 'pending' }
+        ],
+        approvalHistory: [
+          {
+            id: `AH-${todayCompact}-102`,
+            round: 1,
+            action: 'submitted',
+            roleName: '发起作业申请',
+            operatorName: '吴建军',
+            time: `${todayStr} 13:25`,
+            comment: '提交 1#液货舱下午班检测作业审批申请。'
+          }
+        ],
+        status: 'pending_approval',
+        isBoardHung: false,
+        enteredWorkerCount: 0,
+        interruptionMinutes: 0,
+        createdAt: `${todayStr} 13:25:00`,
+        updatedAt: `${todayStr} 13:25:00`
+      },
+      {
+        id: `CSP-${todayCompact}-103`,
+        permitNo: `YXKJ-${todayCompact}-103`,
+        confinedSpaceId: 'WF-2026-002',
+        confinedSpaceIds: ['WF-2026-002'],
+        confinedSpaceName: '10#箱位导轨架垂直吊装作业面',
+        confinedSpaceCode: 'WF-BOX-02',
+        projectId: 'PRJ-2026-BOX12',
+        projectName: '24,000 TEU 超大型集装箱船',
+        modelLevelName: '甲板层',
+        dockingArea: '马尾造船厂 6号船台（平船台）',
+        applicant: '王敏',
+        applicantPhone: '13866778899',
+        department: '总装分厂-导轨精密装配组',
+        applyDate: todayStr,
+        level: 'level_2',
+        levelReason: '10#箱位导轨架深仓基座锁紧焊接，属二级有限空间作业',
+        guardian: '李建明',
+        guardianPhone: '13812345602',
+        workStartTime: `${todayStr} 09:00`,
+        workEndTime: `${todayStr} 13:00`,
+        hasSpecialOperations: true,
+        specialOperations: {
+          gasCutting: false,
+          manualArcWelding: true,
+          co2Welding: false,
+          argonArcWelding: false,
+          coating: false
+        },
+        workContent: '10#箱位导轨架基座垫板手工电弧焊锁紧作业。',
+        workers: ['王敏', '何海林', '丁志远'],
+        workerCount: 3,
+        capacityLimit: 10,
+        hazardIdentification: {
+          hypoxia: true,
+          gasAccumulation: true,
+          naturalGas: false,
+          coatingExhaust: false,
+          o2Abnormal: false,
+          h2s: false,
+          co: true,
+          co2: false,
+          dust: true,
+          otherHazards: '焊接烟尘积聚'
+        },
+        safetyMeasures: {
+          instrumentReliable: true,
+          gasDustQualified: true,
+          ventilationGood: true,
+          hatchBoardHung: true,
+          lightingElectricityGood: true,
+          ppeProvided: true,
+          toolsIntact: true,
+          guardianInPlace: true
+        },
+        ventilationMinutes: 20,
+        ventilationStatus: 'continuous_running',
+        gasChecks: [
+          {
+            id: `GC-${todayCompact}-103`,
+            cabinName: '10#箱位-底坑点',
+            combustibleGasLel: 0,
+            o2Percent: 20.9,
+            h2sPpm: 0,
+            coPpm: 1,
+            testerName: '李建明',
+            testerRole: '现场安全员',
+            testTime: `${todayStr} 08:40`,
+            conclusion: 'qualified',
+            instrumentNo: 'DET-GAS-4IN1-016',
+            checkType: 'initial'
+          }
+        ],
+        approvalSteps: [
+          { roleName: '作业部门负责人', stepType: 'approval', approverName: '张德胜 (DN-8017)', approverUserId: 106, approverUsername: 'zhangds', approverEmpId: 'EMP-1017', approverEmpCode: 'DN-8017', status: 'approved', comment: '核准作业。', time: `${todayStr} 08:50` },
+          { roleName: '安全环保部区域安全员', stepType: 'cc', approverName: '黄潘增(DN-8004)', status: 'approved', comment: '审批已通过，系统已自动抄送安全环保部区域安全员知会。', time: `${todayStr} 08:50` }
+        ],
+        approvalHistory: [
+          {
+            id: `AH-${todayCompact}-103`,
+            round: 1,
+            action: 'submitted',
+            roleName: '发起作业申请',
+            operatorName: '王敏',
+            time: `${todayStr} 08:30`,
+            comment: '提交10#箱位导轨架上午时段作业申请。'
+          }
+        ],
+        status: 'working',
+        isBoardHung: true,
+        enteredWorkerCount: 3,
+        lastRoutineCheckTime: `${todayStr} 10:30`,
+        interruptionMinutes: 0,
+        createdAt: `${todayStr} 08:30:00`,
+        updatedAt: `${todayStr} 08:50:00`
+      }
+    ];
+    return list;
+  })()
 ];
 
 function normalizePendingApprovalSteps(permits: ConfinedSpacePermit[]): ConfinedSpacePermit[] {
@@ -2342,10 +2643,22 @@ export function getStoredConfinedPermits(): ConfinedSpacePermit[] {
       }
       return item;
     });
+    let scheduleSeedInjected = false;
+    if (!localStorage.getItem('shipyard_permit_schedule_seed_v2')) {
+      const existingIds = new Set(parsed.map(item => item.id));
+      const scheduleSeeds = INITIAL_CONFINED_PERMITS.filter(
+        seed => !existingIds.has(seed.id) && seed.id.includes('-10')
+      );
+      if (scheduleSeeds.length > 0) {
+        parsed = [...scheduleSeeds, ...parsed];
+        scheduleSeedInjected = true;
+      }
+      localStorage.setItem('shipyard_permit_schedule_seed_v2', '1');
+    }
     const singleNormalized = normalizeSingleConfinedSpace(parsed);
     const workflowNormalized = normalizeApprovalWorkflow(singleNormalized.list);
     const historyNormalized = normalizeApprovalHistory(workflowNormalized.list);
-    if (refusedRemoved || seedInjected || seedApproverMigrated || pendingAcceptanceMigrated || singleNormalized.changed || workflowNormalized.changed || historyNormalized.changed) {
+    if (refusedRemoved || seedInjected || seedApproverMigrated || pendingAcceptanceMigrated || scheduleSeedInjected || singleNormalized.changed || workflowNormalized.changed || historyNormalized.changed) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(historyNormalized.list));
       return historyNormalized.list;
     }
@@ -2638,4 +2951,317 @@ export function validatePermitProjectAndSpace(params: {
   }
 
   return { valid: true };
+}
+
+// ==================== 有限空间当日 00:00 - 23:59 时段占用与排期冲突校验 ====================
+
+export interface OccupiedSpaceInterval {
+  permitId: string;
+  permitNo: string;
+  applicant: string;
+  department: string;
+  status: ConfinedPermitStatus;
+  statusLabel: string;
+  startMin: number; // 0..1438
+  endMin: number;   // 1..1439
+  startLabel: string; // HH:mm
+  endLabel: string;   // HH:mm
+  originalStartTime: string;
+  originalEndTime: string;
+  isCrossDayClipped: boolean;
+}
+
+export interface AvailableTimeWindow {
+  startMin: number;
+  endMin: number;
+  startLabel: string;
+  endLabel: string;
+  durationMinutes: number;
+}
+
+export function formatLocalDateOnly(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function minutesToTimeStr(minutes: number): string {
+  const clamped = Math.max(0, Math.min(1439, Math.round(minutes)));
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const mm = String(clamped % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function timeStrToMinutes(timeStr?: string): number | null {
+  if (!timeStr) return null;
+  const match = /^(\d{2}):(\d{2})$/.exec(timeStr.trim());
+  if (!match) return null;
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+/**
+ * 判断作业票状态是否占用有限空间（审批中、已通过/作业中均占用；草稿/已驳回/已撤回/已验收/已作废不占用）
+ */
+export function isPermitOccupyingSpace(status: ConfinedPermitStatus): boolean {
+  return (
+    status === 'pending_approval' ||
+    status === 'working' ||
+    status === 'approved' ||
+    status === 'pending_acceptance' ||
+    status === 'suspended'
+  );
+}
+
+export function getSpaceOccupancyStatusLabel(status: ConfinedPermitStatus): string {
+  if (status === 'pending_approval') return '审批中';
+  if (status === 'working' || status === 'approved' || status === 'pending_acceptance' || status === 'suspended') {
+    return '已通过';
+  }
+  return '其他';
+}
+
+export function doesPermitMatchProjectAndSpace(
+  permit: ConfinedSpacePermit,
+  params: {
+    projectId?: string;
+    projectName?: string;
+    spaceId?: string;
+    spaceCode?: string;
+  }
+): boolean {
+  const { projectId, projectName, spaceId, spaceCode } = params;
+  if (!spaceId && !spaceCode) return false;
+
+  const spaceMatched = Boolean(
+    (spaceId && (permit.confinedSpaceId === spaceId || permit.confinedSpaceIds?.includes(spaceId))) ||
+    (spaceCode && permit.confinedSpaceCode === spaceCode)
+  );
+  if (!spaceMatched) return false;
+
+  if (!projectId && !projectName) return true;
+
+  const equivIds = projectId ? getEquivalentProjectIds(projectId) : [];
+  const permitEquivIds = permit.projectId ? getEquivalentProjectIds(permit.projectId) : [];
+
+  if (projectId && (permit.projectId === projectId || equivIds.includes(permit.projectId) || permitEquivIds.includes(projectId))) {
+    return true;
+  }
+
+  if (
+    projectName &&
+    permit.projectName &&
+    (permit.projectName === projectName ||
+      permit.projectName.includes(projectName) ||
+      projectName.includes(permit.projectName))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * 获取指定项目+有限空间在选中日期（00:00 至 23:59）内的其他票据占用时段列表
+ */
+export function getOccupiedIntervalsForSpaceOnDate(params: {
+  permits: ConfinedSpacePermit[];
+  projectId?: string;
+  projectName?: string;
+  spaceId?: string;
+  spaceCode?: string;
+  dateStr: string;
+  excludePermitId?: string;
+}): OccupiedSpaceInterval[] {
+  const { permits, projectId, projectName, spaceId, spaceCode, dateStr, excludePermitId } = params;
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || (!spaceId && !spaceCode)) {
+    return [];
+  }
+
+  const dayStart = parseDateTimeString(`${dateStr} 00:00`);
+  const dayEnd = parseDateTimeString(`${dateStr} 23:59`);
+  if (!dayStart || !dayEnd) return [];
+
+  const dayStartMs = dayStart.getTime();
+  const dayEndMs = dayEnd.getTime();
+  const results: OccupiedSpaceInterval[] = [];
+
+  for (const permit of permits) {
+    if (excludePermitId && permit.id === excludePermitId) continue;
+    if (!isPermitOccupyingSpace(permit.status)) continue;
+    if (!doesPermitMatchProjectAndSpace(permit, { projectId, projectName, spaceId, spaceCode })) continue;
+
+    const pStart = parseDateTimeString(permit.workStartTime);
+    const pEnd = parseDateTimeString(permit.workEndTime);
+    if (!pStart || !pEnd || pEnd.getTime() <= pStart.getTime()) continue;
+
+    const pStartMs = pStart.getTime();
+    const pEndMs = pEnd.getTime();
+    if (pEndMs <= dayStartMs || pStartMs >= dayEndMs) continue;
+
+    const clippedStartMs = Math.max(pStartMs, dayStartMs);
+    const clippedEndMs = Math.min(pEndMs, dayEndMs);
+
+    const startMin = Math.max(0, Math.min(1438, Math.floor((clippedStartMs - dayStartMs) / 60000)));
+    const endMin = Math.max(1, Math.min(1439, Math.ceil((clippedEndMs - dayStartMs) / 60000)));
+    if (endMin <= startMin) continue;
+
+    results.push({
+      permitId: permit.id,
+      permitNo: permit.permitNo,
+      applicant: permit.applicant,
+      department: permit.department,
+      status: permit.status,
+      statusLabel: getSpaceOccupancyStatusLabel(permit.status),
+      startMin,
+      endMin,
+      startLabel: minutesToTimeStr(startMin),
+      endLabel: minutesToTimeStr(endMin),
+      originalStartTime: permit.workStartTime,
+      originalEndTime: permit.workEndTime,
+      isCrossDayClipped: pStartMs < dayStartMs || pEndMs > dayEndMs
+    });
+  }
+
+  return results.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+}
+
+/**
+ * 合并占用区间并计算当日 00:00 - 23:59 内可选择的连续空闲时段
+ */
+export function getAvailableWindowsForDay(occupied: OccupiedSpaceInterval[]): AvailableTimeWindow[] {
+  if (occupied.length === 0) {
+    return [
+      {
+        startMin: 0,
+        endMin: 1439,
+        startLabel: '00:00',
+        endLabel: '23:59',
+        durationMinutes: 1439
+      }
+    ];
+  }
+
+  const sorted = [...occupied].sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+  const merged: Array<{ startMin: number; endMin: number }> = [];
+
+  for (const item of sorted) {
+    const last = merged[merged.length - 1];
+    if (!last || item.startMin > last.endMin) {
+      merged.push({ startMin: item.startMin, endMin: item.endMin });
+    } else {
+      last.endMin = Math.max(last.endMin, item.endMin);
+    }
+  }
+
+  const windows: AvailableTimeWindow[] = [];
+  let cursor = 0;
+
+  for (const block of merged) {
+    if (block.startMin > cursor) {
+      windows.push({
+        startMin: cursor,
+        endMin: block.startMin,
+        startLabel: minutesToTimeStr(cursor),
+        endLabel: minutesToTimeStr(block.startMin),
+        durationMinutes: block.startMin - cursor
+      });
+    }
+    cursor = Math.max(cursor, block.endMin);
+  }
+
+  if (cursor < 1439) {
+    windows.push({
+      startMin: cursor,
+      endMin: 1439,
+      startLabel: minutesToTimeStr(cursor),
+      endLabel: '23:59',
+      durationMinutes: 1439 - cursor
+    });
+  }
+
+  return windows;
+}
+
+/**
+ * 检测 [startMin, endMin] 是否与已有占用区间发生重叠冲突
+ */
+export function findConflictingOccupiedIntervals(
+  startMin: number,
+  endMin: number,
+  occupied: OccupiedSpaceInterval[]
+): OccupiedSpaceInterval[] {
+  if (endMin <= startMin) return [];
+  return occupied.filter(item => Math.max(startMin, item.startMin) < Math.min(endMin, item.endMin));
+}
+
+/**
+ * 推荐当日默认可用作业时段（优先白班可用连续区间）
+ */
+export function getSuggestedFreeRange(
+  occupied: OccupiedSpaceInterval[],
+  preferredDurationMinutes: number = 240
+): { startMin: number; endMin: number } | null {
+  const windows = getAvailableWindowsForDay(occupied).filter(w => w.durationMinutes >= 30);
+  if (windows.length === 0) {
+    const anyWindow = getAvailableWindowsForDay(occupied)[0];
+    return anyWindow ? { startMin: anyWindow.startMin, endMin: anyWindow.endMin } : null;
+  }
+
+  // 优先尝试落在 08:00 (480) 之后且空间充裕的白天时段
+  const daytimeStart = 480;
+  for (const w of windows) {
+    if (w.endMin >= daytimeStart + 30) {
+      const s = Math.max(w.startMin, daytimeStart);
+      if (w.endMin - s >= 30) {
+        return {
+          startMin: s,
+          endMin: Math.min(w.endMin, s + preferredDurationMinutes)
+        };
+      }
+    }
+  }
+
+  const longest = [...windows].sort((a, b) => b.durationMinutes - a.durationMinutes)[0];
+  return {
+    startMin: longest.startMin,
+    endMin: Math.min(longest.endMin, longest.startMin + preferredDurationMinutes)
+  };
+}
+
+/**
+ * 列出指定项目+有限空间在系统中存在占用排期的日期列表（用于快捷跳转查看）
+ */
+export function getScheduledDatesForSpace(params: {
+  permits: ConfinedSpacePermit[];
+  projectId?: string;
+  projectName?: string;
+  spaceId?: string;
+  spaceCode?: string;
+  excludePermitId?: string;
+}): string[] {
+  const { permits, projectId, projectName, spaceId, spaceCode, excludePermitId } = params;
+  if (!spaceId && !spaceCode) return [];
+  const dates = new Set<string>();
+
+  for (const permit of permits) {
+    if (excludePermitId && permit.id === excludePermitId) continue;
+    if (!isPermitOccupyingSpace(permit.status)) continue;
+    if (!doesPermitMatchProjectAndSpace(permit, { projectId, projectName, spaceId, spaceCode })) continue;
+
+    const pStart = parseDateTimeString(permit.workStartTime);
+    const pEnd = parseDateTimeString(permit.workEndTime);
+    if (!pStart || !pEnd) continue;
+
+    dates.add(formatLocalDateOnly(pStart));
+    const endDateStr = formatLocalDateOnly(pEnd);
+    if (pEnd.getHours() > 0 || pEnd.getMinutes() > 0) {
+      dates.add(endDateStr);
+    }
+  }
+
+  return Array.from(dates).sort();
 }

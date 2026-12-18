@@ -65,6 +65,7 @@ export const APP_EVENTS = {
   OVERTIME_DATA_UPDATED: 'overtime_data_updated',
   OVERTIME_DAILY_UPDATED: 'overtime_daily_records_updated',
   OVERTIME_MONTHLY_UPDATED: 'overtime_monthly_records_updated',
+  DEVICES_UPDATED: 'shipyard_devices_updated',
 } as const;
 
 export interface AppEventPayloadMap {
@@ -91,6 +92,7 @@ export interface AppEventPayloadMap {
   [APP_EVENTS.OVERTIME_DATA_UPDATED]: unknown;
   [APP_EVENTS.OVERTIME_DAILY_UPDATED]: unknown;
   [APP_EVENTS.OVERTIME_MONTHLY_UPDATED]: unknown;
+  [APP_EVENTS.DEVICES_UPDATED]: unknown;
 }
 
 export type AppEventName = keyof AppEventPayloadMap;

@@ -60,7 +60,8 @@ import {
   Lock,
   RotateCcw,
   Compass as OrbitIcon,
-  Waves
+  Waves,
+  Image as ImageIcon
 } from 'lucide-react';
 import { ViewType } from '@/src/types';
 import { getStoredSystemUsers } from '@/src/data/userManagementData';
@@ -71,6 +72,7 @@ import { getStoredAlarmRecords, saveStoredAlarmRecords } from '@/src/data/alarmR
 import { getStoredFences } from '@/src/data/fenceStorage';
 import { getStoredProjects, getEquivalentProjectIds, resolveCanonicalProjectId } from '@/src/data/mockProjects';
 import { APP_EVENTS, emitAppEvent, onAppEvents } from '@/src/lib/eventBus';
+import { resolveSpatialPhysicalImageUrl } from './device/deviceConfig';
 
 import { SciFiPanel } from './dashboard/SciFiPanel';
 import {
@@ -270,6 +272,7 @@ export function Dashboard({
         APP_EVENTS.SHIPYARD_ALARM_UPDATED,
         APP_EVENTS.SHIPYARD_FENCES_UPDATED,
         APP_EVENTS.SHIPYARD_PROJECTS_UPDATED,
+        APP_EVENTS.DEVICES_UPDATED,
       ],
       bump
     );
@@ -792,10 +795,22 @@ export function Dashboard({
     return sortedCurrentAlerts.filter(a => a.status === 'resolved');
   }, [exhibitionMode, sortedCurrentAlerts]);
 
-  // 动态获取当前空间定位设备
-  const allCurrentSpatialDevices = viewScope === 'yard'
-    ? YARD_SPATIAL_DEVICES
-    : (PROJECT_SPATIAL_DEVICES[currentProject.id] || YARD_SPATIAL_DEVICES);
+  // 动态获取当前空间定位设备（实时同步设备管理中修改后的实物图）
+  const allCurrentSpatialDevices = useMemo(() => {
+    const rawList = viewScope === 'yard'
+      ? YARD_SPATIAL_DEVICES
+      : (PROJECT_SPATIAL_DEVICES[currentProject.id] || YARD_SPATIAL_DEVICES);
+    return rawList.map((dev) => ({
+      ...dev,
+      imageUrl: resolveSpatialPhysicalImageUrl({
+        category: dev.category,
+        id: dev.id,
+        code: dev.code,
+        name: dev.name,
+        imageUrl: dev.imageUrl,
+      }),
+    }));
+  }, [viewScope, currentProject.id, liveSyncTick]);
 
   const selectedDeviceCategory: DeviceCategoryType =
     selectedDeviceCategories.length === 1 ? selectedDeviceCategories[0] : 'all';
@@ -1205,13 +1220,22 @@ export function Dashboard({
           style={{ opacity: 0, pointerEvents: 'none' }}
         >
           {/* 📱 5. 点击空间设备弹出的冒泡参数卡片 (靠近元件位置显示，点击实现开关) */}
-          {selectedDeviceDetail && (
+          {selectedDeviceDetail && (() => {
+            const resolvedDevicePhoto = resolveSpatialPhysicalImageUrl({
+              category: selectedDeviceDetail.category,
+              id: selectedDeviceDetail.id,
+              code: selectedDeviceDetail.code,
+              name: selectedDeviceDetail.name,
+              imageUrl: selectedDeviceDetail.imageUrl,
+            });
+
+            return (
             <div className="animate-fadeIn pointer-events-auto">
-              <div className="w-80 bg-[#061833]/95 border border-[#00e5ff] backdrop-blur-xl rounded-2xl p-3.5 shadow-[0_8px_32px_rgba(0,0,0,0.85),0_0_24px_rgba(0,229,255,0.35)] relative text-[#e2f1ff]">
+              <div className={`${resolvedDevicePhoto ? 'w-[420px] max-w-[92vw]' : 'w-80'} bg-[#061833]/95 border border-[#00e5ff] backdrop-blur-xl rounded-2xl p-3.5 shadow-[0_8px_32px_rgba(0,0,0,0.85),0_0_24px_rgba(0,229,255,0.35)] relative text-[#e2f1ff]`}>
                 {/* 向下指向的冒泡小小三角 */}
                 <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 bg-[#061833] border-r border-b border-[#00e5ff] rotate-45"></div>
 
-                <div className="flex items-center justify-between border-b border-[#1f4a7c]/80 pb-2 mb-2">
+                <div className="flex items-center justify-between border-b border-[#1f4a7c]/80 pb-2 mb-2.5">
                   <div className="flex items-center gap-2 min-w-0">
                     <div
                       className="w-7 h-7 rounded-lg flex items-center justify-center border shrink-0"
@@ -1245,29 +1269,53 @@ export function Dashboard({
                   </button>
                 </div>
 
-                <div className="space-y-1.5 text-[11px]">
-                  <div className="flex justify-between items-center">
-                    <span className="text-[#8ab4f8]">安装物理位置:</span>
-                    <span className="text-white font-medium truncate max-w-[170px]">{selectedDeviceDetail.location}</span>
+                <div className={resolvedDevicePhoto ? 'flex items-stretch gap-3' : ''}>
+                  <div className="flex-1 min-w-0 flex flex-col justify-between gap-2 text-[11px]">
+                    <div className="space-y-1.5">
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="text-[#8ab4f8] shrink-0">安装物理位置:</span>
+                        <span className="text-white font-medium truncate text-right" title={selectedDeviceDetail.location}>{selectedDeviceDetail.location}</span>
+                      </div>
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="text-[#8ab4f8] shrink-0">覆盖指标:</span>
+                        <span className="font-mono text-[#00e5ff] font-bold truncate text-right">{selectedDeviceDetail.power || `R: ${selectedDeviceDetail.coverageRadius}m 范围`}</span>
+                      </div>
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="text-[#8ab4f8] shrink-0">电池/供电:</span>
+                        <span className="font-mono text-[#00e676] truncate text-right">{selectedDeviceDetail.battery}</span>
+                      </div>
+                    </div>
+                    {selectedDeviceDetail.valueText && (
+                      <div className="pt-1.5 border-t border-[#1f4a7c]/60 bg-[#092244]/70 p-2 rounded-lg">
+                        <div className="text-[10px] text-[#8ab4f8]">实时监测/负载信息:</div>
+                        <div className="text-xs font-mono font-bold text-white mt-0.5 leading-snug">{selectedDeviceDetail.valueText}</div>
+                      </div>
+                    )}
                   </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-[#8ab4f8]">覆盖指标:</span>
-                    <span className="font-mono text-[#00e5ff] font-bold">{selectedDeviceDetail.power || `R: ${selectedDeviceDetail.coverageRadius}m 范围`}</span>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-[#8ab4f8]">电池/供电:</span>
-                    <span className="font-mono text-[#00e676]">{selectedDeviceDetail.battery}</span>
-                  </div>
-                  {selectedDeviceDetail.valueText && (
-                    <div className="mt-2 pt-1.5 border-t border-[#1f4a7c]/60 bg-[#092244]/70 p-2 rounded-lg">
-                      <div className="text-[10px] text-[#8ab4f8]">实时监测/负载信息:</div>
-                      <div className="text-xs font-mono font-bold text-white mt-0.5">{selectedDeviceDetail.valueText}</div>
+
+                  {/* 右侧设备实物图片展示区（匹配设备图自然宽高比） */}
+                  {resolvedDevicePhoto && (
+                    <div className="w-32 shrink-0 rounded-xl bg-[#092244]/85 border border-[#1f4a7c] p-1.5 flex flex-col">
+                      <div className="flex items-center justify-between text-[10px] text-[#00e5ff] mb-1 px-0.5 shrink-0">
+                        <span className="flex items-center gap-1 font-medium">
+                          <ImageIcon className="w-3 h-3" />
+                          <span>设备实物图</span>
+                        </span>
+                      </div>
+                      <div className="flex-1 min-h-[116px] w-full rounded-lg bg-white/95 border border-[#00e5ff]/25 p-1.5 flex items-center justify-center overflow-hidden shadow-inner">
+                        <img
+                          src={resolvedDevicePhoto}
+                          alt={selectedDeviceDetail.name}
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* 👤 6. 点击人员头像弹出的冒泡定位卡片 (靠近元件位置显示，无蒙层，点击实现开关) */}
           {selectedWorkerDetail && (
