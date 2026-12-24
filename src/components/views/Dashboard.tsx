@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AreaChart,
   Area,
@@ -61,7 +62,9 @@ import {
   RotateCcw,
   Compass as OrbitIcon,
   Waves,
-  Image as ImageIcon
+  Image as ImageIcon,
+  ZoomIn,
+  Pin
 } from 'lucide-react';
 import { ViewType } from '@/src/types';
 import { getStoredSystemUsers } from '@/src/data/userManagementData';
@@ -227,6 +230,19 @@ export function Dashboard({
   const [showDeviceCategoryMenu, setShowDeviceCategoryMenu] = useState<boolean>(false);
   const popupAnchorRef = useRef<HTMLDivElement | null>(null);
   const [selectedDeviceDetail, setSelectedDeviceDetail] = useState<SpatialDevice | null>(null);
+  const [devicePhotoPreview, setDevicePhotoPreview] = useState<{
+    src: string;
+    name: string;
+    code: string;
+    categoryLabel: string;
+    location: string;
+    pinned: boolean;
+  } | null>(null);
+
+  // 设备信息卡片关闭或切换设备时，自动清除未固定的悬停放大图；已固定放大图仍需手动关闭
+  useEffect(() => {
+    setDevicePhotoPreview((prev) => (prev?.pinned ? prev : null));
+  }, [selectedDeviceDetail?.id]);
   const [selectedFenceDetail, setSelectedFenceDetail] = useState<SpatialElectronicFence | null>(null);
   const [selectedWorkerDetail, setSelectedWorkerDetail] = useState<SpatialWorkerDetail | null>(null);
   const [selectedWorkerCluster, setSelectedWorkerCluster] = useState<{
@@ -1293,7 +1309,7 @@ export function Dashboard({
                     )}
                   </div>
 
-                  {/* 右侧设备实物图片展示区（匹配设备图自然宽高比） */}
+                  {/* 右侧设备实物图片展示区（悬停显示/隐藏放大图，点击固定显示且需手动关闭） */}
                   {resolvedDevicePhoto && (
                     <div className="w-32 shrink-0 rounded-xl bg-[#092244]/85 border border-[#1f4a7c] p-1.5 flex flex-col">
                       <div className="flex items-center justify-between text-[10px] text-[#00e5ff] mb-1 px-0.5 shrink-0">
@@ -1301,13 +1317,69 @@ export function Dashboard({
                           <ImageIcon className="w-3 h-3" />
                           <span>设备实物图</span>
                         </span>
+                        <ZoomIn className="w-3 h-3 text-[#8ab4f8]" />
                       </div>
-                      <div className="flex-1 min-h-[116px] w-full rounded-lg bg-white/95 border border-[#00e5ff]/25 p-1.5 flex items-center justify-center overflow-hidden shadow-inner">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        title="悬停预览放大图，点击固定显示"
+                        onMouseEnter={() => {
+                          setDevicePhotoPreview((prev) => {
+                            if (prev?.pinned) return prev;
+                            return {
+                              src: resolvedDevicePhoto,
+                              name: selectedDeviceDetail.name,
+                              code: selectedDeviceDetail.code,
+                              categoryLabel: selectedDeviceDetail.categoryLabel,
+                              location: selectedDeviceDetail.location,
+                              pinned: false,
+                            };
+                          });
+                        }}
+                        onMouseLeave={() => {
+                          setDevicePhotoPreview((prev) => (prev?.pinned ? prev : null));
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDevicePhotoPreview({
+                            src: resolvedDevicePhoto,
+                            name: selectedDeviceDetail.name,
+                            code: selectedDeviceDetail.code,
+                            categoryLabel: selectedDeviceDetail.categoryLabel,
+                            location: selectedDeviceDetail.location,
+                            pinned: true,
+                          });
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setDevicePhotoPreview({
+                              src: resolvedDevicePhoto,
+                              name: selectedDeviceDetail.name,
+                              code: selectedDeviceDetail.code,
+                              categoryLabel: selectedDeviceDetail.categoryLabel,
+                              location: selectedDeviceDetail.location,
+                              pinned: true,
+                            });
+                          }
+                        }}
+                        className={`relative group/photo flex-1 min-h-[116px] w-full rounded-lg bg-white/95 border p-1.5 flex items-center justify-center overflow-hidden shadow-inner cursor-zoom-in transition-all ${
+                          devicePhotoPreview?.pinned && devicePhotoPreview.src === resolvedDevicePhoto
+                            ? 'border-[#00e5ff] ring-2 ring-[#00e5ff]/60 shadow-[0_0_12px_rgba(0,229,255,0.45)]'
+                            : 'border-[#00e5ff]/25 hover:border-[#00e5ff] hover:shadow-[0_0_10px_rgba(0,229,255,0.35)]'
+                        }`}
+                      >
                         <img
                           src={resolvedDevicePhoto}
                           alt={selectedDeviceDetail.name}
-                          className="max-h-full max-w-full object-contain"
+                          className="max-h-full max-w-full object-contain transition-transform duration-200 group-hover/photo:scale-105"
                         />
+                        <div className="absolute inset-x-0 bottom-0 bg-[#061833]/80 text-[#00e5ff] text-[9px] text-center py-0.5 opacity-0 group-hover/photo:opacity-100 transition-opacity pointer-events-none">
+                          {devicePhotoPreview?.pinned && devicePhotoPreview.src === resolvedDevicePhoto
+                            ? '已固定放大'
+                            : '点击固定大图'}
+                        </div>
                       </div>
                     </div>
                   )}
@@ -4022,6 +4094,112 @@ export function Dashboard({
           </div>
         </>
       )}
+
+      {/* 设备实物放大图预览层：悬停时无遮挡跟随显隐，点击固定后锁定显示直至手动关闭 */}
+      {devicePhotoPreview &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={(e) => {
+              if (devicePhotoPreview.pinned) {
+                e.stopPropagation();
+              }
+            }}
+            onMouseDown={(e) => {
+              if (devicePhotoPreview.pinned) {
+                e.stopPropagation();
+              }
+            }}
+            onPointerDown={(e) => {
+              if (devicePhotoPreview.pinned) {
+                e.stopPropagation();
+              }
+            }}
+            className={`fixed inset-0 z-[130] flex items-center justify-center p-6 ${
+              devicePhotoPreview.pinned
+                ? 'bg-slate-950/65 backdrop-blur-xs pointer-events-auto'
+                : 'pointer-events-none'
+            }`}
+          >
+            <div
+              className={`bg-[#061833]/96 border border-[#00e5ff] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.85),0_0_32px_rgba(0,229,255,0.35)] backdrop-blur-xl overflow-hidden flex flex-col animate-fadeIn ${
+                devicePhotoPreview.pinned
+                  ? 'max-w-[780px] max-h-[88vh] w-auto min-w-[360px]'
+                  : 'max-w-[640px] max-h-[80vh] w-auto min-w-[320px]'
+              }`}
+            >
+              {/* 顶部信息与状态栏 */}
+              <div className="px-4 py-3 border-b border-[#1f4a7c]/90 bg-[#082042]/90 flex items-center justify-between gap-4 shrink-0">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <ImageIcon className="w-4 h-4 text-[#00e5ff] shrink-0" />
+                    <h4 className="text-sm font-bold text-white truncate">{devicePhotoPreview.name}</h4>
+                    {devicePhotoPreview.pinned ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#00e5ff]/15 text-[#00e5ff] border border-[#00e5ff]/45 shrink-0">
+                        <Pin className="w-3 h-3" />
+                        <span>已固定显示</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/10 text-[#8ab4f8] border border-[#1f4a7c] shrink-0">
+                        <ZoomIn className="w-3 h-3" />
+                        <span>悬停预览 · 点击图片可固定</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-[#8ab4f8] font-mono mt-0.5 truncate">
+                    {devicePhotoPreview.code} · {devicePhotoPreview.categoryLabel}
+                  </div>
+                </div>
+
+                {devicePhotoPreview.pinned && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDevicePhotoPreview(null);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0d2d59] hover:bg-rose-600/90 text-[#e2f1ff] hover:text-white border border-[#1f4a7c] hover:border-rose-400 text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                    title="手动关闭放大图"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>关闭</span>
+                  </button>
+                )}
+              </div>
+
+              {/* 放大图主体展示区 */}
+              <div className="p-4 flex-1 min-h-0 flex items-center justify-center bg-[#041126]/60">
+                <div className="rounded-xl bg-white/95 border border-[#00e5ff]/30 p-3 flex items-center justify-center shadow-inner">
+                  <img
+                    src={devicePhotoPreview.src}
+                    alt={devicePhotoPreview.name}
+                    className={`object-contain ${
+                      devicePhotoPreview.pinned
+                        ? 'max-h-[65vh] max-w-[700px]'
+                        : 'max-h-[58vh] max-w-[560px]'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              {/* 底部安装位置信息 */}
+              <div className="px-4 py-2.5 border-t border-[#1f4a7c]/80 bg-[#082042]/75 flex items-center justify-between gap-3 text-[11px] text-[#8ab4f8] shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <MapPin className="w-3.5 h-3.5 text-[#00e5ff] shrink-0" />
+                  <span className="truncate" title={devicePhotoPreview.location}>
+                    安装位置：{devicePhotoPreview.location}
+                  </span>
+                </div>
+                {devicePhotoPreview.pinned && (
+                  <span className="text-[10px] text-[#8ab4f8]/80 shrink-0">
+                    固定预览模式，请点击右上角关闭按钮退出
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
     </div>
   );
