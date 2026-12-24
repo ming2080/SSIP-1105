@@ -10,7 +10,6 @@ import {
   Lock,
   Edit,
   Users,
-  Search,
   CheckCircle2,
   Anchor
 } from 'lucide-react';
@@ -22,9 +21,8 @@ import {
   checkSlotAvailability 
 } from '@/src/data/berthData';
 import { MOCK_PERSONNEL_LIST } from '@/src/data/mockPersonnel';
-import { TeamTreeSelect, doesDeptMatchPersonnel } from '@/src/components/common/TeamTreeSelect';
 import {
-  UnifiedPersonnelPickerModal,
+  UnifiedPersonnelPickerPanel,
   UnifiedPickerPerson
 } from '@/src/components/common/UnifiedPersonnelPickerModal';
 
@@ -110,9 +108,6 @@ export function CreateVersionModal({
 
   // 人员关联归属选择状态
   const [selectedPersonnelIds, setSelectedPersonnelIds] = useState<string[]>([]);
-  const [personnelSearchKey, setPersonnelSearchKey] = useState('');
-  const [departmentFilter, setDepartmentFilter] = useState('all');
-  const [isPersonnelPickerOpen, setIsPersonnelPickerOpen] = useState(false);
 
   // 移泊配置
   const [selectedBerthId, setSelectedBerthId] = useState<string>('berth-3'); // 默认3号码头
@@ -194,6 +189,7 @@ export function CreateVersionModal({
       role: p.role,
       department: p.department,
       phone: p.phone.replace(/\*/g, '8'),
+      tagCode: p.locatorId,
       avatarBg: p.avatarBg,
       avatarText: p.avatarText
     }));
@@ -204,49 +200,6 @@ export function CreateVersionModal({
   const selectedBerth = BERTH_AREAS.find(b => b.id === selectedBerthId) || BERTH_AREAS[0];
   const isSmallShip = checkIsSmallShip(projectName) || checkIsSmallShip(shipType);
   const is2BerthViolation = selectedBerth.id === 'berth-2' && !isSmallShip;
-
-  // 人员筛选过滤逻辑
-  const filteredPersonnelList = MOCK_PERSONNEL_LIST.filter(person => {
-    const matchesSearch = !personnelSearchKey.trim() || 
-      person.name.includes(personnelSearchKey) ||
-      person.id.toLowerCase().includes(personnelSearchKey.toLowerCase()) ||
-      person.role.includes(personnelSearchKey) ||
-      person.department.includes(personnelSearchKey);
-
-    const matchesDept =
-      departmentFilter === 'all' ||
-      doesDeptMatchPersonnel(departmentFilter, person.department);
-
-    return matchesSearch && matchesDept;
-  });
-
-  // 切换人员选择
-  const togglePersonnelSelection = (personId: string) => {
-    if (isHistoricalArchived) return;
-    setSelectedPersonnelIds(prev => 
-      prev.includes(personId) ? prev.filter(id => id !== personId) : [...prev, personId]
-    );
-  };
-
-  // 全选/取消全选
-  const handleSelectAllPersonnel = () => {
-    if (isHistoricalArchived) return;
-    const currentFilteredIds = filteredPersonnelList.map(p => p.id);
-    const allSelected = currentFilteredIds.every(id => selectedPersonnelIds.includes(id));
-    if (allSelected) {
-      // 取消当前筛选出的列表
-      setSelectedPersonnelIds(prev => prev.filter(id => !currentFilteredIds.includes(id)));
-    } else {
-      // 增加当前筛选出的列表
-      const combined = new Set([...selectedPersonnelIds, ...currentFilteredIds]);
-      setSelectedPersonnelIds(Array.from(combined));
-    }
-  };
-
-  const handleClearPersonnel = () => {
-    if (isHistoricalArchived) return;
-    setSelectedPersonnelIds([]);
-  };
 
   const handleSelectBerth = (berth: BerthAreaConfig, slotNum?: number) => {
     setSelectedBerthId(berth.id);
@@ -621,13 +574,13 @@ export function CreateVersionModal({
           {/* 仅在非竣工交船状态下展示区域2与区域3配置项 */}
           {projectStatus !== 'completed' && (
             <>
-              {/* 2. 👥 项目关联人员选择与归属调整（需求项1新增） */}
-              <div className="bg-gradient-to-br from-indigo-50/60 via-slate-50 to-blue-50/40 p-4 rounded-2xl border border-indigo-200/80 space-y-3.5">
+              {/* 2. 👥 项目关联人员选择与归属调整（内嵌左中右三栏组织树选派面板） */}
+              <div className="bg-gradient-to-br from-indigo-50/60 via-slate-50 to-blue-50/40 p-4 rounded-2xl border border-indigo-200/80 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xs font-bold shadow-sm">2</span>
                     <div>
-                      <h3 className="text-slate-900 font-bold text-sm flex items-center gap-2">
+                      <h3 className="text-slate-900 font-bold text-sm flex items-center gap-2 flex-wrap">
                         <span className="flex items-center gap-1.5">
                           <Users className="w-4 h-4 text-indigo-600" />
                           <span>项目关联人员（归属项目人员选择与调整）</span>
@@ -638,110 +591,26 @@ export function CreateVersionModal({
                       </h3>
                     </div>
                   </div>
-
-                  {!isHistoricalArchived && (
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setIsPersonnelPickerOpen(true)}
-                        className="text-[11px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 rounded-lg transition-colors shadow-2xs cursor-pointer flex items-center gap-1"
-                      >
-                        <Users className="w-3 h-3" />
-                        <span>树形选派人员</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleSelectAllPersonnel}
-                        className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 bg-white hover:bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200 transition-colors shadow-2xs cursor-pointer"
-                      >
-                        {filteredPersonnelList.length > 0 && filteredPersonnelList.every(p => selectedPersonnelIds.includes(p.id)) ? '取消当页选中' : '全选当前筛选人员'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleClearPersonnel}
-                        className="text-[11px] font-semibold text-slate-500 hover:text-slate-700 bg-white hover:bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 transition-colors cursor-pointer"
-                      >
-                        清空选择
-                      </button>
-                    </div>
+                  {isHistoricalArchived && (
+                    <span className="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md flex items-center gap-1">
+                      <Lock className="w-3 h-3" />
+                      <span>历史版本只读</span>
+                    </span>
                   )}
                 </div>
 
-                {/* 搜索与部门快捷筛选栏 */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-white p-2 rounded-xl border border-slate-200/80">
-                  <div className="relative sm:col-span-2">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-                    <input 
-                      type="text"
-                      value={personnelSearchKey}
-                      disabled={isHistoricalArchived}
-                      onChange={e => setPersonnelSearchKey(e.target.value)}
-                      placeholder="检索姓名、工号(EMP-xxx)、工种角色或部门..."
-                      className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
-                    />
-                  </div>
-                  <div>
-                    <TeamTreeSelect
-                      value={departmentFilter}
-                      mode="filter"
-                      disabled={isHistoricalArchived}
-                      personnelList={MOCK_PERSONNEL_LIST}
-                      onChange={deptId => setDepartmentFilter(deptId)}
-                      allLabel="全部部门班组"
-                    />
-                  </div>
-                </div>
-
-                {/* 人员选择网格（带多选及归属项目标签指示） */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-52 overflow-y-auto pr-1">
-                  {filteredPersonnelList.length === 0 ? (
-                    <div className="col-span-full py-8 text-center text-slate-400 text-xs bg-white rounded-xl border border-dashed border-slate-200">
-                      未匹配到人员，请切换部门或清空检索关键词
-                    </div>
-                  ) : (
-                    filteredPersonnelList.map(person => {
-                      const isSelected = selectedPersonnelIds.includes(person.id);
-                      return (
-                        <div 
-                          key={person.id}
-                          onClick={() => togglePersonnelSelection(person.id)}
-                          className={`p-2.5 rounded-xl border transition-all select-none flex items-start gap-2.5 ${
-                            isHistoricalArchived ? 'opacity-75 cursor-not-allowed' : 'cursor-pointer'
-                          } ${
-                            isSelected
-                              ? 'bg-indigo-50/90 border-indigo-300 ring-1 ring-indigo-400/50 shadow-2xs'
-                              : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/80'
-                          }`}
-                        >
-                          <div className={`w-4 h-4 rounded border mt-0.5 flex items-center justify-center shrink-0 transition-colors ${
-                            isSelected ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-300'
-                          }`}>
-                            {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                          </div>
-                          <div className="flex-1 min-w-0 text-xs">
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="font-bold text-slate-800 truncate">{person.name}</span>
-                              <span className="font-mono text-[10px] text-slate-400 shrink-0">{person.id}</span>
-                            </div>
-                            <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-600">
-                              <span className="px-1.5 py-0.2 bg-slate-100 rounded text-slate-700 font-medium">{person.role}</span>
-                              <span className="text-slate-400 truncate">{person.department}</span>
-                            </div>
-                            <div className="flex items-center justify-between gap-1 mt-1 text-[10px]">
-                              <span className="font-mono text-slate-400">{person.locatorId}</span>
-                              <span className={`px-1.5 py-0.2 rounded font-medium ${
-                                isSelected 
-                                  ? 'bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold' 
-                                  : 'bg-slate-100 text-slate-500'
-                              }`}>
-                                {isSelected ? '已关联归属' : '未关联'}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
+                {/* 直接内嵌左中右三栏人员选择组件（无需二次弹窗） */}
+                <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
+                  <UnifiedPersonnelPickerPanel
+                    mode="multiple"
+                    personnelPool={pickerPool}
+                    selectedValues={selectedPersonnelIds}
+                    valueKey="id"
+                    disabled={isHistoricalArchived}
+                    autoFocusSearch={false}
+                    resetKey={`${isOpen}-${editVersion?.id || 'new'}`}
+                    onChange={nextIds => setSelectedPersonnelIds(nextIds)}
+                  />
                 </div>
               </div>
 
@@ -836,20 +705,6 @@ export function CreateVersionModal({
         </div>
 
       </div>
-
-      <UnifiedPersonnelPickerModal
-        isOpen={isPersonnelPickerOpen && !isHistoricalArchived}
-        onClose={() => setIsPersonnelPickerOpen(false)}
-        mode="multiple"
-        title="项目关联人员选派库"
-        subtitle={`为【${projectName}】选择并调整当前阶段归属作业人员`}
-        personnelPool={pickerPool}
-        selectedValues={selectedPersonnelIds}
-        valueKey="id"
-        confirmLabel="确认关联人员"
-        selectionVerb="关联本项目"
-        onConfirm={selected => setSelectedPersonnelIds(selected.map(p => p.id))}
-      />
     </div>
   );
 }
