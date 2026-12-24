@@ -389,6 +389,7 @@ export interface ConfinedSpacePermit {
     fireExtinguished: boolean;    // 火种已彻底清查消灭，做到场清料净
     personnelCleared: boolean;    // 舱内人员已全部撤出并核对清点无误 (杜绝封舱隔绝危险)
     boardRemoved: boolean;        // 施工标识牌已取走
+    acceptanceNote?: string;      // 验收说明
     signatureText: string;        // 验收签字
     archiveType: '三联归档完成 (白:申请部门 / 红:安环部 / 蓝:劳务公司)';
   };

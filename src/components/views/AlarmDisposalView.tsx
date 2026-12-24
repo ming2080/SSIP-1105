@@ -7,9 +7,10 @@ import { ViewType } from '@/src/types';
 interface AlarmDisposalViewProps {
   onNavigate?: (view: ViewType) => void;
   initialFilterType?: string;
+  targetAlarmId?: string;
 }
 
-export function AlarmDisposalView({ onNavigate, initialFilterType }: AlarmDisposalViewProps) {
+export function AlarmDisposalView({ onNavigate, initialFilterType, targetAlarmId }: AlarmDisposalViewProps) {
   const [rules, setRules] = useState<AlarmRuleItem[]>(() => getStoredAlarmRules());
   const [detailRule, setDetailRule] = useState<AlarmRuleItem | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
@@ -50,6 +51,7 @@ export function AlarmDisposalView({ onNavigate, initialFilterType }: AlarmDispos
         <AlarmLiveAndHistoryView
           rules={rules}
           initialFilterType={initialFilterType}
+          targetAlarmId={targetAlarmId}
           onViewRulePolicy={handleViewRulePolicy}
           onNavigateToAnalytics={() => handleNavigateView('alarm_analysis')}
         />

@@ -26,7 +26,8 @@ export type ViewType =
   | 'job_tasks'
   | 'job_ledger'
   | 'exhibition_dashboard'
-  | 'exhibition_workface';
+  | 'exhibition_workface'
+  | 'system_notifications';
 
 export interface Project {
   id: string;

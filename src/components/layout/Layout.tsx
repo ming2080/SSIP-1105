@@ -10,6 +10,7 @@ import {
   subscribeRoutePopState,
   RouteQueryExtras,
 } from '@/src/lib/router';
+import { initNotificationSyncBridge } from '@/src/data/notificationData';
 
 // 视图级路由按需懒加载，显著降低首屏主包体积
 const Dashboard = lazy(() => import('../views/Dashboard').then((m) => ({ default: m.Dashboard })));
@@ -77,6 +78,9 @@ const ExhibitionDashboardView = lazy(() =>
 const FullScreenAlarmMonitor = lazy(() =>
   import('../views/fullscreen/FullScreenAlarmMonitor').then((m) => ({ default: m.FullScreenAlarmMonitor }))
 );
+const SystemNotificationManagement = lazy(() =>
+  import('../views/SystemNotificationManagement').then((m) => ({ default: m.SystemNotificationManagement }))
+);
 
 function ViewLoadingFallback({ dark = false }: { dark?: boolean }) {
   return (
@@ -128,14 +132,34 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
         }
       : null
   );
-  const [alarmNavState, setAlarmNavState] = useState<{ filterType?: string } | null>(() =>
-    initialRoute.extras.filterType ? { filterType: initialRoute.extras.filterType } : null
+  const [alarmNavState, setAlarmNavState] = useState<{ filterType?: string; alarmId?: string } | null>(() =>
+    initialRoute.extras.filterType || initialRoute.extras.alarmId
+      ? { filterType: initialRoute.extras.filterType, alarmId: initialRoute.extras.alarmId }
+      : null
+  );
+  const [jobNavState, setJobNavState] = useState<{
+    permitStatus?: string;
+    permitId?: string;
+    approvalTab?: 'pending' | 'my_approved' | 'cc_me';
+  } | null>(() =>
+    initialRoute.extras.permitStatus || initialRoute.extras.permitId || initialRoute.extras.approvalTab
+      ? {
+          permitStatus: initialRoute.extras.permitStatus,
+          permitId: initialRoute.extras.permitId,
+          approvalTab: initialRoute.extras.approvalTab,
+        }
+      : null
   );
   const [selectedEmpForUserCreation, setSelectedEmpForUserCreation] = useState<string | undefined>(undefined);
   const [targetDeptIdForPersonnel, setTargetDeptIdForPersonnel] = useState<string | undefined>(undefined);
 
   // 指挥中心大屏全屏监控模式状态
   const [isFullScreenMonitor, setIsFullScreenMonitor] = useState<boolean>(false);
+
+  // 启动告警/作业票 -> 系统站内通知自动同步桥接
+  useEffect(() => {
+    initNotificationSyncBridge();
+  }, []);
 
   // 权限守卫：当前用户权限变化时，若当前视图无权访问则回退至默认视图并替换 URL
   useEffect(() => {
@@ -153,6 +177,10 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
           personId: personnelNavState?.personId,
           autoPlay: personnelNavState?.autoPlay,
           filterType: alarmNavState?.filterType,
+          alarmId: alarmNavState?.alarmId,
+          permitStatus: jobNavState?.permitStatus,
+          permitId: jobNavState?.permitId,
+          approvalTab: jobNavState?.approvalTab,
         },
         { replace: true }
       );
@@ -180,7 +208,22 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
         );
       }
       if (view === 'alarm_records') {
-        setAlarmNavState(extras.filterType ? { filterType: extras.filterType } : null);
+        setAlarmNavState(
+          extras.filterType || extras.alarmId
+            ? { filterType: extras.filterType, alarmId: extras.alarmId }
+            : null
+        );
+      }
+      if (view === 'job_permits' || view === 'job_mgmt' || view === 'job_approval') {
+        setJobNavState(
+          extras.permitStatus || extras.permitId || extras.approvalTab
+            ? {
+                permitStatus: extras.permitStatus,
+                permitId: extras.permitId,
+                approvalTab: extras.approvalTab,
+              }
+            : null
+        );
       }
       setCurrentView(view);
     });
@@ -215,7 +258,22 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
         });
       }
       if (view === 'alarm_records') {
-        setAlarmNavState(extra?.filterType ? { filterType: extra.filterType } : null);
+        setAlarmNavState(
+          extra?.filterType || extra?.alarmId
+            ? { filterType: extra.filterType, alarmId: extra.alarmId }
+            : null
+        );
+      }
+      if (view === 'job_permits' || view === 'job_mgmt' || view === 'job_approval') {
+        setJobNavState(
+          extra?.permitStatus || extra?.permitId || extra?.approvalTab
+            ? {
+                permitStatus: extra.permitStatus,
+                permitId: extra.permitId,
+                approvalTab: extra.approvalTab,
+              }
+            : null
+        );
       }
       syncViewToUrl(view, extra);
     },
@@ -232,6 +290,10 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
           projectId: detail.projectId,
           viewScope: detail.viewScope,
           filterType: detail.filterType,
+          alarmId: detail.alarmId,
+          permitStatus: detail.permitStatus,
+          permitId: detail.permitId,
+          approvalTab: detail.approvalTab,
         });
       }
     });
@@ -246,6 +308,9 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
     }
     if (view === 'alarm_records') {
       setAlarmNavState(null);
+    }
+    if (view === 'job_permits' || view === 'job_mgmt' || view === 'job_approval') {
+      setJobNavState(null);
     }
     if (view === 'dashboard') {
       setDashboardNavState(null);
@@ -332,7 +397,13 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
       case 'alarms':
         return <AlarmConfig initialTab="rules" />;
       case 'alarm_records':
-        return <AlarmDisposalView onNavigate={handleNavigate} initialFilterType={alarmNavState?.filterType} />;
+        return (
+          <AlarmDisposalView
+            onNavigate={handleNavigate}
+            initialFilterType={alarmNavState?.filterType}
+            targetAlarmId={alarmNavState?.alarmId}
+          />
+        );
       case 'devices':
         return <DeviceManagement />;
       case 'workface_screen':
@@ -364,6 +435,8 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
         return (
           <JobManagement
             initialTab={currentView === 'job_tasks' ? 'confined_spaces' : 'permits'}
+            initialPermitStatus={jobNavState?.permitStatus}
+            targetPermitId={jobNavState?.permitId}
             currentUser={currentUser}
             onNavigate={handleNavigate}
             onNavigateToTracking={(personId) => handleNavigate('personnel', { personId })}
@@ -374,7 +447,16 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
       case 'job_ledger':
         return <GasDetectionManagement currentUser={currentUser} onNavigate={handleNavigate} />;
       case 'job_approval':
-        return <JobApprovalView currentUser={currentUser} onNavigate={handleNavigate} />;
+        return (
+          <JobApprovalView
+            currentUser={currentUser}
+            onNavigate={handleNavigate}
+            initialApprovalTab={jobNavState?.approvalTab}
+            targetPermitId={jobNavState?.permitId}
+          />
+        );
+      case 'system_notifications':
+        return <SystemNotificationManagement currentUser={currentUser} />;
       default:
         return <Dashboard currentUser={currentUser} onLogout={onLogout} />;
     }
@@ -410,6 +492,7 @@ export function Layout({ currentUser, onLogout }: LayoutProps = {}) {
       case 'overtime': return '加班管理';
       case 'team_mgmt': return '组织管理';
       case 'user_mgmt': return '用户管理';
+      case 'system_notifications': return '系统通知';
       default: return '智慧船厂';
     }
   };

@@ -16,6 +16,10 @@ export interface RouteQueryExtras {
   projectId?: string;
   viewScope?: 'yard' | 'project';
   filterType?: string;
+  alarmId?: string;
+  permitStatus?: string;
+  permitId?: string;
+  approvalTab?: 'pending' | 'my_approved' | 'cc_me';
 }
 
 export interface ParsedRoute {
@@ -52,6 +56,7 @@ const VALID_VIEWS = new Set<ViewType>([
   'job_ledger',
   'exhibition_dashboard',
   'exhibition_workface',
+  'system_notifications',
 ]);
 
 function isValidViewType(value: string | null | undefined): value is ViewType {
@@ -105,6 +110,20 @@ export function parseRouteFromLocation(loc?: Location): ParsedRoute {
     const filterType = params.get('filterType');
     if (filterType) extras.filterType = filterType;
 
+    const alarmId = params.get('alarmId');
+    if (alarmId) extras.alarmId = alarmId;
+
+    const permitStatus = params.get('permitStatus');
+    if (permitStatus) extras.permitStatus = permitStatus;
+
+    const permitId = params.get('permitId');
+    if (permitId) extras.permitId = permitId;
+
+    const approvalTab = params.get('approvalTab');
+    if (approvalTab === 'pending' || approvalTab === 'my_approved' || approvalTab === 'cc_me') {
+      extras.approvalTab = approvalTab;
+    }
+
     return { view, extras };
   } catch {
     return { view: null, extras: {} };
@@ -138,6 +157,10 @@ export function syncViewToUrl(
     setOrDelete('personId', extras?.personId);
     setOrDelete('autoPlay', extras?.autoPlay ? '1' : undefined);
     setOrDelete('filterType', extras?.filterType);
+    setOrDelete('alarmId', extras?.alarmId);
+    setOrDelete('permitStatus', extras?.permitStatus);
+    setOrDelete('permitId', extras?.permitId);
+    setOrDelete('approvalTab', extras?.approvalTab);
 
     const nextUrl = url.toString();
     if (nextUrl === window.location.href) return;

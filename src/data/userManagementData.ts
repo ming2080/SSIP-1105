@@ -109,7 +109,8 @@ export const MENU_PERMISSION_GROUPS: MenuPermissionGroup[] = [
     groupLabel: '系统管理',
     items: [
       { id: 'team_mgmt', label: '组织管理' },
-      { id: 'user_mgmt', label: '用户管理' }
+      { id: 'user_mgmt', label: '用户管理' },
+      { id: 'system_notifications', label: '系统通知', description: '系统管理员全量站内通知监控、处理与管理中心' }
     ]
   }
 ];
@@ -560,7 +561,7 @@ export function inferDefaultApprovalRoles(): { roles: PermitApprovalRole[]; dept
 }
 
 const MENU_PERMISSIONS_SYNC_KEY = 'shipyard_menu_permissions_version';
-const MENU_PERMISSIONS_SYNC_VERSION = 'v3';
+const MENU_PERMISSIONS_SYNC_VERSION = 'v4';
 
 function parseRoleNamesFromUser(user?: {
   role?: string;

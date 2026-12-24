@@ -67,6 +67,8 @@ import { TeamTreeSelect, doesDeptMatchPersonnel } from '@/src/components/common/
 interface JobApprovalViewProps {
   currentUser?: Partial<SessionUserDetail> | null;
   onNavigate?: (view: ViewType) => void;
+  initialApprovalTab?: 'pending' | 'my_approved' | 'cc_me';
+  targetPermitId?: string;
 }
 
 type ApprovalStage = 'pending' | 'in_progress' | 'approved' | 'rejected' | 'cancelled';
@@ -320,13 +322,13 @@ function isPermitCcToMe(p: ConfinedSpacePermit, identity: ResolvedSessionIdentit
   });
 }
 
-export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProps) {
+export function JobApprovalView({ currentUser, onNavigate, initialApprovalTab, targetPermitId }: JobApprovalViewProps) {
   const [permits, setPermits] = useState<ConfinedSpacePermit[]>(() => getStoredConfinedPermits());
   const [confinedWorkfaces, setConfinedWorkfaces] = useState<WorkfaceRecord[]>(() => getAvailableConfinedWorkfaces());
   const [projects, setProjects] = useState(() => getStoredProjects());
   const [systemUsers, setSystemUsers] = useState<SystemUser[]>(() => getReconciledSystemUsers());
   const [personnelList, setPersonnelList] = useState<DhrPersonnelItem[]>(() => getStoredPersonnelList());
-  const [activeFilterTab, setActiveFilterTab] = useState<ApprovalFilterTab>('pending');
+  const [activeFilterTab, setActiveFilterTab] = useState<ApprovalFilterTab>(() => initialApprovalTab || 'pending');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
   const [levelFilter, setLevelFilter] = useState<string>('all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
@@ -335,6 +337,20 @@ export function JobApprovalView({ currentUser, onNavigate }: JobApprovalViewProp
   const [approvalStageFilter, setApprovalStageFilter] = useState<'all' | ApprovalStage>('all');
   const [workStartDate, setWorkStartDate] = useState<string>('');
   const [workEndDate, setWorkEndDate] = useState<string>('');
+
+  // 响应来自系统通知的审批页签与目标作业票定位
+  useEffect(() => {
+    if (initialApprovalTab) {
+      setActiveFilterTab(initialApprovalTab);
+    }
+    if (targetPermitId) {
+      const latestPermits = getStoredConfinedPermits();
+      const matched = latestPermits.find(p => p.id === targetPermitId || p.permitNo === targetPermitId);
+      if (matched) {
+        setSearchKeyword(matched.permitNo);
+      }
+    }
+  }, [initialApprovalTab, targetPermitId]);
 
   const currentIdentity = useMemo(
     () => resolveSessionIdentity(currentUser, systemUsers, personnelList),

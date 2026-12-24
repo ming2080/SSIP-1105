@@ -74,10 +74,11 @@ interface AlarmLiveAndHistoryViewProps {
   onViewRulePolicy?: (policyName: string, versionId: string) => void;
   rules?: AlarmRuleItem[];
   initialFilterType?: string;
+  targetAlarmId?: string;
   onNavigateToAnalytics?: () => void;
 }
 
-export function AlarmLiveAndHistoryView({ onViewRulePolicy, initialFilterType }: AlarmLiveAndHistoryViewProps) {
+export function AlarmLiveAndHistoryView({ onViewRulePolicy, initialFilterType, targetAlarmId }: AlarmLiveAndHistoryViewProps) {
   // 数据集状态
   const [records, setRecords] = useState<AlarmEventRecord[]>(() => getStoredAlarmRecords());
 
@@ -113,18 +114,39 @@ export function AlarmLiveAndHistoryView({ onViewRulePolicy, initialFilterType }:
   const [filterDeviceType, setFilterDeviceType] = useState('');
   const [filterDept, setFilterDept] = useState('');
 
-  // 接收来自告警分析/驾驶舱/加班管理的联动筛选参数
+  const [highlightedAlarmId, setHighlightedAlarmId] = useState<string | null>(null);
+
+  // 接收来自告警分析/驾驶舱/加班管理/系统通知的联动筛选参数
   useEffect(() => {
     if (!initialFilterType) return;
     if (initialFilterType === 'pending' || initialFilterType === 'closed' || initialFilterType === 'all') {
       setActiveStatusTab(initialFilterType);
       setSearchKeyword('');
+      setFilterLevel('');
+      setFilterCategory('');
+      setFilterProjectAssoc('');
+      setFilterDeviceType('');
+      setFilterDept('');
     } else if (initialFilterType === 'person' || initialFilterType === 'environment') {
       setFilterCategory(initialFilterType);
     } else {
       setSearchKeyword(initialFilterType);
     }
   }, [initialFilterType]);
+
+  // 系统通知精准定位目标告警记录
+  useEffect(() => {
+    if (!targetAlarmId) return;
+    if (initialFilterType === 'pending') {
+      setActiveStatusTab('pending');
+      setSearchKeyword('');
+    }
+    setHighlightedAlarmId(targetAlarmId);
+    const timer = window.setTimeout(() => {
+      setHighlightedAlarmId(prev => (prev === targetAlarmId ? null : prev));
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [targetAlarmId, initialFilterType]);
 
   // 动态提取全部设备类型 (按环境检测及设备类型聚合)
   const deviceTypeList = useMemo(() => {
@@ -560,7 +582,11 @@ export function AlarmLiveAndHistoryView({ onViewRulePolicy, initialFilterType }:
                   <tr 
                     key={record.id} 
                     className={`hover:bg-slate-50/80 transition-colors ${
-                      !closed ? 'bg-red-50/15' : ''
+                      highlightedAlarmId === record.id
+                        ? 'bg-blue-50/90 ring-2 ring-inset ring-blue-500'
+                        : !closed
+                          ? 'bg-red-50/15'
+                          : ''
                     }`}
                   >
                     {/* 1. 序号 */}

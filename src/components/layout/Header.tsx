@@ -14,11 +14,24 @@ import {
   Layers,
   Smartphone,
   Tv,
-  X
+  X,
+  AlertTriangle,
+  FileSignature,
+  Megaphone,
+  ArrowRight,
+  CheckCheck,
+  Inbox
 } from 'lucide-react';
-import { APP_EVENTS, SessionUserDetail, emitAppEvent } from '@/src/lib/eventBus';
+import { APP_EVENTS, SessionUserDetail, emitAppEvent, onAppEvents } from '@/src/lib/eventBus';
 import { resolveSessionIdentity } from '@/src/data/userPersonnelLink';
-import { PERMIT_APPROVAL_ROLE_OPTIONS } from '@/src/data/userManagementData';
+import { PERMIT_APPROVAL_ROLE_OPTIONS, getEffectiveMenuPermissions } from '@/src/data/userManagementData';
+import {
+  SystemNotificationItem,
+  NotificationCategory,
+  getNotificationsForUser,
+  markAllNotificationsReadForUser,
+  openNotificationTarget
+} from '@/src/data/notificationData';
 
 interface HeaderProps {
   title: string;
@@ -32,9 +45,42 @@ export function Header({ title, currentUser, onLogout }: HeaderProps) {
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [notifCategoryFilter, setNotifCategoryFilter] = useState<'all' | NotificationCategory>('all');
+  const [notifications, setNotifications] = useState<SystemNotificationItem[]>(() =>
+    getNotificationsForUser(currentUser)
+  );
   
   const userMenuRef = useRef<HTMLDivElement>(null);
   const notifMenuRef = useRef<HTMLDivElement>(null);
+
+  const canManageAllNotifications = getEffectiveMenuPermissions(currentUser).includes('system_notifications');
+
+  // 实时订阅站内通知及上游业务事件变化
+  useEffect(() => {
+    const refresh = () => {
+      setNotifications(getNotificationsForUser(currentUser));
+    };
+    refresh();
+    return onAppEvents(
+      [
+        APP_EVENTS.NOTIFICATIONS_UPDATED,
+        APP_EVENTS.ALARM_RECORDS_UPDATED,
+        APP_EVENTS.ALARM_RULES_UPDATED,
+        APP_EVENTS.CONFINED_PERMIT_CHANGED,
+        APP_EVENTS.SESSION_PERMISSIONS_UPDATED
+      ],
+      refresh
+    );
+  }, [currentUser]);
+
+  const unreadCount = notifications.filter(n => !n.isRead).length;
+  const alarmUnreadCount = notifications.filter(n => !n.isRead && n.category === 'alarm').length;
+  const permitUnreadCount = notifications.filter(n => !n.isRead && n.category === 'permit_approval').length;
+
+  const visibleNotifications =
+    notifCategoryFilter === 'all'
+      ? notifications
+      : notifications.filter(n => n.category === notifCategoryFilter);
 
   // 点击外部自动关闭下拉菜单
   useEffect(() => {
@@ -118,47 +164,184 @@ export function Header({ title, currentUser, onLogout }: HeaderProps) {
               setIsUserMenuOpen(false);
             }}
             className="relative p-2 text-slate-500 hover:text-blue-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-            title="通知中心"
+            title={`系统通知（${unreadCount}条未读）`}
           >
             <Bell className="w-4 h-4" />
-            <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full ring-2 ring-white animate-pulse"></span>
+            {unreadCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 bg-rose-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center ring-2 ring-white shadow-xs">
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
           </button>
 
           {/* 通知弹层 */}
           {isNotificationOpen && (
-            <div className="absolute right-0 top-full mt-2 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl p-3 z-50 animate-fadeIn">
-              <div className="flex items-center justify-between pb-2 border-b border-slate-100 mb-2">
-                <span className="text-xs font-bold text-slate-800">系统通知 (3条未读)</span>
+            <div className="absolute right-0 top-full mt-2 w-[380px] bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden z-50 animate-fadeIn">
+              {/* 顶部标题与全部已读 */}
+              <div className="px-3.5 py-2.5 bg-slate-50/80 border-b border-slate-100 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-800">站内系统通知</span>
+                  <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${
+                    unreadCount > 0 ? 'bg-rose-100 text-rose-700' : 'bg-slate-200 text-slate-600'
+                  }`}>
+                    {unreadCount} 条未读
+                  </span>
+                </div>
                 <button 
-                  onClick={() => triggerToast('已全部标记为已读')}
-                  className="text-[11px] text-blue-600 hover:text-blue-700 font-medium"
+                  onClick={() => {
+                    if (unreadCount === 0) {
+                      triggerToast('当前暂无未读通知');
+                      return;
+                    }
+                    markAllNotificationsReadForUser(currentUser);
+                    setNotifications(getNotificationsForUser(currentUser));
+                    triggerToast('已将您的全部站内通知标记为已读');
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:text-blue-700 font-medium cursor-pointer disabled:opacity-40"
                 >
+                  <CheckCheck className="w-3.5 h-3.5" />
                   全部已读
                 </button>
               </div>
-              <div className="space-y-2 max-h-64 overflow-y-auto">
-                <div className="p-2 bg-blue-50/60 rounded-xl border border-blue-100 text-xs">
-                  <div className="flex items-center justify-between text-blue-800 font-semibold mb-0.5">
-                    <span>1号造船台 电子围栏</span>
-                    <span className="text-[10px] text-slate-400 font-mono">10:42</span>
-                  </div>
-                  <p className="text-[11px] text-slate-600">合拢焊接工段作业人员安全帽穿戴规范已确认。</p>
-                </div>
-                <div className="p-2 bg-amber-50/60 rounded-xl border border-amber-100 text-xs">
-                  <div className="flex items-center justify-between text-amber-800 font-semibold mb-0.5">
-                    <span>气体传感器检测</span>
-                    <span className="text-[10px] text-slate-400 font-mono">09:15</span>
-                  </div>
-                  <p className="text-[11px] text-slate-600">3号码头 VLCC 压载舱通风环境恢复正常。</p>
-                </div>
-                <div className="p-2 bg-slate-50 rounded-xl border border-slate-100 text-xs">
-                  <div className="flex items-center justify-between text-slate-700 font-semibold mb-0.5">
-                    <span>船模数据同步</span>
-                    <span className="text-[10px] text-slate-400 font-mono">08:30</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500">17.4万m³ LNG 船 3D 模型分段数据更新完毕。</p>
-                </div>
+
+              {/* 分类快捷页签 */}
+              <div className="px-3 py-2 border-b border-slate-100 flex items-center gap-1.5 bg-white">
+                <button
+                  onClick={() => setNotifCategoryFilter('all')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                    notifCategoryFilter === 'all'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  全部 ({notifications.length})
+                </button>
+                <button
+                  onClick={() => setNotifCategoryFilter('alarm')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1 ${
+                    notifCategoryFilter === 'alarm'
+                      ? 'bg-rose-600 text-white'
+                      : 'text-slate-600 hover:bg-rose-50 hover:text-rose-700'
+                  }`}
+                >
+                  <span>告警类</span>
+                  {alarmUnreadCount > 0 && (
+                    <span className={`px-1 rounded text-[10px] font-bold ${
+                      notifCategoryFilter === 'alarm' ? 'bg-white/20 text-white' : 'bg-rose-100 text-rose-700'
+                    }`}>
+                      {alarmUnreadCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  onClick={() => setNotifCategoryFilter('permit_approval')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1 ${
+                    notifCategoryFilter === 'permit_approval'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 hover:bg-blue-50 hover:text-blue-700'
+                  }`}
+                >
+                  <span>作业票审批</span>
+                  {permitUnreadCount > 0 && (
+                    <span className={`px-1 rounded text-[10px] font-bold ${
+                      notifCategoryFilter === 'permit_approval' ? 'bg-white/20 text-white' : 'bg-blue-100 text-blue-700'
+                    }`}>
+                      {permitUnreadCount}
+                    </span>
+                  )}
+                </button>
               </div>
+
+              {/* 通知列表 */}
+              <div className="p-2.5 space-y-2 max-h-80 overflow-y-auto">
+                {visibleNotifications.length === 0 ? (
+                  <div className="py-10 flex flex-col items-center justify-center text-slate-400 gap-1.5">
+                    <Inbox className="w-7 h-7 text-slate-300" />
+                    <span className="text-xs">暂无相关站内通知信息</span>
+                  </div>
+                ) : (
+                  visibleNotifications.slice(0, 15).map(item => {
+                    const isAlarm = item.category === 'alarm';
+                    const isPermit = item.category === 'permit_approval';
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={() => {
+                          setIsNotificationOpen(false);
+                          openNotificationTarget(item);
+                        }}
+                        className={`p-2.5 rounded-xl border text-xs transition-all cursor-pointer group ${
+                          !item.isRead
+                            ? isAlarm
+                              ? 'bg-rose-50/70 border-rose-200/80 hover:border-rose-300'
+                              : isPermit
+                                ? 'bg-blue-50/70 border-blue-200/80 hover:border-blue-300'
+                                : 'bg-amber-50/60 border-amber-200/80 hover:border-amber-300'
+                            : 'bg-slate-50/60 border-slate-100 hover:bg-slate-100/70 hover:border-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2 mb-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {!item.isRead && (
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                isAlarm ? 'bg-rose-500' : isPermit ? 'bg-blue-600' : 'bg-amber-500'
+                              }`} />
+                            )}
+                            {isAlarm ? (
+                              <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                            ) : isPermit ? (
+                              <FileSignature className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                            ) : (
+                              <Megaphone className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            )}
+                            <span className={`font-semibold truncate ${
+                              item.isRead ? 'text-slate-700' : 'text-slate-900'
+                            }`} title={item.title}>
+                              {item.title}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-slate-400 font-mono shrink-0">
+                            {(item.createdAt || '').slice(5, 16)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 line-clamp-2 leading-relaxed pl-3">
+                          {item.content}
+                        </p>
+                        <div className="mt-1.5 pl-3 flex items-center justify-between text-[10px]">
+                          <span className={`px-1.5 py-0.5 rounded font-medium ${
+                            item.handleStatus === 'handled'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                              : 'bg-amber-50 text-amber-700 border border-amber-200/70'
+                          }`}>
+                            {item.sourceStatusLabel} · {item.handleStatus === 'handled' ? '已闭环' : '待处理'}
+                          </span>
+                          <span className="text-blue-600 font-medium inline-flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
+                            {item.target.actionLabel}
+                            <ArrowRight className="w-3 h-3" />
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* 底部系统管理员通知管理快捷入口 */}
+              {canManageAllNotifications && (
+                <div className="px-3 py-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
+                  <span className="text-[10px] text-slate-500">系统管理员可统一管控全厂站内通知</span>
+                  <button
+                    onClick={() => {
+                      setIsNotificationOpen(false);
+                      emitAppEvent(APP_EVENTS.NAVIGATE_VIEW, { view: 'system_notifications' });
+                    }}
+                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>进入系统通知管理</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

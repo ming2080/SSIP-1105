@@ -10,6 +10,7 @@ import {
   Route,
   ShieldAlert, 
   BarChart3,
+  Bell,
   BellRing, 
   Shield,
   Cpu,
@@ -139,6 +140,7 @@ const MENU_STRUCTURE: MenuItem[] = [
     children: [
       { id: 'team_mgmt', label: '组织管理', icon: FolderTree },
       { id: 'user_mgmt', label: '用户管理', icon: UserCog },
+      { id: 'system_notifications', label: '系统通知', icon: Bell },
     ] 
   },
   {

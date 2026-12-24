@@ -149,15 +149,14 @@ export function ConfinedSpacePermitDetailModal({
   const [showCloseModal, setShowCloseModal] = useState<boolean>(false);
   const [closeActionMode, setCloseActionMode] = useState<'accept' | 'return'>(initialCloseAction || 'accept');
   const [returnReason, setReturnReason] = useState<string>('');
-  const [isCustomConfirmer, setIsCustomConfirmer] = useState<boolean>(false);
+  const [acceptanceNote, setAcceptanceNote] = useState<string>('');
   const [closeError, setCloseError] = useState<string>('');
   const [closeChecks, setCloseChecks] = useState({
     toolsCleared: true,
     cablesPipesRemoved: true,
     fireExtinguished: true,
     personnelCleared: true,
-    boardRemoved: true,
-    confirmerName: ''
+    boardRemoved: true
   });
 
   // 详情页状态流转弹窗（撤回 / 申请作废 / 作废 / 撤回验收）
@@ -218,18 +217,14 @@ export function ConfinedSpacePermitDetailModal({
     if (isOpen) {
       setActiveTab(initialTab || 'overview');
       setIsAllSpacesExpanded(false);
-      setIsCustomConfirmer(false);
       setCloseActionMode(initialCloseAction || 'accept');
       setReturnReason('');
+      setAcceptanceNote('');
       setCloseError('');
       setDetailTransitionDialog(null);
       setDetailTransitionInput('');
       setDetailTransitionError('');
       setDetailActionError('');
-      setCloseChecks(prev => ({
-        ...prev,
-        confirmerName: defaultConfirmerName
-      }));
       const canonical = permit ? normalizePermitState(permit.status) : null;
       if (
         autoOpenCloseModal &&
@@ -244,6 +239,7 @@ export function ConfinedSpacePermitDetailModal({
       setShowCloseModal(false);
       setCloseError('');
       setReturnReason('');
+      setAcceptanceNote('');
       setDetailTransitionDialog(null);
       setDetailTransitionError('');
       setDetailActionError('');
@@ -1116,15 +1112,13 @@ export function ConfinedSpacePermitDetailModal({
       setCloseError('请验收人核验现场并全部勾选确认 5 项安全清场条件后，方可签署确认验收');
       return;
     }
-    if (!closeChecks.confirmerName.trim()) {
-      setCloseError('请选择或填写确认验收人姓名及岗位身份');
-      return;
-    }
     setCloseError('');
 
     const nowTimeStr = formatLocalDateTime(new Date());
     const prevHistory = getPermitApprovalHistory(permit);
     const maxRound = prevHistory.reduce((max, item) => Math.max(max, item.round || 1), 1);
+    const resolvedConfirmerName = defaultConfirmerName || detailOperatorName || '现场完工验收人';
+    const trimmedAcceptanceNote = acceptanceNote.trim();
 
     const updated: ConfinedSpacePermit = {
       ...permit,
@@ -1132,14 +1126,15 @@ export function ConfinedSpacePermitDetailModal({
       isBoardHung: false,
       enteredWorkerCount: 0,
       closeConfirmation: {
-        confirmerName: closeChecks.confirmerName,
+        confirmerName: resolvedConfirmerName,
         confirmTime: nowTimeStr,
         toolsCleared: closeChecks.toolsCleared,
         cablesPipesRemoved: closeChecks.cablesPipesRemoved,
         fireExtinguished: closeChecks.fireExtinguished,
         personnelCleared: closeChecks.personnelCleared,
         boardRemoved: closeChecks.boardRemoved,
-        signatureText: `${closeChecks.confirmerName} (已全舱核验，无人员滞留，三联审批表分送完毕)`,
+        acceptanceNote: trimmedAcceptanceNote || undefined,
+        signatureText: `${resolvedConfirmerName} (已全舱核验，无人员滞留，三联审批表分送完毕)`,
         archiveType: '三联归档完成 (白:申请部门 / 红:安环部 / 蓝:劳务公司)'
       },
       approvalHistory: [
@@ -1149,9 +1144,11 @@ export function ConfinedSpacePermitDetailModal({
           round: maxRound,
           action: 'accepted',
           roleName: '现场核验确认验收（已关闭）',
-          operatorName: closeChecks.confirmerName,
+          operatorName: resolvedConfirmerName,
           time: nowTimeStr,
-          comment: '已完成现场 5 项清场与人员撤离核验，确认验收并进入最终合规台账归档。'
+          comment: trimmedAcceptanceNote
+            ? `已完成现场 5 项清场与人员撤离核验，确认验收并归档。验收说明：${trimmedAcceptanceNote}`
+            : '已完成现场 5 项清场与人员撤离核验，确认验收并进入最终合规台账归档。'
         }
       ],
       updatedAt: `${nowTimeStr}:00`
@@ -1324,101 +1321,19 @@ export function ConfinedSpacePermitDetailModal({
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="block text-[11px] text-slate-600 font-semibold">
-                作业结束确认人姓名及身份 <span className="text-red-500">*</span>
-              </label>
-              <div className="flex items-center gap-1.5">
-                {activeUser?.name && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsCustomConfirmer(false);
-                      setCloseChecks(c => ({
-                        ...c,
-                        confirmerName: activeUser.role ? `${activeUser.name} (${activeUser.role})` : activeUser.name
-                      }));
-                    }}
-                    className="px-2 py-0.5 text-[10px] font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded transition-colors cursor-pointer"
-                  >
-                    读取当前登录人 ({activeUser.name})
-                  </button>
-                )}
-                {permit.guardian && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsCustomConfirmer(false);
-                      setCloseChecks(c => ({
-                        ...c,
-                        confirmerName: `${permit.guardian} (现场专职监护人)`
-                      }));
-                    }}
-                    className="px-2 py-0.5 text-[10px] font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded transition-colors cursor-pointer"
-                  >
-                    读取专职监护人 ({permit.guardian})
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {!isCustomConfirmer ? (
-              <select
-                required
-                value={closeChecks.confirmerName}
-                onChange={e => {
-                  if (e.target.value === '__CUSTOM__') {
-                    setIsCustomConfirmer(true);
-                    setCloseChecks(c => ({ ...c, confirmerName: '' }));
-                  } else {
-                    setCloseChecks(c => ({ ...c, confirmerName: e.target.value }));
-                  }
-                }}
-                className="w-full text-xs px-2.5 py-2 bg-white border border-slate-300 rounded font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
-              >
-                <option value="">请选择作业结束确认验收人...</option>
-                {activeUser?.name && (
-                  <option value={activeUser.role ? `${activeUser.name} (${activeUser.role})` : activeUser.name}>
-                    【当前登录人】{activeUser.name} ({activeUser.role || '操作员'})
-                  </option>
-                )}
-                {permit.guardian && (
-                  <option value={`${permit.guardian} (现场专职监护人)`}>
-                    【本单专职监护人】{permit.guardian} (现场专职监护人)
-                  </option>
-                )}
-                <optgroup label="全厂持证人员名册">
-                  {MOCK_PERSONNEL_LIST.map(p => (
-                    <option key={p.id} value={`${p.name} (${p.role} · ${p.department})`}>
-                      {p.name} ({p.role} · {p.department})
-                    </option>
-                  ))}
-                </optgroup>
-                <option value="__CUSTOM__">手动输入其他确认验收人...</option>
-              </select>
-            ) : (
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  required
-                  autoFocus
-                  placeholder="请输入确认验收人姓名及岗位身份"
-                  value={closeChecks.confirmerName}
-                  onChange={e => setCloseChecks(c => ({ ...c, confirmerName: e.target.value }))}
-                  className="flex-1 text-xs px-2.5 py-1.5 bg-white border border-slate-300 rounded font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsCustomConfirmer(false);
-                    setCloseChecks(c => ({ ...c, confirmerName: defaultConfirmerName }));
-                  }}
-                  className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded border border-slate-200 cursor-pointer shrink-0"
-                >
-                  返回列表选择
-                </button>
-              </div>
-            )}
+            <label className="block text-[11px] text-slate-700 font-bold">
+              验收说明
+            </label>
+            <textarea
+              rows={3}
+              value={acceptanceNote}
+              onChange={e => {
+                setCloseError('');
+                setAcceptanceNote(e.target.value);
+              }}
+              placeholder="请输入现场完工清场验收说明及核验意见（选填）..."
+              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
+            />
           </div>
             </>
           )}
@@ -2690,6 +2605,14 @@ export function ConfinedSpacePermitDetailModal({
                       {permit.closeConfirmation.confirmerName}
                     </span>
                   </div>
+                  {permit.closeConfirmation.acceptanceNote && (
+                    <div className="sm:col-span-2 pt-2 border-t border-teal-200/70">
+                      <span className="text-slate-500 block text-[11px] mb-1">验收说明</span>
+                      <div className="text-slate-800 bg-white/80 px-3 py-2 rounded-lg border border-teal-200/70 leading-relaxed">
+                        {permit.closeConfirmation.acceptanceNote}
+                      </div>
+                    </div>
+                  )}
                   <div className="sm:col-span-2 pt-2 border-t border-teal-200/70 text-[11px] text-teal-900 font-medium">
                     归档凭证：{permit.closeConfirmation.archiveType} · {permit.closeConfirmation.signatureText}
                   </div>

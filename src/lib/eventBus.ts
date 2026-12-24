@@ -17,6 +17,10 @@ export interface NavigateViewDetail {
   projectId?: string;
   viewScope?: 'yard' | 'project';
   filterType?: string;
+  alarmId?: string;
+  permitStatus?: string;
+  permitId?: string;
+  approvalTab?: 'pending' | 'my_approved' | 'cc_me';
 }
 
 export interface NavigateMobileAlarmDetail {
@@ -66,6 +70,7 @@ export const APP_EVENTS = {
   OVERTIME_DAILY_UPDATED: 'overtime_daily_records_updated',
   OVERTIME_MONTHLY_UPDATED: 'overtime_monthly_records_updated',
   DEVICES_UPDATED: 'shipyard_devices_updated',
+  NOTIFICATIONS_UPDATED: 'shipyard_notifications_updated',
 } as const;
 
 export interface AppEventPayloadMap {
@@ -93,6 +98,7 @@ export interface AppEventPayloadMap {
   [APP_EVENTS.OVERTIME_DAILY_UPDATED]: unknown;
   [APP_EVENTS.OVERTIME_MONTHLY_UPDATED]: unknown;
   [APP_EVENTS.DEVICES_UPDATED]: unknown;
+  [APP_EVENTS.NOTIFICATIONS_UPDATED]: { notifications?: unknown } | undefined;
 }
 
 export type AppEventName = keyof AppEventPayloadMap;
